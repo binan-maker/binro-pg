@@ -1,0 +1,26 @@
+# BinRo PG — Local Supabase CLI Configuration (Stage 02)
+# Contains no secrets or remote credentials.
+
+project_id = "binro-pg"
+
+[api]
+enabled = true
+port = 54321
+# Expose ONLY public and graphql_public. Keep app_private unexposed.
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+shadow_port = 54320
+major_version = 15
+
+[studio]
+enabled = true
+port = 54323
+
+[auth]
+enabled = true
+site_url = "http://localhost:3000"
+enable_signup = true

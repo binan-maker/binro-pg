@@ -1,0 +1,109 @@
+import { StyleSheet, View } from 'react-native';
+
+import { AppIcon, AppText, StatusBadge, SurfaceCard } from '@/components/ui';
+import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
+import { useTheme } from '@/hooks/use-theme';
+import { formatIndianDate, formatInr } from '@/utils/format';
+
+export function FoundationOverviewCard() {
+  const { colors } = useTheme();
+  const todayLabel = formatIndianDate(new Date());
+
+  return (
+    <SurfaceCard style={styles.card}>
+      <View style={styles.topRow}>
+        <View style={styles.propertyRow}>
+          <View style={[styles.iconBox, { backgroundColor: colors.primarySurface }]}>
+            <AppIcon name="building" size="md" color={colors.primary} />
+          </View>
+          <View style={styles.propertyText}>
+            <AppText variant="subheading" color="textPrimary">
+              No Property Connected
+            </AppText>
+            <AppText variant="caption" color="textSecondary">
+              Property setup will be introduced in a future stage
+            </AppText>
+          </View>
+        </View>
+        <StatusBadge label="Empty" tone="neutral" />
+      </View>
+
+      <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+      <View style={styles.metricsGrid}>
+        <View style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+          <AppText variant="caption" color="textSecondary">
+            Rooms / Beds
+          </AppText>
+          <AppText variant="title" color="textPrimary">
+            0 / 0
+          </AppText>
+        </View>
+
+        <View style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+          <AppText variant="caption" color="textSecondary">
+            Active Tenants
+          </AppText>
+          <AppText variant="title" color="textPrimary">
+            0
+          </AppText>
+        </View>
+
+        <View style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+          <AppText variant="caption" color="textSecondary">
+            Recorded Rent
+          </AppText>
+          <AppText variant="title" color="textPrimary">
+            {formatInr(0)}
+          </AppText>
+        </View>
+      </View>
+
+      <AppText variant="caption" color="textMuted">
+        Foundation shell snapshot · {todayLabel} · Zeroed structural placeholders only
+      </AppText>
+    </SurfaceCard>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    gap: Spacing.lg,
+  },
+  topRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
+  propertyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    flex: 1,
+  },
+  iconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: Radii.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  propertyText: {
+    flex: 1,
+    gap: Spacing.xxs,
+  },
+  divider: {
+    height: LayoutConstants.borderWidth,
+  },
+  metricsGrid: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  metricBox: {
+    flex: 1,
+    borderRadius: Radii.md,
+    padding: Spacing.md,
+    gap: Spacing.xs,
+  },
+});
