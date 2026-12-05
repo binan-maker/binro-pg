@@ -2,12 +2,20 @@ import { StyleSheet, View } from 'react-native';
 
 import { AppIcon, AppText, StatusBadge, SurfaceCard } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
+import { PropertySwitcherCard, useAccess } from '@/features/access';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIndianDate, formatInr } from '@/utils/format';
 
 export function FoundationOverviewCard() {
   const { colors } = useTheme();
+  const { activeProperty, hasMultipleProperties, permissions } = useAccess();
   const todayLabel = formatIndianDate(new Date());
+
+  const locationSummary = activeProperty
+    ? [activeProperty.city, activeProperty.state]
+        .filter(Boolean)
+        .join(', ')
+    : '';
 
   return (
     <SurfaceCard style={styles.card}>
@@ -18,15 +26,26 @@ export function FoundationOverviewCard() {
           </View>
           <View style={styles.propertyText}>
             <AppText variant="subheading" color="textPrimary">
-              No Property Connected
+              {activeProperty ? activeProperty.name : 'No Property Connected'}
             </AppText>
             <AppText variant="caption" color="textSecondary">
-              Property setup will be introduced in a future stage
+              {activeProperty
+                ? `${locationSummary ? `${locationSummary} · ` : ''}${activeProperty.currencyCode} · Active`
+                : 'Property access unavailable'}
             </AppText>
           </View>
         </View>
-        <StatusBadge label="Empty" tone="neutral" />
+        {activeProperty ? (
+          <StatusBadge
+            label={activeProperty.role === 'owner' ? 'Owner' : 'Warden'}
+            tone={activeProperty.role === 'owner' ? 'success' : 'info'}
+          />
+        ) : (
+          <StatusBadge label="No Access" tone="warning" />
+        )}
       </View>
+
+      {hasMultipleProperties ? <PropertySwitcherCard compact /> : null}
 
       <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
@@ -60,7 +79,9 @@ export function FoundationOverviewCard() {
       </View>
 
       <AppText variant="caption" color="textMuted">
-        Foundation shell snapshot · {todayLabel} · Zeroed structural placeholders only
+        {permissions.canManageProperty
+          ? `Owner workspace · ${todayLabel} · Inventory & financial setup upcoming`
+          : `Warden workspace · ${todayLabel} · Resident operations active, financials read-only`}
       </AppText>
     </SurfaceCard>
   );

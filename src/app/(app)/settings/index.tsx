@@ -1,39 +1,190 @@
+import { useRef, useState } from 'react';
 import { router } from 'expo-router';
 
 import {
-  FoundationBanner,
   ScreenContainer,
   ScreenHeader,
 } from '@/components/layout';
-import { ListRow, SectionHeader, StatusBadge, SurfaceCard } from '@/components/ui';
-import { UiFoundationPreview } from '@/features/settings/UiFoundationPreview';
+import {
+  AppButton,
+  ConfirmDialog,
+  ListRow,
+  SectionHeader,
+  StatusBadge,
+  SurfaceCard,
+} from '@/components/ui';
+import { PropertySwitcherCard, useAccess, usePermissions } from '@/features/access';
+import { formatIndianPhoneDisplay, useAuth } from '@/features/auth';
+import { useOnboarding } from '@/features/onboarding';
 import { getPublicAppConfig } from '@/lib/config';
 import { APP_ROUTES } from '@/types/navigation';
 
 export default function SettingsScreen() {
   const config = getPublicAppConfig();
+  const { user, signOut } = useAuth();
+  const {
+    activeProperty,
+    properties,
+    isRefreshing,
+    refreshAccess,
+  } = useAccess();
+  const permissions = usePermissions();
+  const { data: onboardingData } = useOnboarding();
+
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const busyRef = useRef(false);
+
+  const handleConfirmSignOut = async () => {
+    if (busyRef.current || isSigningOut) {
+      return;
+    }
+    setShowSignOutConfirm(false);
+    busyRef.current = true;
+    setIsSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      busyRef.current = false;
+      setIsSigningOut(false);
+    }
+  };
 
   return (
     <ScreenContainer
       header={
         <ScreenHeader
           title="Settings"
-          subtitle="Application shell & foundation controls"
+          subtitle="Account, active property & role access"
           showBack
+          rightAction={
+            activeProperty ? (
+              <StatusBadge
+                label={activeProperty.role === 'owner' ? 'Owner' : 'Warden'}
+                tone={activeProperty.role === 'owner' ? 'success' : 'info'}
+              />
+            ) : undefined
+          }
         />
       }>
-      <FoundationBanner />
+      <SectionHeader
+        title="Account & Role"
+        subtitle="Verified mobile identity and active property permissions"
+      />
+      <SurfaceCard padded={false}>
+        <ListRow
+          title="Mobile Number"
+          subtitle="Authenticated via SMS OTP"
+          leadingIcon="person"
+          trailingText={
+            user?.phone
+              ? formatIndianPhoneDisplay(user.phone)
+              : onboardingData?.phoneE164
+                ? formatIndianPhoneDisplay(onboardingData.phoneE164)
+                : 'Verified'
+          }
+          showDivider
+        />
+        <ListRow
+          title="Active Property"
+          subtitle={
+            properties.length > 1
+              ? `${properties.length} authorized properties`
+              : 'Currently active workspace'
+          }
+          leadingIcon="building"
+          trailingText={activeProperty?.name ?? 'None'}
+          showDivider
+        />
+        <ListRow
+          title="Current Role"
+          subtitle={
+            permissions.canManageProperty
+              ? 'Full owner permissions on this property'
+              : 'Operational warden permissions on this property'
+          }
+          leadingIcon="shield"
+          trailingAccessory={
+            <StatusBadge
+              label={permissions.role === 'owner' ? 'Owner' : 'Warden'}
+              tone={permissions.role === 'owner' ? 'success' : 'info'}
+            />
+          }
+          showDivider
+        />
+        <ListRow
+          title="Refresh Permissions"
+          subtitle="Re-verify active property access from server"
+          leadingIcon="refresh"
+          trailingAccessory={
+            <StatusBadge
+              label={isRefreshing ? 'Checking...' : 'Verified'}
+              tone={isRefreshing ? 'info' : 'success'}
+            />
+          }
+          onPress={() => {
+            if (!isRefreshing) {
+              void refreshAccess({ forceFresh: true });
+            }
+          }}
+        />
+      </SurfaceCard>
+
+      <PropertySwitcherCard />
 
       <SectionHeader
-        title="Application Identity"
-        subtitle="Current Stage 01 build configuration"
+        title="Workspace Shortcuts"
+        subtitle="Screens permitted for your active role"
+      />
+      <SurfaceCard padded={false}>
+        <ListRow
+          title="Reports"
+          subtitle={
+            permissions.canViewAuditReports
+              ? 'Collection registers, occupancy, and audit logs'
+              : 'Collection registers and occupancy summaries'
+          }
+          leadingIcon="reports"
+          showChevron
+          showDivider
+          onPress={() => router.push(APP_ROUTES.REPORTS)}
+        />
+        {permissions.canManageStaff ? (
+          <ListRow
+            title="Staff & Wardens"
+            subtitle="Invite wardens and manage property invitations"
+            leadingIcon="staff"
+            showChevron
+            showDivider
+            trailingAccessory={<StatusBadge label="Owner" tone="success" />}
+            onPress={() => router.push(APP_ROUTES.STAFF)}
+          />
+        ) : null}
+        <ListRow
+          title="Accept Warden Invitation"
+          subtitle="Enter or open an invitation link for another property"
+          leadingIcon="add"
+          showChevron
+          onPress={() => router.push(APP_ROUTES.INVITE)}
+        />
+      </SurfaceCard>
+
+      <SectionHeader
+        title="Application Info"
+        subtitle="Installed build details"
       />
       <SurfaceCard padded={false}>
         <ListRow
           title="Application"
-          subtitle={config.stageLabel}
+          subtitle={config.productLabel}
           leadingIcon="building"
           trailingText={config.appName}
+          showDivider
+        />
+        <ListRow
+          title="Backend & Security"
+          subtitle={config.backendNotice}
+          leadingIcon="shield"
           showDivider
         />
         <ListRow
@@ -41,55 +192,31 @@ export default function SettingsScreen() {
           subtitle="Primary launch target: Android"
           leadingIcon="info"
           trailingText={`v${config.version}`}
-          showDivider
-        />
-        <ListRow
-          title="Backend Integration"
-          subtitle="Supabase planned for future stages"
-          leadingIcon="lock"
-          trailingAccessory={<StatusBadge label="Not Connected" tone="neutral" />}
         />
       </SurfaceCard>
 
-      <SectionHeader
-        title="Auth & Secondary Route Previews"
-        subtitle="Verify navigation shell across secondary and auth routes"
+      <AppButton
+        label="Sign Out"
+        variant="danger"
+        loading={isSigningOut}
+        disabled={isSigningOut}
+        fullWidth
+        onPress={() => setShowSignOutConfirm(true)}
       />
-      <SurfaceCard padded={false}>
-        <ListRow
-          title="Sign In Preview (Phone OTP)"
-          subtitle="Non-functional auth shell for owner & warden login"
-          leadingIcon="lock"
-          showChevron
-          showDivider
-          onPress={() => router.push(APP_ROUTES.SIGN_IN)}
-        />
-        <ListRow
-          title="Staff Invitation Preview"
-          subtitle="Non-functional warden invite acceptance screen"
-          leadingIcon="staff"
-          showChevron
-          showDivider
-          onPress={() => router.push(APP_ROUTES.INVITE)}
-        />
-        <ListRow
-          title="Reports"
-          subtitle="Navigate to Reports foundation screen"
-          leadingIcon="reports"
-          showChevron
-          showDivider
-          onPress={() => router.push(APP_ROUTES.REPORTS)}
-        />
-        <ListRow
-          title="Staff & Wardens"
-          subtitle="Navigate to Staff foundation screen"
-          leadingIcon="tenants"
-          showChevron
-          onPress={() => router.push(APP_ROUTES.STAFF)}
-        />
-      </SurfaceCard>
 
-      <UiFoundationPreview />
+      <ConfirmDialog
+        visible={showSignOutConfirm}
+        title="Sign Out of BinRo PG?"
+        message="You will need to verify your Indian mobile number with an SMS OTP code to sign back in."
+        confirmLabel="Sign Out"
+        cancelLabel="Stay Signed In"
+        destructive
+        icon="warning"
+        onConfirm={() => {
+          void handleConfirmSignOut();
+        }}
+        onCancel={() => setShowSignOutConfirm(false)}
+      />
     </ScreenContainer>
   );
 }

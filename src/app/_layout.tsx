@@ -5,11 +5,37 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { AccessProvider, useRouteGuards } from '@/features/access';
+import { AuthProvider } from '@/features/auth';
+import { WardenInviteProvider } from '@/features/invitations';
+import { OnboardingProvider } from '@/features/onboarding';
 import { useTheme } from '@/hooks/use-theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
   // Ignore if splash screen is already hidden or unavailable on web.
 });
+
+function RootNavigator() {
+  const guards = useRouteGuards();
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected
+        guard={guards.canAccessLoading}
+        redirectTo={guards.loadingRedirectTo}>
+        <Stack.Screen name="loading" />
+      </Stack.Protected>
+
+      <Stack.Protected
+        guard={guards.canAccessApp}
+        redirectTo={guards.appRedirectTo}>
+        <Stack.Screen name="(app)" />
+      </Stack.Protected>
+
+      <Stack.Screen name="(auth)" />
+    </Stack>
+  );
+}
 
 export default function RootLayout() {
   const { colors } = useTheme();
@@ -36,11 +62,16 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider value={navigationTheme}>
-        <StatusBar style="dark" />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="(app)" />
-          <Stack.Screen name="(auth)" />
-        </Stack>
+        <AuthProvider>
+          <OnboardingProvider>
+            <AccessProvider>
+              <WardenInviteProvider>
+                <StatusBar style="dark" />
+                <RootNavigator />
+              </WardenInviteProvider>
+            </AccessProvider>
+          </OnboardingProvider>
+        </AuthProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

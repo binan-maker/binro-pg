@@ -34,6 +34,7 @@ const APP_ICON_MAP = {
   schedule: { android: 'schedule', web: 'schedule', ios: 'clock' },
   refresh: { android: 'refresh', web: 'refresh', ios: 'arrow.clockwise' },
   add: { android: 'add', web: 'add', ios: 'plus' },
+  share: { android: 'share', web: 'share', ios: 'square.and.arrow.up' },
 } as const satisfies Record<string, IconMapping>;
 
 export type AppIconName = keyof typeof APP_ICON_MAP;

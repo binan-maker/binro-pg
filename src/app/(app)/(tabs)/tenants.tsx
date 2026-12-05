@@ -7,32 +7,64 @@ import {
   ScreenHeader,
 } from '@/components/layout';
 import { EmptyState, ListRow, SectionHeader, StatusBadge, SurfaceCard } from '@/components/ui';
+import { useAccess, usePermissions } from '@/features/access';
 import { TENANTS_PLANNED_CAPABILITIES } from '@/features/modules';
 import { APP_ROUTES } from '@/types/navigation';
 
 export default function TenantsScreen() {
+  const { activeProperty } = useAccess();
+  const permissions = usePermissions();
+
   return (
     <ScreenContainer
       hasBottomTabBar
       header={
         <ScreenHeader
           title="Tenants"
-          subtitle="Residents, stays & allocations"
-          rightAction={<StatusBadge label="Foundation" tone="info" />}
+          subtitle={
+            activeProperty
+              ? `${activeProperty.name} · Residents & stays`
+              : 'Residents, stays & allocations'
+          }
+          rightAction={
+            <StatusBadge
+              label={permissions.canManageTenants ? 'Operational' : 'Restricted'}
+              tone={permissions.canManageTenants ? 'success' : 'neutral'}
+            />
+          }
         />
       }>
-      <FoundationBanner message="Tenant directory persistence is not connected yet. Use the Stage 04 preview below to verify stay-bound rent agreements and checkout proration." />
+      <FoundationBanner
+        message={
+          permissions.canManageRentAgreements
+            ? 'Owners and active wardens can manage resident stays and bed transfers once the directory UI connects. Rent agreements remain owner-managed.'
+            : 'Wardens can handle resident profiles, check-ins, checkouts, and bed transfers for this active property. Rent agreements are view-only.'
+        }
+      />
 
       <SectionHeader
         title="Stay-Bound Rent Agreements"
-        subtitle="Stage 04 calculation engine & transfer stop rules"
+        subtitle={
+          permissions.canManageRentAgreements
+            ? 'Stage 04 calculation engine & agreement management preview'
+            : 'Stage 04 read-only calculation & proration preview'
+        }
       />
       <SurfaceCard padded={false}>
         <ListRow
           title="Rent Agreement & Proration Preview"
-          subtitle="Inspect agreement lifecycle, versioned terms, and checkout/transfer stops"
+          subtitle={
+            permissions.canManageRentAgreements
+              ? 'Inspect agreement lifecycle, versioned terms, and checkout/transfer stops'
+              : 'View agreed rent terms, scheduled dues, and checkout stop calculations'
+          }
           leadingIcon="payments"
-          trailingAccessory={<StatusBadge label="Stage 04" tone="info" />}
+          trailingAccessory={
+            <StatusBadge
+              label={permissions.canManageRentAgreements ? 'Owner' : 'View Only'}
+              tone="info"
+            />
+          }
           showChevron
           onPress={() => router.push(APP_ROUTES.RENT_PREVIEW)}
         />
@@ -41,7 +73,7 @@ export default function TenantsScreen() {
       <EmptyState
         icon="tenants"
         title="Tenant Directory"
-        description="This screen will hold active and past resident records, room and bed assignments, monthly or daily rent agreements, and move-out records."
+        description="Hold active and past resident records, room and bed assignments, monthly or daily rent agreements, and move-out records."
       />
 
       <PlannedCapabilityList

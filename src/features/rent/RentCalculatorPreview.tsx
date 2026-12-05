@@ -146,10 +146,18 @@ function statusTone(status: RentAgreementStatus): SemanticTone {
   }
 }
 
-export function RentCalculatorPreview() {
-  const initialPreset = PRESET_SCENARIOS[0];
+export interface RentCalculatorPreviewProps {
+  actualRole?: UserRole | null;
+}
 
-  const [role, setRole] = useState<UserRole>('owner');
+export function RentCalculatorPreview({
+  actualRole,
+}: RentCalculatorPreviewProps = {}) {
+  const initialPreset = PRESET_SCENARIOS[0];
+  const isLockedToWarden = actualRole === 'warden';
+
+  const [role, setRole] = useState<UserRole>(actualRole ?? 'owner');
+  const effectiveRole: UserRole = isLockedToWarden ? 'warden' : role;
   const [agreement, setAgreement] = useState<RentAgreement>(initialPreset.agreement);
   const [throughDateInput, setThroughDateInput] = useState(initialPreset.throughDateExclusive);
 
@@ -170,7 +178,10 @@ export function RentCalculatorPreview() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
-  const permissions = useMemo(() => getRentPermissions(role, agreement), [role, agreement]);
+  const permissions = useMemo(
+    () => getRentPermissions(effectiveRole, agreement),
+    [effectiveRole, agreement]
+  );
 
   const scheduleResult = useMemo(() => {
     try {
@@ -204,7 +215,7 @@ export function RentCalculatorPreview() {
       const nextId = `agr-draft-${Date.now()}`;
 
       const created = createDraftRentAgreement({
-        role,
+        role: effectiveRole,
         id: nextId,
         propertyId: 'prop-demo-1',
         tenantId: 'ten-demo-local',
@@ -233,7 +244,7 @@ export function RentCalculatorPreview() {
     try {
       const rentAmountPaise = parseRupeesInputToPaise(newTermRupees);
       const updated = addRentTermToAgreement({
-        role,
+        role: effectiveRole,
         agreement,
         term: {
           id: `term-${agreement.terms.length + 1}-${Date.now()}`,
@@ -263,7 +274,7 @@ export function RentCalculatorPreview() {
     try {
       if (action === 'activate') {
         const next = transitionRentAgreementStatus({
-          role,
+          role: effectiveRole,
           agreement,
           nextStatus: 'active',
           stayStatus: 'active',
@@ -272,7 +283,7 @@ export function RentCalculatorPreview() {
         setActionNotice(`Activated ${next.agreementNumber}. Historical terms are now locked.`);
       } else if (action === 'cancel') {
         const next = transitionRentAgreementStatus({
-          role,
+          role: effectiveRole,
           agreement,
           nextStatus: 'cancelled',
         });
@@ -280,7 +291,7 @@ export function RentCalculatorPreview() {
         setActionNotice(`Cancelled draft ${next.agreementNumber}.`);
       } else if (action === 'end') {
         const next = transitionRentAgreementStatus({
-          role,
+          role: effectiveRole,
           agreement,
           nextStatus: 'ended',
           endDate: actionEndDate.trim(),
@@ -321,41 +332,43 @@ export function RentCalculatorPreview() {
         <View style={styles.rowBetween}>
           <View style={styles.flexText}>
             <AppText variant="subheading" color="textPrimary">
-              Active Preview Role
+              {isLockedToWarden ? 'Verified Role: Warden' : 'Active Preview Role'}
             </AppText>
             <AppText variant="caption" color="textSecondary">
-              {role === 'owner'
+              {effectiveRole === 'owner'
                 ? 'Owner: may create drafts, add versioned terms, activate, end, or cancel'
                 : 'Warden: read-only access to agreement terms and rent schedule'}
             </AppText>
           </View>
           <StatusBadge
-            label={role === 'owner' ? 'Owner (Full)' : 'Warden (Read-Only)'}
-            tone={role === 'owner' ? 'success' : 'info'}
+            label={effectiveRole === 'owner' ? 'Owner (Full)' : 'Warden (Read-Only)'}
+            tone={effectiveRole === 'owner' ? 'success' : 'info'}
           />
         </View>
-        <View style={styles.buttonRow}>
-          <AppButton
-            label="Owner View"
-            size="sm"
-            variant={role === 'owner' ? 'primary' : 'outline'}
-            onPress={() => {
-              setRole('owner');
-              setActionError(null);
-            }}
-            style={styles.flexButton}
-          />
-          <AppButton
-            label="Warden View"
-            size="sm"
-            variant={role === 'warden' ? 'primary' : 'outline'}
-            onPress={() => {
-              setRole('warden');
-              setActionError(null);
-            }}
-            style={styles.flexButton}
-          />
-        </View>
+        {!isLockedToWarden ? (
+          <View style={styles.buttonRow}>
+            <AppButton
+              label="Owner View"
+              size="sm"
+              variant={effectiveRole === 'owner' ? 'primary' : 'outline'}
+              onPress={() => {
+                setRole('owner');
+                setActionError(null);
+              }}
+              style={styles.flexButton}
+            />
+            <AppButton
+              label="Warden View"
+              size="sm"
+              variant={effectiveRole === 'warden' ? 'primary' : 'outline'}
+              onPress={() => {
+                setRole('warden');
+                setActionError(null);
+              }}
+              style={styles.flexButton}
+            />
+          </View>
+        ) : null}
       </SurfaceCard>
 
       <SectionHeader

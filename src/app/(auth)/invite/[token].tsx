@@ -1,0 +1,94 @@
+import { useEffect, useMemo } from 'react';
+import { StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+
+import { ScreenContainer, ScreenHeader } from '@/components/layout';
+import {
+  AppButton,
+  ErrorState,
+  LoadingState,
+} from '@/components/ui';
+import { Spacing } from '@/constants/theme';
+import { useRouteGuards } from '@/features/access';
+import { extractInvitationToken, useWardenInvite } from '@/features/invitations';
+import { APP_ROUTES } from '@/types/navigation';
+
+export default function InviteDeepLinkScreen() {
+  const { token } = useLocalSearchParams<{ token?: string | string[] }>();
+  const { stageTokenFromDeepLink, cancelInviteFlow } = useWardenInvite();
+  const guards = useRouteGuards();
+
+  const rawParam = Array.isArray(token) ? token[0] : token;
+  const candidate = typeof rawParam === 'string' ? rawParam : '';
+
+  const extraction = useMemo(
+    () => extractInvitationToken(candidate),
+    [candidate]
+  );
+
+  useEffect(() => {
+    if (!extraction.ok) {
+      return;
+    }
+    const outcome = stageTokenFromDeepLink(candidate);
+    if (outcome.ok) {
+      router.replace(APP_ROUTES.INVITE);
+    }
+  }, [candidate, extraction.ok, stageTokenFromDeepLink]);
+
+  if (!extraction.ok) {
+    return (
+      <ScreenContainer
+        header={
+          <ScreenHeader
+            title="Warden Invitation"
+            subtitle="Invalid invitation link"
+            showBack
+          />
+        }>
+        <ErrorState
+          title="Invitation link could not be opened"
+          message={extraction.error}
+          retryLabel="Enter Invitation Manually"
+          onRetry={() => {
+            cancelInviteFlow();
+            router.replace(APP_ROUTES.INVITE);
+          }}
+        />
+        <View style={styles.actions}>
+          <AppButton
+            label="Return to BinRo PG"
+            variant="outline"
+            fullWidth
+            onPress={() => {
+              cancelInviteFlow();
+              router.replace(guards.defaultAuthenticatedDestination);
+            }}
+          />
+        </View>
+      </ScreenContainer>
+    );
+  }
+
+  return (
+    <ScreenContainer
+      header={
+        <ScreenHeader
+          title="Warden Invitation"
+          subtitle="Opening invitation"
+          showBack
+        />
+      }>
+      <LoadingState
+        title="Opening invitation..."
+        description="Preparing your BinRo PG warden invitation."
+      />
+    </ScreenContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  actions: {
+    gap: Spacing.sm,
+  },
+});

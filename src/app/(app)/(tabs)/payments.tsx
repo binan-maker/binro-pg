@@ -7,11 +7,14 @@ import {
   ScreenHeader,
 } from '@/components/layout';
 import { EmptyState, ListRow, SectionHeader, StatusBadge, SurfaceCard } from '@/components/ui';
+import { useAccess, usePermissions } from '@/features/access';
 import { PAYMENTS_PLANNED_CAPABILITIES } from '@/features/modules';
 import { APP_ROUTES } from '@/types/navigation';
 import { formatIndianDate, formatInr } from '@/utils/format';
 
 export default function PaymentsScreen() {
+  const { activeProperty } = useAccess();
+  const permissions = usePermissions();
   const sampleDate = formatIndianDate(new Date());
 
   return (
@@ -20,22 +23,50 @@ export default function PaymentsScreen() {
       header={
         <ScreenHeader
           title="Payments"
-          subtitle="Rent dues, collections & deposits"
-          rightAction={<StatusBadge label="Foundation" tone="info" />}
+          subtitle={
+            activeProperty
+              ? `${activeProperty.name} · Rent dues & deposits`
+              : 'Rent dues, collections & deposits'
+          }
+          rightAction={
+            <StatusBadge
+              label={permissions.canManagePayments ? 'Owner · Manage' : 'Warden · Read-Only'}
+              tone={permissions.canManagePayments ? 'success' : 'info'}
+            />
+          }
         />
       }>
-      <FoundationBanner message="Rent calculations are previewed locally in Stage 04. Payment entry, receipts, deposits, and ledger corrections remain excluded until Stage 05." />
+      <FoundationBanner
+        message={
+          permissions.canManagePayments
+            ? 'Rent calculations are previewed locally. Payment recording, allocations, reversals, and security deposit updates are restricted to the property owner.'
+            : 'Wardens have read-only visibility into rent schedules, payment status, and security deposits. Recording or reversing payments is restricted to the property owner.'
+        }
+      />
 
       <SectionHeader
-        title="Stage 04 Preview"
-        subtitle="Deterministic rent agreement terms & monthly/daily proration"
+        title="Rent Calculation Preview"
+        subtitle={
+          permissions.canManageRentAgreements
+            ? 'Deterministic rent agreement terms & monthly/daily proration'
+            : 'Read-only view of deterministic rent proration rules'
+        }
       />
       <SurfaceCard padded={false}>
         <ListRow
           title="Rent Agreements & Calculation Preview"
-          subtitle="Test monthly/daily cycles, mid-period rent changes, and role rules"
+          subtitle={
+            permissions.canManageRentAgreements
+              ? 'Test monthly/daily cycles, mid-period rent changes, and role rules'
+              : 'Inspect monthly/daily cycles and proration schedules (read-only)'
+          }
           leadingIcon="rupee"
-          trailingAccessory={<StatusBadge label="Preview" tone="info" />}
+          trailingAccessory={
+            <StatusBadge
+              label={permissions.canManageRentAgreements ? 'Owner' : 'Read-Only'}
+              tone="info"
+            />
+          }
           showChevron
           onPress={() => router.push(APP_ROUTES.RENT_PREVIEW)}
         />
@@ -44,12 +75,16 @@ export default function PaymentsScreen() {
       <EmptyState
         icon="payments"
         title="Rent & Payment Ledger"
-        description="This screen will manage monthly and daily rent dues, full and partial payments, advances, security deposits, and audited payment corrections."
+        description={
+          permissions.canManagePayments
+            ? 'Manage monthly and daily rent dues, full and partial payments, advances, security deposits, and audited reversals.'
+            : 'View monthly and daily rent dues, recorded collections, and deposit balances for your assigned property.'
+        }
       />
 
       <SectionHeader
         title="Formatting Conventions"
-        subtitle="INR and Indian date display standards prepared for Stage 02+"
+        subtitle="INR and Indian date display standards"
       />
       <SurfaceCard padded={false}>
         <ListRow

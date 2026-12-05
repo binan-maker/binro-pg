@@ -2,18 +2,18 @@ import Constants from 'expo-constants';
 
 export interface PublicAppConfig {
   appName: string;
-  stageLabel: string;
+  productLabel: string;
+  backendNotice: string;
   version: string;
-  backendStatus: 'not_connected';
   primaryPlatform: 'android';
 }
 
 export function getPublicAppConfig(): PublicAppConfig {
   return {
     appName: 'BinRo PG',
-    stageLabel: 'Stage 01 · Product Foundation',
+    productLabel: 'PG & Hostel Management · India (INR)',
+    backendNotice: 'Backend configuration managed securely',
     version: Constants.expoConfig?.version ?? '1.0.0',
-    backendStatus: 'not_connected',
     primaryPlatform: 'android',
   };
 }

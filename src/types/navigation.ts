@@ -9,6 +9,9 @@ export const APP_ROUTES = {
   STAFF: '/staff' as Href,
   SETTINGS: '/settings' as Href,
   SIGN_IN: '/sign-in' as Href,
+  OWNER_ONBOARDING: '/onboarding' as Href,
+  NO_ACCESS: '/no-access' as Href,
+  LOADING: '/loading' as Href,
   INVITE: '/invite' as Href,
   RENT_PREVIEW: '/rent-preview' as Href,
 } as const;

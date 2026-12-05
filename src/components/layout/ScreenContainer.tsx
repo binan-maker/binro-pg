@@ -1,5 +1,12 @@
-import { type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { type ReactElement, type ReactNode } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  type RefreshControlProps,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
 import { LayoutConstants, Spacing } from '@/constants/theme';
@@ -11,6 +18,7 @@ export interface ScreenContainerProps {
   scrollable?: boolean;
   edges?: Edge[];
   hasBottomTabBar?: boolean;
+  refreshControl?: ReactElement<RefreshControlProps>;
 }
 
 export function ScreenContainer({
@@ -19,6 +27,7 @@ export function ScreenContainer({
   scrollable = true,
   edges = ['top', 'left', 'right'],
   hasBottomTabBar = false,
+  refreshControl,
 }: ScreenContainerProps) {
   const { colors } = useTheme();
   const bottomPadding = hasBottomTabBar ? Spacing.xxl : Spacing.xxxl;
@@ -38,6 +47,7 @@ export function ScreenContainer({
               styles.scrollContent,
               { paddingBottom: bottomPadding },
             ]}
+            refreshControl={refreshControl}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}>
             <View style={styles.inner}>{children}</View>
