@@ -241,3 +241,18 @@ export async function fetchStayFinancialPrecheck(
     };
   }
 }
+
+/**
+ * Ensures transient stay mutation result banners only apply to the active property
+ * that produced them, preventing stale cross-property banners after a property switch.
+ */
+export function resolveStayResultForActiveProperty<T>(
+  result: T | null,
+  resultPropertyId: string | null | undefined,
+  activePropertyId: string | null | undefined
+): T | null {
+  if (!result || !resultPropertyId || !activePropertyId) {
+    return null;
+  }
+  return resultPropertyId === activePropertyId ? result : null;
+}

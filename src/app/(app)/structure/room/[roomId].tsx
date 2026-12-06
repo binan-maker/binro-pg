@@ -32,7 +32,13 @@ import {
   useStructure,
 } from '@/features/structure';
 import { useTheme } from '@/hooks/use-theme';
-import { APP_ROUTES, buildFloorRoute } from '@/types/navigation';
+import {
+  APP_ROUTES,
+  buildAllocateStayRoute,
+  buildFloorRoute,
+  buildTenantDetailRoute,
+  buildTransferStayRoute,
+} from '@/types/navigation';
 import { formatIsoDateToIndian } from '@/utils/format';
 
 function getBedBadgeConfig(state: BedAvailabilityState): {
@@ -92,6 +98,7 @@ export default function RoomDetailScreen() {
     useState<BedViewModel | null>(null);
 
   const canManage = permissions.canManageRooms;
+  const canManageTenants = permissions.canManageTenants;
   const roomSummary = roomId ? getRoomSummary(roomId) : null;
   const parentFloor = roomSummary
     ? getFloorSummary(roomSummary.room.floorId)?.floor ?? null
@@ -186,8 +193,14 @@ export default function RoomDetailScreen() {
           onBackPress={handleBack}
           rightAction={
             <StatusBadge
-              label={canManage ? 'Owner · Manage' : 'Warden · Read Only'}
-              tone={canManage ? 'success' : 'info'}
+              label={
+                canManage
+                  ? 'Owner · Manage'
+                  : canManageTenants
+                    ? 'Warden · Manage Stays'
+                    : 'Read Only'
+              }
+              tone={canManage || canManageTenants ? 'success' : 'info'}
             />
           }
         />
@@ -355,6 +368,19 @@ export default function RoomDetailScreen() {
                   const isDeactivateBlocked =
                     bed.isActive &&
                     (isOccupied || occupancyStatus !== 'ready');
+                  const showAssignAction =
+                    canManageTenants && availabilityState === 'available';
+                  const showResidentAction = Boolean(
+                    activeStay && permissions.canViewTenants
+                  );
+                  const showTransferAction = Boolean(
+                    activeStay && canManageTenants
+                  );
+                  const hasFooterActions =
+                    canManage ||
+                    showAssignAction ||
+                    showResidentAction ||
+                    showTransferAction;
 
                   return (
                     <SurfaceCard key={bed.id} padded={false}>
@@ -434,7 +460,7 @@ export default function RoomDetailScreen() {
                         </View>
                       </View>
 
-                      {canManage ? (
+                      {hasFooterActions ? (
                         <View
                           style={[
                             styles.cardFooter,
@@ -443,35 +469,78 @@ export default function RoomDetailScreen() {
                               backgroundColor: colors.surfaceSubtle,
                             },
                           ]}>
-                          <AppButton
-                            label="Edit"
-                            size="sm"
-                            variant="outline"
-                            disabled={isMutating}
-                            onPress={() => {
-                              clearActionError();
-                              setFormConfig({
-                                kind: 'bed',
-                                mode: 'edit',
-                                bed,
-                                availableRooms: availableRoomChoices,
-                                hasActiveStayInBed: doesBedHaveActiveStay(
-                                  bed.id,
-                                  activeStays
-                                ),
-                              });
-                            }}
-                          />
-                          <AppButton
-                            label={bed.isActive ? 'Deactivate' : 'Reactivate'}
-                            size="sm"
-                            variant="ghost"
-                            disabled={isMutating || isDeactivateBlocked}
-                            onPress={() => {
-                              clearActionError();
-                              setToggleBedTarget(bedVm);
-                            }}
-                          />
+                          {showAssignAction ? (
+                            <AppButton
+                              label="Assign Tenant"
+                              size="sm"
+                              variant="primary"
+                              disabled={isMutating}
+                              onPress={() =>
+                                router.push(
+                                  buildAllocateStayRoute({ bedId: bed.id })
+                                )
+                              }
+                            />
+                          ) : null}
+                          {showResidentAction && activeStay ? (
+                            <AppButton
+                              label="View Resident"
+                              size="sm"
+                              variant="outline"
+                              disabled={isMutating}
+                              onPress={() =>
+                                router.push(
+                                  buildTenantDetailRoute(activeStay.tenantId)
+                                )
+                              }
+                            />
+                          ) : null}
+                          {showTransferAction && activeStay ? (
+                            <AppButton
+                              label="Transfer"
+                              size="sm"
+                              variant="primary"
+                              disabled={isMutating}
+                              onPress={() =>
+                                router.push(
+                                  buildTransferStayRoute(activeStay.stayId)
+                                )
+                              }
+                            />
+                          ) : null}
+                          {canManage ? (
+                            <>
+                              <AppButton
+                                label="Edit"
+                                size="sm"
+                                variant="outline"
+                                disabled={isMutating}
+                                onPress={() => {
+                                  clearActionError();
+                                  setFormConfig({
+                                    kind: 'bed',
+                                    mode: 'edit',
+                                    bed,
+                                    availableRooms: availableRoomChoices,
+                                    hasActiveStayInBed: doesBedHaveActiveStay(
+                                      bed.id,
+                                      activeStays
+                                    ),
+                                  });
+                                }}
+                              />
+                              <AppButton
+                                label={bed.isActive ? 'Deactivate' : 'Reactivate'}
+                                size="sm"
+                                variant="ghost"
+                                disabled={isMutating || isDeactivateBlocked}
+                                onPress={() => {
+                                  clearActionError();
+                                  setToggleBedTarget(bedVm);
+                                }}
+                              />
+                            </>
+                          ) : null}
                         </View>
                       ) : null}
                     </SurfaceCard>

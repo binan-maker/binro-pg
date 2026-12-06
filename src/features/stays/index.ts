@@ -32,6 +32,7 @@ export {
   fetchAllocatableTenants,
   fetchStayFinancialPrecheck,
   mapStayRecord,
+  resolveStayResultForActiveProperty,
 } from './repository';
 export {
   createStayDbClientFromSupabase,

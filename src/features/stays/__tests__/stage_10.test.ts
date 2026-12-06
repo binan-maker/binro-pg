@@ -6,6 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import React from 'react';
 
+import { resolveAccessPermissions } from '@/features/access/permissions';
 import {
   evaluateRouteNavigation,
   type RoutingSnapshotInput,
@@ -31,6 +32,8 @@ import {
   buildAllocatableTenantOptions,
   buildAvailableBedOptions,
   fetchStayFinancialPrecheck,
+  mapStayRecord,
+  resolveStayResultForActiveProperty,
 } from '../repository';
 import { StayProviderBase, useStays } from '../stay-context-core';
 import { createStayController } from '../stay-controller';
@@ -703,13 +706,13 @@ describe('Stage 10B — Tenant Allocation, Bed Transfer, Checkout & Active Stay 
           error: null,
         };
       },
-      async insertBuilding() { return { data: null, error: null }; },
+      async createBuilding() { return { data: null, error: null }; },
       async updateBuilding() { return { data: null, error: null }; },
-      async insertFloor() { return { data: null, error: null }; },
+      async createFloor() { return { data: null, error: null }; },
       async updateFloor() { return { data: null, error: null }; },
-      async insertRoom() { return { data: null, error: null }; },
+      async createRoom() { return { data: null, error: null }; },
       async updateRoom() { return { data: null, error: null }; },
-      async insertBeds() { return { data: null, error: null }; },
+      async createBeds() { return { data: null, error: null }; },
       async updateBed() { return { data: null, error: null }; },
     };
 
@@ -1237,6 +1240,18 @@ describe('Stage 10B — Tenant Allocation, Bed Transfer, Checkout & Active Stay 
     assert.match(roomScreenSource, /View Resident/);
     assert.match(roomScreenSource, /Transfer/);
 
+    const appLayoutSource = fs.readFileSync(
+      path.join(rootDir, 'src/app/(app)/_layout.tsx'),
+      'utf8'
+    );
+    assert.match(appLayoutSource, /StayProvider/);
+    assert.match(appLayoutSource, /stays\/allocate/);
+    assert.match(appLayoutSource, /stays\/transfer/);
+    assert.equal(
+      fs.existsSync(path.join(rootDir, 'src/app/%28app%29')),
+      false
+    );
+
     const tenantScreenSource = fs.readFileSync(
       path.join(rootDir, 'src/app/(app)/tenants/[tenantId].tsx'),
       'utf8'
@@ -1251,5 +1266,754 @@ describe('Stage 10B — Tenant Allocation, Bed Transfer, Checkout & Active Stay 
       buildTenantDetailRoute(TENANT_1),
       `/tenants/${TENANT_1}`
     );
+  });
+
+  it('10. Verifies owner/warden/no-access permissions, archived-property fail-closed controller, transfer/vacate/notes ambiguous recovery without blind retries, and adapter query contract', async () => {
+    // 10a. Permissions matrix & archived property fail-closed checks
+    const ownerPerms = resolveAccessPermissions('owner', {
+      id: PROP_1,
+      name: 'Active PG',
+      city: 'Bengaluru',
+      state: 'Karnataka',
+      currencyCode: 'INR',
+      ownerUserId: USER_OWNER,
+      membershipId: null,
+      membershipStatus: null,
+      createdAt: '2026-10-01T00:00:00Z',
+      status: 'active',
+      role: 'owner',
+    });
+    assert.equal(ownerPerms.canManageTenants, true);
+    assert.equal(ownerPerms.canManagePayments, true);
+    assert.equal(ownerPerms.canManageRooms, true);
+
+    const wardenPerms = resolveAccessPermissions('warden', {
+      id: PROP_1,
+      name: 'Active PG',
+      city: 'Bengaluru',
+      state: 'Karnataka',
+      currencyCode: 'INR',
+      ownerUserId: USER_OWNER,
+      membershipId: 'mem-1',
+      membershipStatus: 'active',
+      createdAt: '2026-10-01T00:00:00Z',
+      status: 'active',
+      role: 'warden',
+    });
+    assert.equal(wardenPerms.canManageTenants, true);
+    assert.equal(wardenPerms.canManagePayments, false);
+    assert.equal(wardenPerms.canManageRooms, false);
+
+    const noAccessPerms = resolveAccessPermissions('no_access', null);
+    assert.equal(noAccessPerms.canManageTenants, false);
+
+    const db = createMockStayDb({
+      stays: [
+        makeStayRow({
+          id: STAY_1,
+          property_id: PROP_1,
+          tenant_id: TENANT_1,
+          bed_id: BED_1,
+          check_in_date: '2026-10-01',
+          notes: 'Initial note',
+          status: 'active',
+        }),
+      ],
+    });
+
+    const controller = createStayController({
+      resolveClient: () => ({ ok: true, client: db.client }),
+      getTodayIst: () => '2026-10-20',
+    });
+
+    controller.syncAccess({
+      userId: USER_OWNER,
+      activePropertyId: PROP_1,
+      activeRole: 'owner',
+      propertyStatus: 'archived',
+      isAccessResolving: false,
+    });
+    const archivedUpdate = await controller.updateActiveStayNotes(
+      { stayId: STAY_1, notes: 'Blocked' },
+      { id: STAY_1, status: 'active' }
+    );
+    assert.equal(archivedUpdate.ok, false);
+    assert.equal(db.state.notesCalls.length, 0);
+
+    // Switch back to active warden access
+    controller.syncAccess({
+      userId: USER_WARDEN,
+      activePropertyId: PROP_1,
+      activeRole: 'warden',
+      propertyStatus: 'active',
+      isAccessResolving: false,
+    });
+
+    // 10b. Ambiguous network error during updateActiveStayNotes when DB DID NOT apply change -> fails ambiguous, no blind retry
+    db.state.notesOverride = async () => ({
+      data: null,
+      error: { message: 'Network request failed' },
+    });
+    const ambiguousNotes = await controller.updateActiveStayNotes(
+      { stayId: STAY_1, notes: 'Unapplied note' },
+      { id: STAY_1, status: 'active' }
+    );
+    assert.equal(ambiguousNotes.ok, false);
+    if (!ambiguousNotes.ok) {
+      assert.equal(ambiguousNotes.outcome, 'ambiguous');
+    }
+    assert.equal(db.state.notesCalls.length, 1);
+
+    // 10c. Ambiguous network error during transferTenant when backend DID commit -> reconciles cleanly, no blind retry
+    const bed2Option = {
+      bedId: BED_2,
+      bedLabel: 'Bed 2',
+      roomId: ROOM_1,
+      roomLabel: '101',
+      floorId: FLOOR_1,
+      floorLabel: 'First Floor',
+      buildingId: BUILDING_1,
+      buildingName: 'Block A',
+      locationLabel: 'Block A · First Floor · Room 101 · Bed 2',
+    };
+    const origStay = makeStayRow({
+      id: STAY_1,
+      property_id: PROP_1,
+      tenant_id: TENANT_1,
+      bed_id: BED_1,
+      check_in_date: '2026-10-01',
+      status: 'active',
+    });
+    const origRecord = {
+      id: origStay.id,
+      propertyId: origStay.property_id,
+      tenantId: origStay.tenant_id,
+      bedId: origStay.bed_id,
+      previousStayId: origStay.previous_stay_id,
+      checkInDate: origStay.check_in_date,
+      checkOutDate: origStay.check_out_date,
+      status: origStay.status,
+      notes: origStay.notes,
+      createdBy: origStay.created_by,
+      closedBy: origStay.closed_by,
+      createdAt: origStay.created_at,
+      updatedAt: origStay.updated_at,
+    };
+    db.state.transferOverride = async (payload) => {
+      db.state.stays[0]!.status = 'transferred';
+      db.state.stays[0]!.check_out_date = payload.transferDate;
+      db.state.stays.push(
+        makeStayRow({
+          id: STAY_2,
+          property_id: PROP_1,
+          tenant_id: TENANT_1,
+          bed_id: payload.targetBedId,
+          previous_stay_id: payload.stayId,
+          check_in_date: payload.transferDate,
+          status: 'active',
+          notes: payload.notes,
+        })
+      );
+      return { data: null, error: { message: 'Failed to fetch' } };
+    };
+    const reconciledTransfer = await controller.transferTenant(
+      {
+        stayId: STAY_1,
+        targetBedId: BED_2,
+        transferDate: '2026-10-15',
+        notes: 'Moved room',
+      },
+      origRecord,
+      { selectedBedOption: bed2Option, bedChecked: true }
+    );
+    assert.equal(reconciledTransfer.ok, true);
+    if (reconciledTransfer.ok) {
+      assert.equal(reconciledTransfer.reconciled, true);
+      assert.equal(reconciledTransfer.data.id, STAY_2);
+    }
+    assert.equal(db.state.transferCalls.length, 1);
+
+    // 10d. Ambiguous network error during vacateStay when backend DID commit -> reconciles cleanly, no blind retry
+    assert.ok(reconciledTransfer.ok);
+    db.state.vacateOverride = async (payload) => {
+      const target = db.state.stays.find((s) => s.id === payload.stayId)!;
+      target.status = 'vacated';
+      target.check_out_date = payload.checkOutDate;
+      target.closed_by = payload.closedBy;
+      return { data: null, error: { status: 504, message: 'Gateway timeout' } };
+    };
+    const reconciledVacate = await controller.vacateStay(
+      {
+        stayId: STAY_2,
+        checkOutDate: '2026-10-20',
+        updateNotes: false,
+      },
+      reconciledTransfer.data
+    );
+    assert.equal(reconciledVacate.ok, true);
+    if (reconciledVacate.ok) {
+      assert.equal(reconciledVacate.reconciled, true);
+      assert.equal(reconciledVacate.data.status, 'vacated');
+    }
+    assert.equal(db.state.vacateCalls.length, 1);
+
+    controller.dispose();
+
+    // 10e. Verify Supabase adapter enforces property scope, status='active' update guards, and exact transfer RPC parameters
+    const adapterSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/features/stays/supabase-client-adapter.ts'),
+      'utf8'
+    );
+    assert.match(adapterSource, /\.from\('tenant_stays'\)\s*\.insert\(/);
+    assert.match(adapterSource, /rpc\('transfer_tenant_bed',\s*\{/);
+    assert.match(adapterSource, /p_stay_id:\s*stayId/);
+    assert.match(adapterSource, /p_target_bed_id:\s*targetBedId/);
+    assert.match(adapterSource, /p_transfer_date:\s*transferDate/);
+    assert.match(adapterSource, /p_notes:\s*notes/);
+    assert.match(adapterSource, /status:\s*'vacated'/);
+    assert.match(adapterSource, /\.eq\('status',\s*'active'\)/);
+  });
+
+  it('11. Refreshes both Structure and Tenant contexts on PGRST116 concurrent checkout or active-stay notes update without false success', async () => {
+    const vacateMapped = classifyAndMapStayError(
+      { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' },
+      'vacate'
+    );
+    assert.equal(vacateMapped.category, 'stale_stay');
+    assert.equal(vacateMapped.isAmbiguousNetwork, false);
+    assert.match(vacateMapped.message, /no longer active/i);
+
+    const notesMapped = classifyAndMapStayError(
+      { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' },
+      'update_notes'
+    );
+    assert.equal(notesMapped.category, 'stale_stay');
+    assert.equal(notesMapped.isAmbiguousNetwork, false);
+
+    // Must not globally remap PGRST116 on other operations such as load
+    const loadMapped = classifyAndMapStayError(
+      { code: 'PGRST116', message: 'JSON object requested, multiple (or no) rows returned' },
+      'load'
+    );
+    assert.equal(loadMapped.category, 'not_found');
+
+    const db = createMockStayDb({
+      stays: [
+        makeStayRow({
+          id: STAY_1,
+          property_id: PROP_1,
+          tenant_id: TENANT_1,
+          bed_id: BED_1,
+          check_in_date: '2026-10-01',
+          notes: 'Initial note',
+          status: 'active',
+        }),
+      ],
+    });
+
+    const structureDb: StructureDbClientLike = {
+      async listBuildings() {
+        return {
+          data: [{ id: BUILDING_1, property_id: PROP_1, name: 'Block A', is_active: true, created_by: USER_OWNER, created_at: '', updated_at: '' }],
+          error: null,
+        };
+      },
+      async listFloors() {
+        return {
+          data: [{ id: FLOOR_1, property_id: PROP_1, building_id: BUILDING_1, floor_label: 'First Floor', sort_order: 1, is_active: true, created_by: USER_OWNER, created_at: '', updated_at: '' }],
+          error: null,
+        };
+      },
+      async listRooms() {
+        return {
+          data: [{ id: ROOM_1, property_id: PROP_1, floor_id: FLOOR_1, room_label: '101', is_active: true, created_by: USER_OWNER, created_at: '', updated_at: '' }],
+          error: null,
+        };
+      },
+      async listBeds() {
+        return {
+          data: [
+            { id: BED_1, property_id: PROP_1, room_id: ROOM_1, bed_label: 'Bed 1', is_active: true, created_by: USER_OWNER, created_at: '', updated_at: '' },
+            { id: BED_2, property_id: PROP_1, room_id: ROOM_1, bed_label: 'Bed 2', is_active: true, created_by: USER_OWNER, created_at: '', updated_at: '' },
+          ],
+          error: null,
+        };
+      },
+      async listActiveStays() {
+        return {
+          data: db.state.stays
+            .filter((s) => s.status === 'active')
+            .map((s) => ({
+              id: s.id,
+              property_id: s.property_id,
+              bed_id: s.bed_id,
+              tenant_id: s.tenant_id,
+              check_in_date: s.check_in_date,
+              status: 'active' as const,
+            })),
+          error: null,
+        };
+      },
+      async listTenantsByIds(_pid, ids) {
+        return {
+          data: db.state.tenants
+            .filter((t) => ids.includes(t.id))
+            .map((t) => ({
+              id: t.id,
+              property_id: t.property_id,
+              full_name: t.full_name,
+              phone_e164: t.phone_e164,
+              status: t.status,
+            })),
+          error: null,
+        };
+      },
+      async createBuilding() { return { data: null, error: null }; },
+      async updateBuilding() { return { data: null, error: null }; },
+      async createFloor() { return { data: null, error: null }; },
+      async updateFloor() { return { data: null, error: null }; },
+      async createRoom() { return { data: null, error: null }; },
+      async updateRoom() { return { data: null, error: null }; },
+      async createBeds() { return { data: null, error: null }; },
+      async updateBed() { return { data: null, error: null }; },
+    };
+
+    const tenantDb: TenantDbClientLike = {
+      async listTenantsPage() {
+        return {
+          data: db.state.tenants.map(
+            (t): TenantDbRow => ({
+              id: t.id,
+              property_id: t.property_id,
+              full_name: t.full_name,
+              phone_e164: t.phone_e164,
+              alternate_phone_e164: null,
+              emergency_contact_name: null,
+              emergency_contact_phone_e164: null,
+              notes: null,
+              status: t.status,
+              created_by: USER_OWNER,
+              created_at: '2026-10-01T00:00:00Z',
+              updated_at: '2026-10-01T00:00:00Z',
+            })
+          ),
+          error: null,
+        };
+      },
+      async getTenantById(pid, tid) {
+        const t = db.state.tenants.find((x) => x.property_id === pid && x.id === tid);
+        if (!t) return { data: null, error: null };
+        return {
+          data: {
+            id: t.id,
+            property_id: t.property_id,
+            full_name: t.full_name,
+            phone_e164: t.phone_e164,
+            alternate_phone_e164: null,
+            emergency_contact_name: null,
+            emergency_contact_phone_e164: null,
+            notes: null,
+            status: t.status,
+            created_by: USER_OWNER,
+            created_at: '2026-10-01T00:00:00Z',
+            updated_at: '2026-10-01T00:00:00Z',
+          },
+          error: null,
+        };
+      },
+      async listActiveStaysForProperty(pid) {
+        return {
+          data: db.state.stays.filter((s) => s.property_id === pid && s.status === 'active'),
+          error: null,
+        };
+      },
+      async listStaysForTenant(pid, tid) {
+        return {
+          data: db.state.stays.filter((s) => s.property_id === pid && s.tenant_id === tid),
+          error: null,
+        };
+      },
+      async listBedLocations(pid, bedIds) {
+        const allBeds = [
+          { id: BED_1, property_id: PROP_1, room_id: ROOM_1, bed_label: 'Bed 1' },
+          { id: BED_2, property_id: PROP_1, room_id: ROOM_1, bed_label: 'Bed 2' },
+        ];
+        return {
+          data: allBeds
+            .filter((b) => b.property_id === pid && bedIds.includes(b.id))
+            .map((bed) => ({
+              bed,
+              room: { id: ROOM_1, property_id: PROP_1, floor_id: FLOOR_1, room_label: '101' },
+              floor: { id: FLOOR_1, property_id: PROP_1, building_id: BUILDING_1, floor_label: 'First Floor' },
+              building: { id: BUILDING_1, property_id: PROP_1, name: 'Block A' },
+            })),
+          error: null,
+        };
+      },
+      async createTenant() { return { data: null, error: null }; },
+      async updateTenant() { return { data: null, error: null }; },
+    };
+
+    const structureCtrl = createStructureController({
+      resolveClient: () => ({ ok: true, client: structureDb }),
+    });
+    const tenantCtrl = createTenantController({
+      resolveClient: () => ({ ok: true, client: tenantDb }),
+    });
+    let refreshCount = 0;
+    const stayCtrl = createStayController({
+      resolveClient: () => ({ ok: true, client: db.client }),
+      getTodayIst: () => '2026-10-20',
+      onStaysChanged: async () => {
+        refreshCount += 1;
+        await Promise.all([
+          structureCtrl.refreshStructure(),
+          tenantCtrl.refreshDirectory(),
+          tenantCtrl.refreshTenantDetail(),
+        ]);
+      },
+    });
+
+    const ownerAccess = {
+      userId: USER_OWNER,
+      activePropertyId: PROP_1,
+      activeRole: 'owner' as const,
+      propertyStatus: 'active' as const,
+      isAccessResolving: false,
+    };
+    structureCtrl.syncAccess(ownerAccess);
+    tenantCtrl.syncAccess(ownerAccess);
+    stayCtrl.syncAccess(ownerAccess);
+    await flushMicrotasks();
+    await tenantCtrl.loadTenantDetail(TENANT_1);
+
+    assert.equal(structureCtrl.getSnapshot().activeStays.length, 1);
+    assert.equal(tenantCtrl.getSnapshot().detail.activeStay?.id, STAY_1);
+
+    // Simulate another session closing STAY_1 before this user submits vacateStay
+    const staleStayRecord = mapStayRecord(db.state.stays[0]!);
+    db.state.stays[0]!.status = 'vacated';
+    db.state.stays[0]!.check_out_date = '2026-10-19';
+    db.state.stays[0]!.closed_by = USER_WARDEN;
+
+    const concurrentVacateRes = await stayCtrl.vacateStay(
+      {
+        stayId: STAY_1,
+        checkOutDate: '2026-10-20',
+        updateNotes: false,
+      },
+      staleStayRecord
+    );
+
+    assert.equal(concurrentVacateRes.ok, false);
+    if (!concurrentVacateRes.ok) {
+      assert.equal(concurrentVacateRes.category, 'stale_stay');
+      assert.equal(concurrentVacateRes.outcome, 'failed');
+      assert.match(concurrentVacateRes.error, /no longer active/i);
+    }
+    assert.equal(refreshCount, 1);
+    assert.equal(structureCtrl.getSnapshot().activeStays.length, 0);
+    assert.equal(tenantCtrl.getSnapshot().detail.activeStay, null);
+    assert.equal(tenantCtrl.getSnapshot().detail.stays[0]?.status, 'vacated');
+
+    // Simulate another session transferring STAY_2 to BED_2 before active-stay notes update
+    db.state.stays = [
+      makeStayRow({
+        id: STAY_2,
+        property_id: PROP_1,
+        tenant_id: TENANT_1,
+        bed_id: BED_1,
+        check_in_date: '2026-10-01',
+        status: 'active',
+      }),
+    ];
+    await Promise.all([
+      structureCtrl.refreshStructure(),
+      tenantCtrl.refreshDirectory(),
+      tenantCtrl.refreshTenantDetail(),
+    ]);
+    assert.equal(structureCtrl.getSnapshot().activeStays[0]?.bedId, BED_1);
+    assert.equal(tenantCtrl.getSnapshot().detail.activeStay?.id, STAY_2);
+
+    // Concurrent transfer on server marks STAY_2 transferred and opens STAY_NEW on BED_2
+    db.state.stays[0]!.status = 'transferred';
+    db.state.stays[0]!.check_out_date = '2026-10-20';
+    db.state.stays.push(
+      makeStayRow({
+        id: '99999999-9999-4999-8999-999999999977',
+        property_id: PROP_1,
+        tenant_id: TENANT_1,
+        bed_id: BED_2,
+        previous_stay_id: STAY_2,
+        check_in_date: '2026-10-20',
+        status: 'active',
+      })
+    );
+
+    const concurrentNotesRes = await stayCtrl.updateActiveStayNotes(
+      { stayId: STAY_2, notes: 'Stale note update' },
+      { id: STAY_2, status: 'active' }
+    );
+
+    assert.equal(concurrentNotesRes.ok, false);
+    if (!concurrentNotesRes.ok) {
+      assert.equal(concurrentNotesRes.category, 'stale_stay');
+      assert.equal(concurrentNotesRes.outcome, 'failed');
+    }
+    assert.equal(refreshCount, 2);
+    assert.equal(structureCtrl.getSnapshot().activeStays[0]?.bedId, BED_2);
+    assert.equal(tenantCtrl.getSnapshot().detail.activeStay?.bedId, BED_2);
+
+    structureCtrl.dispose();
+    tenantCtrl.dispose();
+    stayCtrl.dispose();
+  });
+
+  it('12. Preserves mutation mutex ownership across property switches so an older mutation settling never unlocks a newer mutation', async () => {
+    const d1 = createDeferred<StayQuerySingleResponse<StayDbRow>>();
+    const d2 = createDeferred<StayQuerySingleResponse<StayDbRow>>();
+    const dReject = createDeferred<StayQuerySingleResponse<StayDbRow>>();
+    const d4 = createDeferred<StayQuerySingleResponse<StayDbRow>>();
+    let callIndex = 0;
+
+    const db = createMockStayDb({
+      insertOverride: (payload) => {
+        callIndex += 1;
+        if (callIndex === 1) return d1.promise;
+        if (callIndex === 2) return d2.promise;
+        if (callIndex === 3) return dReject.promise;
+        if (callIndex === 4) return d4.promise;
+        return Promise.resolve({
+          data: makeStayRow({
+            property_id: payload.propertyId,
+            tenant_id: payload.tenantId,
+            bed_id: payload.bedId,
+          }),
+          error: null,
+        });
+      },
+    });
+
+    const controller = createStayController({
+      resolveClient: () => ({ ok: true, client: db.client }),
+      getTodayIst: () => '2026-10-20',
+    });
+
+    controller.syncAccess({
+      userId: USER_OWNER,
+      activePropertyId: PROP_1,
+      activeRole: 'owner',
+      propertyStatus: 'active',
+      isAccessResolving: false,
+    });
+
+    const bed1Option = {
+      bedId: BED_1,
+      bedLabel: 'Bed 1',
+      roomId: ROOM_1,
+      roomLabel: '101',
+      floorId: FLOOR_1,
+      floorLabel: 'First Floor',
+      buildingId: BUILDING_1,
+      buildingName: 'Block A',
+      locationLabel: 'Block A · First Floor · Room 101 · Bed 1',
+    };
+
+    // Start M1 on PROP_1
+    const m1 = controller.allocateTenant(
+      { tenantId: TENANT_1, bedId: BED_1, checkInDate: '2026-10-10' },
+      { tenantStatus: 'active', tenantHasActiveStay: false, selectedBedOption: bed1Option, bedChecked: true }
+    );
+    assert.equal(controller.getSnapshot().isMutating, true);
+
+    // Switch property to PROP_2 and start M2 while M1 is still pending
+    controller.syncAccess({
+      userId: USER_OWNER,
+      activePropertyId: PROP_2,
+      activeRole: 'owner',
+      propertyStatus: 'active',
+      isAccessResolving: false,
+    });
+    assert.equal(controller.getSnapshot().isMutating, false);
+
+    const m2 = controller.allocateTenant(
+      { tenantId: TENANT_2, bedId: BED_2, checkInDate: '2026-10-10' },
+      {
+        tenantStatus: 'active',
+        tenantHasActiveStay: false,
+        selectedBedOption: { ...bed1Option, bedId: BED_2 },
+        bedChecked: true,
+      }
+    );
+    assert.equal(controller.getSnapshot().isMutating, true);
+
+    // Settle older M1 now — it must fail as stale AND MUST NOT release M2's lock
+    d1.resolve({
+      data: makeStayRow({ id: STAY_1, property_id: PROP_1, tenant_id: TENANT_1, bed_id: BED_1 }),
+      error: null,
+    });
+    const m1Res = await m1;
+    assert.equal(m1Res.ok, false);
+    assert.equal(controller.getSnapshot().isMutating, true);
+    assert.equal(controller.getSnapshot().propertyId, PROP_2);
+
+    // A competing M3 on PROP_2 must still be blocked by M2's active lock
+    const m3Res = await controller.allocateTenant(
+      { tenantId: TENANT_1, bedId: BED_1, checkInDate: '2026-10-10' },
+      { tenantStatus: 'active', tenantHasActiveStay: false, selectedBedOption: bed1Option, bedChecked: true }
+    );
+    assert.equal(m3Res.ok, false);
+    if (!m3Res.ok) {
+      assert.equal(m3Res.outcome, 'rejected_in_flight');
+    }
+    assert.equal(db.state.insertCalls.length, 2);
+
+    // Settle M2 cleanly and confirm its own lock releases
+    d2.resolve({
+      data: makeStayRow({ id: STAY_2, property_id: PROP_2, tenant_id: TENANT_2, bed_id: BED_2 }),
+      error: null,
+    });
+    const m2Res = await m2;
+    assert.equal(m2Res.ok, true);
+    assert.equal(controller.getSnapshot().isMutating, false);
+
+    // Also verify rejected older mutation settling after context switch cannot unlock newer M4
+    const mOldReject = controller.allocateTenant(
+      { tenantId: TENANT_1, bedId: BED_1, checkInDate: '2026-10-10' },
+      { tenantStatus: 'active', tenantHasActiveStay: false, selectedBedOption: bed1Option, bedChecked: true }
+    );
+    controller.syncAccess({
+      userId: USER_OWNER,
+      activePropertyId: PROP_1,
+      activeRole: 'owner',
+      propertyStatus: 'active',
+      isAccessResolving: false,
+    });
+    const m4 = controller.allocateTenant(
+      { tenantId: TENANT_2, bedId: BED_2, checkInDate: '2026-10-10' },
+      {
+        tenantStatus: 'active',
+        tenantHasActiveStay: false,
+        selectedBedOption: { ...bed1Option, bedId: BED_2 },
+        bedChecked: true,
+      }
+    );
+    dReject.reject(new Error('Aborted stale request'));
+    const oldRejectRes = await mOldReject;
+    assert.equal(oldRejectRes.ok, false);
+    assert.equal(controller.getSnapshot().isMutating, true);
+
+    const blockedAfterReject = await controller.allocateTenant(
+      { tenantId: TENANT_1, bedId: BED_1, checkInDate: '2026-10-10' },
+      { tenantStatus: 'active', tenantHasActiveStay: false, selectedBedOption: bed1Option, bedChecked: true }
+    );
+    assert.equal(blockedAfterReject.ok, false);
+    if (!blockedAfterReject.ok) {
+      assert.equal(blockedAfterReject.outcome, 'rejected_in_flight');
+    }
+
+    d4.resolve({
+      data: makeStayRow({ id: STAY_1, property_id: PROP_1, tenant_id: TENANT_2, bed_id: BED_2 }),
+      error: null,
+    });
+    const m4Res = await m4;
+    assert.equal(m4Res.ok, true);
+    assert.equal(controller.getSnapshot().isMutating, false);
+
+    controller.dispose();
+  });
+
+  it('13. Clears allocation result state when active property changes without wiping unrelated form state', () => {
+    const allocResult = {
+      stay: mapStayRecord(
+        makeStayRow({ id: STAY_1, property_id: PROP_1, tenant_id: TENANT_1, bed_id: BED_1 })
+      ),
+      tenantName: 'Aarav Sharma',
+      reconciled: false,
+    };
+
+    assert.equal(
+      resolveStayResultForActiveProperty(allocResult, allocResult.stay.propertyId, PROP_1),
+      allocResult
+    );
+    assert.equal(
+      resolveStayResultForActiveProperty(allocResult, allocResult.stay.propertyId, PROP_2),
+      null
+    );
+    assert.equal(
+      resolveStayResultForActiveProperty(allocResult, allocResult.stay.propertyId, null),
+      null
+    );
+
+    const allocateSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/app/(app)/stays/allocate.tsx'),
+      'utf8'
+    );
+    assert.match(allocateSource, /resolveStayResultForActiveProperty/);
+    assert.match(
+      allocateSource,
+      /return\s*\(\)\s*=>\s*\{\s*setAllocatedResult\(null\);\s*\};\s*\},\s*\[activePropertyId\]/
+    );
+    assert.match(
+      allocateSource,
+      /result\.data\.propertyId === activePropertyIdRef\.current/
+    );
+    assert.match(allocateSource, /visibleAllocatedResult\s*\?/);
+  });
+
+  it('14. Clears transfer result state when active property changes without wiping unrelated form state', () => {
+    const transferResult = {
+      newStay: mapStayRecord(
+        makeStayRow({
+          id: STAY_2,
+          property_id: PROP_1,
+          tenant_id: TENANT_1,
+          bed_id: BED_2,
+          previous_stay_id: STAY_1,
+        })
+      ),
+      previousLocation: 'Block A · First Floor · Room 101 · Bed 1',
+      reconciled: false,
+    };
+
+    assert.equal(
+      resolveStayResultForActiveProperty(
+        transferResult,
+        transferResult.newStay.propertyId,
+        PROP_1
+      ),
+      transferResult
+    );
+    assert.equal(
+      resolveStayResultForActiveProperty(
+        transferResult,
+        transferResult.newStay.propertyId,
+        PROP_2
+      ),
+      null
+    );
+    assert.equal(
+      resolveStayResultForActiveProperty(
+        transferResult,
+        transferResult.newStay.propertyId,
+        null
+      ),
+      null
+    );
+
+    const transferSource = fs.readFileSync(
+      path.join(process.cwd(), 'src/app/(app)/stays/transfer.tsx'),
+      'utf8'
+    );
+    assert.match(transferSource, /resolveStayResultForActiveProperty/);
+    assert.match(
+      transferSource,
+      /return\s*\(\)\s*=>\s*\{\s*setTransferredResult\(null\);\s*\};\s*\},\s*\[activePropertyId\]/
+    );
+    assert.match(
+      transferSource,
+      /result\.data\.propertyId === activePropertyIdRef\.current/
+    );
+    assert.match(transferSource, /visibleTransferredResult\s*\?/);
   });
 });

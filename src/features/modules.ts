@@ -60,7 +60,7 @@ export const PAYMENTS_PLANNED_CAPABILITIES: PlannedCapabilityItem[] = [
   {
     id: 'correction-audit',
     title: 'Correction & Audit History',
-    description: 'Support warden corrections with owner oversight while preserving original entries.',
+    description: 'Track owner reversals, replacement entries, and period recalculations while preserving immutable financial records.',
   },
 ];
 
@@ -97,9 +97,9 @@ export const STAFF_PLANNED_CAPABILITIES: PlannedCapabilityItem[] = [
     ownerOnly: true,
   },
   {
-    id: 'correction-oversight',
-    title: 'Correction Oversight',
-    description: 'Review payment corrections submitted by wardens for owner verification.',
+    id: 'financial-visibility',
+    title: 'Financial Visibility Separation',
+    description: 'Keep rent agreement updates, payments, and deposit adjustments owner-only while giving wardens read-only visibility.',
     ownerOnly: true,
   },
 ];

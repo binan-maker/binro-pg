@@ -111,7 +111,8 @@ export function createStayController(
   let activeRole: 'owner' | 'warden' | null = null;
   let activePropertyStatus: 'active' | 'archived' | null = null;
   let accessEpoch = 0;
-  let mutationInFlight = false;
+  let nextMutationToken = 0;
+  let activeMutationToken: number | null = null;
   let disposed = false;
 
   function emit(next: StaySnapshot): void {
@@ -185,7 +186,7 @@ export function createStayController(
     activeRole = nextRole;
     activePropertyStatus = nextStatus;
     accessEpoch += 1;
-    mutationInFlight = false;
+    activeMutationToken = null;
 
     emit({
       ...INITIAL_SNAPSHOT,
@@ -297,7 +298,7 @@ export function createStayController(
       };
     }
 
-    if (mutationInFlight) {
+    if (activeMutationToken !== null) {
       return {
         ok: false,
         result: {
@@ -564,7 +565,9 @@ export function createStayController(
       };
     }
 
-    mutationInFlight = true;
+    nextMutationToken += 1;
+    const ownedMutationToken = nextMutationToken;
+    activeMutationToken = ownedMutationToken;
     emit({
       ...state,
       isMutating: true,
@@ -723,7 +726,9 @@ export function createStayController(
     } catch (error) {
       return handleFailureOrNetwork(error);
     } finally {
-      mutationInFlight = false;
+      if (activeMutationToken === ownedMutationToken) {
+        activeMutationToken = null;
+      }
     }
   }
 
@@ -1195,7 +1200,7 @@ export function createStayController(
     activePropertyId = null;
     activeRole = null;
     activePropertyStatus = null;
-    mutationInFlight = false;
+    activeMutationToken = null;
     listeners.clear();
   }
 

@@ -18,6 +18,15 @@ import {
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { useAccess, usePermissions } from '@/features/access';
 import {
+  StayRentAgreementSection,
+  useAgreements,
+} from '@/features/agreements';
+import {
+  StayCheckoutModal,
+  StayNotesModal,
+  useStays,
+} from '@/features/stays';
+import {
   TenantActionErrorBanner,
   TenantFormModal,
   type TenantFormModalConfig,
@@ -29,7 +38,11 @@ import {
   validateTenantArchivePrecondition,
 } from '@/features/tenants';
 import { useTheme } from '@/hooks/use-theme';
-import { APP_ROUTES } from '@/types/navigation';
+import {
+  APP_ROUTES,
+  buildAllocateStayRoute,
+  buildTransferStayRoute,
+} from '@/types/navigation';
 import { formatIndianDate, formatIsoDateToIndian } from '@/utils/format';
 
 export default function TenantDetailScreen() {
@@ -52,6 +65,19 @@ export default function TenantDetailScreen() {
     setTenantStatus,
     clearActionError,
   } = useTenants();
+  const {
+    isMutating: isStayMutating,
+    loadStayFinancialPrecheck,
+    vacateStay,
+    updateActiveStayNotes,
+    clearActionError: clearStayActionError,
+  } = useStays();
+
+  const {
+    loadTenantAgreements,
+    refreshTenantAgreements,
+    clearTenantAgreements,
+  } = useAgreements();
 
   const [formConfig, setFormConfig] = useState<TenantFormModalConfig | null>(
     null
@@ -59,6 +85,9 @@ export default function TenantDetailScreen() {
   const [confirmStatusTarget, setConfirmStatusTarget] = useState<
     'archived' | 'active' | null
   >(null);
+  const [isNotesModalVisible, setIsNotesModalVisible] = useState(false);
+  const [isCheckoutModalVisible, setIsCheckoutModalVisible] = useState(false);
+  const [stayNotice, setStayNotice] = useState<string | null>(null);
 
   const activePropertyId = activeProperty?.id ?? null;
   const hasAccess = Boolean(activeProperty && permissions.hasPropertyAccess);
@@ -68,10 +97,47 @@ export default function TenantDetailScreen() {
       return;
     }
     void loadTenantDetail(tenantId);
+    void loadTenantAgreements(tenantId);
     return () => {
+      setIsNotesModalVisible(false);
+      setIsCheckoutModalVisible(false);
+      setStayNotice(null);
       clearTenantDetail();
+      clearTenantAgreements();
     };
-  }, [hasAccess, activePropertyId, tenantId, loadTenantDetail, clearTenantDetail]);
+  }, [
+    hasAccess,
+    activePropertyId,
+    tenantId,
+    loadTenantDetail,
+    clearTenantDetail,
+    loadTenantAgreements,
+    clearTenantAgreements,
+  ]);
+
+  const staySyncSignature =
+    detail.stayStatus === 'ready'
+      ? `${detail.activeStay?.id ?? 'none'}:${detail.stays.length}:${detail.stays[0]?.status ?? 'none'}:${detail.stays[0]?.checkOutDate ?? 'open'}`
+      : 'not-ready';
+
+  useEffect(() => {
+    if (
+      !hasAccess ||
+      !activePropertyId ||
+      detail.stayStatus !== 'ready' ||
+      !tenantId
+    ) {
+      return;
+    }
+    void loadTenantAgreements(tenantId);
+  }, [
+    hasAccess,
+    activePropertyId,
+    detail.stayStatus,
+    staySyncSignature,
+    tenantId,
+    loadTenantAgreements,
+  ]);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -101,6 +167,7 @@ export default function TenantDetailScreen() {
   }
 
   const canManage = permissions.canManageTenants;
+  const isCombinedMutating = isMutating || isStayMutating;
   const isInitialLoading =
     detail.loadStatus === 'idle' ||
     detail.loadStatus === 'loading' ||
@@ -113,7 +180,7 @@ export default function TenantDetailScreen() {
   });
 
   const handleConfirmStatusChange = async () => {
-    if (!tenant || !confirmStatusTarget || isMutating) {
+    if (!tenant || !confirmStatusTarget || isCombinedMutating) {
       return;
     }
     const nextStatus = confirmStatusTarget;
@@ -128,6 +195,7 @@ export default function TenantDetailScreen() {
           refreshing={detail.isRefreshing}
           onRefresh={() => {
             void refreshTenantDetail();
+            void refreshTenantAgreements();
           }}
           tintColor={colors.primary}
           colors={[colors.primary]}
@@ -337,7 +405,7 @@ export default function TenantDetailScreen() {
 
           <View style={styles.sectionBlock}>
             <SectionHeader
-              title="Stay History (Read-Only)"
+              title="Active Stay & History"
               subtitle={
                 detail.stayStatus === 'ready'
                   ? detail.stays.length === 0
@@ -345,7 +413,43 @@ export default function TenantDetailScreen() {
                     : `${detail.stays.length} stay record${detail.stays.length === 1 ? '' : 's'}`
                   : 'Verifying stay allocations'
               }
+              actionLabel={
+                canManage &&
+                detail.stayStatus === 'ready' &&
+                !detail.activeStay &&
+                tenant.status === 'active'
+                  ? 'Allocate Bed'
+                  : undefined
+              }
+              onActionPress={
+                canManage &&
+                detail.stayStatus === 'ready' &&
+                !detail.activeStay &&
+                tenant.status === 'active'
+                  ? () =>
+                      router.push(
+                        buildAllocateStayRoute({ tenantId: tenant.id })
+                      )
+                  : undefined
+              }
             />
+
+            {stayNotice ? (
+              <SurfaceCard
+                style={{
+                  ...styles.noticeBanner,
+                  backgroundColor: colors.successSurface,
+                  borderColor: colors.successBorder,
+                }}>
+                <AppIcon name="check" size="sm" color={colors.success} />
+                <AppText
+                  variant="caption"
+                  color="success"
+                  style={styles.flexText}>
+                  {stayNotice}
+                </AppText>
+              </SurfaceCard>
+            ) : null}
 
             {detail.stayStatus !== 'ready' ? (
               <TenantStayStatusBanner
@@ -360,7 +464,24 @@ export default function TenantDetailScreen() {
               <EmptyState
                 icon="bed"
                 title="No Stays Recorded"
-                description="This resident profile does not have any active or past stay records in this property yet."
+                description={
+                  canManage && tenant.status === 'active'
+                    ? 'Assign a vacant bed in this property to start this resident stay.'
+                    : 'This resident profile does not have any active or past stay records in this property yet.'
+                }
+                actionLabel={
+                  canManage && tenant.status === 'active'
+                    ? 'Allocate Bed'
+                    : undefined
+                }
+                onActionPress={
+                  canManage && tenant.status === 'active'
+                    ? () =>
+                        router.push(
+                          buildAllocateStayRoute({ tenantId: tenant.id })
+                        )
+                    : undefined
+                }
               />
             ) : (
               <View style={styles.listStack}>
@@ -416,12 +537,68 @@ export default function TenantDetailScreen() {
                           Stay note: {stay.notes}
                         </AppText>
                       ) : null}
+
+                      {isCurrent && canManage ? (
+                        <View
+                          style={[
+                            styles.stayActionsRow,
+                            { borderTopColor: colors.divider },
+                          ]}>
+                          <AppButton
+                            label="Transfer Bed"
+                            variant="primary"
+                            size="sm"
+                            disabled={isCombinedMutating}
+                            onPress={() =>
+                              router.push(buildTransferStayRoute(stay.id))
+                            }
+                            style={styles.stayActionBtn}
+                          />
+                          <AppButton
+                            label="Edit Notes"
+                            variant="outline"
+                            size="sm"
+                            disabled={isCombinedMutating}
+                            onPress={() => {
+                              clearStayActionError();
+                              setStayNotice(null);
+                              setIsNotesModalVisible(true);
+                            }}
+                            style={styles.stayActionBtn}
+                          />
+                          <AppButton
+                            label="Check Out"
+                            variant="danger"
+                            size="sm"
+                            disabled={isCombinedMutating}
+                            onPress={() => {
+                              clearStayActionError();
+                              setStayNotice(null);
+                              setIsCheckoutModalVisible(true);
+                            }}
+                            style={styles.stayActionBtn}
+                          />
+                        </View>
+                      ) : null}
                     </SurfaceCard>
                   );
                 })}
               </View>
             )}
           </View>
+
+          <StayRentAgreementSection
+            tenantId={tenant.id}
+            tenantName={tenant.fullName}
+            stays={detail.stays}
+            activeStay={detail.activeStay}
+            stayStatus={detail.stayStatus}
+            canManageRentAgreements={permissions.canManageRentAgreements}
+            onRefresh={() => {
+              void refreshTenantDetail();
+              void refreshTenantAgreements();
+            }}
+          />
         </>
       )}
 
@@ -457,6 +634,38 @@ export default function TenantDetailScreen() {
         onCancel={() => setConfirmStatusTarget(null)}
         onConfirm={() => {
           void handleConfirmStatusChange();
+        }}
+      />
+
+      <StayNotesModal
+        visible={isNotesModalVisible}
+        stay={detail.activeStay}
+        onClose={() => setIsNotesModalVisible(false)}
+        onSaveNotes={updateActiveStayNotes}
+        onSaved={(reconciled) => {
+          setStayNotice(
+            reconciled
+              ? 'Active stay notes confirmed after connection recovery.'
+              : 'Active stay notes updated.'
+          );
+        }}
+      />
+
+      <StayCheckoutModal
+        visible={isCheckoutModalVisible}
+        tenantName={tenant?.fullName ?? 'Resident'}
+        stay={detail.activeStay}
+        canManagePayments={permissions.canManagePayments}
+        onClose={() => setIsCheckoutModalVisible(false)}
+        onLoadPrecheck={loadStayFinancialPrecheck}
+        onVacateStay={vacateStay}
+        onCheckedOut={(closedStay, reconciled) => {
+          setStayNotice(
+            reconciled
+              ? `Stay checkout confirmed for ${formatIsoDateToIndian(closedStay.checkOutDate ?? '')}.`
+              : `Resident checked out on ${formatIsoDateToIndian(closedStay.checkOutDate ?? '')}.`
+          );
+          void refreshTenantAgreements();
         }}
       />
     </ScreenContainer>
@@ -536,5 +745,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.xs,
+  },
+  stayActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
+    paddingTop: Spacing.sm,
+    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  stayActionBtn: {
+    flexGrow: 1,
+  },
+  noticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    padding: Spacing.md,
   },
 });

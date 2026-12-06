@@ -197,7 +197,9 @@ export function classifyAndMapStayError(
 
     if (
       combined.includes('closed stays are immutable') ||
-      combined.includes('only an active stay can be transferred')
+      combined.includes('only an active stay can be transferred') ||
+      combined.includes('stay is no longer active') ||
+      combined.includes('stay is not active')
     ) {
       return {
         category: 'stale_stay',
@@ -270,6 +272,15 @@ export function classifyAndMapStayError(
 
   // PGRST116 — Target row not matched (already closed, missing, or filtered out)
   if (code === 'PGRST116') {
+    if (operation === 'vacate' || operation === 'update_notes') {
+      return {
+        category: 'stale_stay',
+        message:
+          'This stay is no longer active — it may have already been closed or transferred. Refreshing the latest stay details.',
+        isAmbiguousNetwork: false,
+      };
+    }
+
     return {
       category: 'not_found',
       message:
