@@ -15,3 +15,38 @@ export const APP_ROUTES = {
   INVITE: '/invite' as Href,
   RENT_PREVIEW: '/rent-preview' as Href,
 } as const;
+
+export function buildBuildingRoute(buildingId: string): Href {
+  return `/structure/building/${encodeURIComponent(buildingId)}` as Href;
+}
+
+export function buildFloorRoute(floorId: string): Href {
+  return `/structure/floor/${encodeURIComponent(floorId)}` as Href;
+}
+
+export function buildRoomRoute(roomId: string): Href {
+  return `/structure/room/${encodeURIComponent(roomId)}` as Href;
+}
+
+export function buildTenantDetailRoute(tenantId: string): Href {
+  return `/tenants/${encodeURIComponent(tenantId)}` as Href;
+}
+
+export function buildAllocateStayRoute(params?: {
+  tenantId?: string;
+  bedId?: string;
+}): Href {
+  const queryParts: string[] = [];
+  if (params?.tenantId) {
+    queryParts.push(`tenantId=${encodeURIComponent(params.tenantId)}`);
+  }
+  if (params?.bedId) {
+    queryParts.push(`bedId=${encodeURIComponent(params.bedId)}`);
+  }
+  const suffix = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
+  return `/stays/allocate${suffix}` as Href;
+}
+
+export function buildTransferStayRoute(stayId: string): Href {
+  return `/stays/transfer?stayId=${encodeURIComponent(stayId)}` as Href;
+}

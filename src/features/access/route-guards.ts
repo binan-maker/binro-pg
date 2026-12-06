@@ -212,7 +212,13 @@ export type AppRouteIdentifier =
   | '/no-access'
   | '/invite'
   | '/invite/[token]'
-  | '/loading';
+  | '/loading'
+  | '/structure/building/[buildingId]'
+  | '/structure/floor/[floorId]'
+  | '/structure/room/[roomId]'
+  | '/tenants/[tenantId]'
+  | '/stays/allocate'
+  | '/stays/transfer';
 
 /**
  * Evaluates whether a route path is permitted under the resolved guards and,
@@ -261,7 +267,13 @@ export function evaluateRouteNavigation(
       return { allowed: true, redirectTo: null };
     case '/':
     case '/rooms':
+    case '/structure/building/[buildingId]':
+    case '/structure/floor/[floorId]':
+    case '/structure/room/[roomId]':
     case '/tenants':
+    case '/tenants/[tenantId]':
+    case '/stays/allocate':
+    case '/stays/transfer':
     case '/payments':
       if (!guards.canAccessApp) {
         return { allowed: false, redirectTo: guards.appRedirectTo };
