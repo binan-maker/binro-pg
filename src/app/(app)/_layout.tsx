@@ -38,6 +38,8 @@ export default function AppGroupLayout() {
                   redirectTo={guards.ownerRedirectTo}>
                   <Stack.Screen name="staff/index" />
                   <Stack.Screen name="payments/record" />
+                  <Stack.Screen name="payments/replace/[paymentId]" />
+                  <Stack.Screen name="reports/audit" />
                 </Stack.Protected>
               </Stack>
             </PaymentProvider>

@@ -86,6 +86,27 @@ export function createCanonicalPaymentPayloadSignature(params: {
   ]);
 }
 
+export function createCanonicalReplacementPayloadSignature(params: {
+  supersedesPaymentId: string;
+  paymentDate: string;
+  amountPaise: number;
+  paymentMethodCode: string;
+  reference: string | null;
+  notes: string | null;
+  allocations: readonly NormalizedPaymentAllocationItem[] | null;
+}): string {
+  return JSON.stringify([
+    'replacement_v1',
+    params.supersedesPaymentId.trim().toLowerCase(),
+    params.paymentDate.trim(),
+    params.amountPaise,
+    params.paymentMethodCode.trim(),
+    params.reference,
+    params.notes,
+    normalizeAllocationListForComparison(params.allocations),
+  ]);
+}
+
 let idempotencyFallbackCounter = 0;
 
 export function generatePaymentIdempotencyKey(): string {

@@ -206,6 +206,7 @@ export type AppRouteIdentifier =
   | '/payments/record'
   | '/payments/[paymentId]'
   | '/reports'
+  | '/reports/audit'
   | '/staff'
   | '/settings'
   | '/rent-preview'
@@ -261,6 +262,7 @@ export function evaluateRouteNavigation(
       };
     case '/staff':
     case '/payments/record':
+    case '/reports/audit':
       if (!guards.canAccessApp) {
         return { allowed: false, redirectTo: guards.appRedirectTo };
       }

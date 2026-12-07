@@ -27,18 +27,22 @@ import {
 } from './payment-controller';
 import type {
   AllocatePaymentToPeriodInput,
+  FinancialAuditEventCategory,
   PaymentActionResult,
   PaymentClientResolverResult,
   PaymentDetailBundle,
   PaymentMethodRecord,
+  PropertyAuditHistoryState,
   PropertyPaymentLedgerState,
   RecordRentPaymentInput,
   RecordRentPaymentOptions,
   RecordReplacementPaymentInput,
+  RecordReplacementPaymentOptions,
   ReversePaymentAllocationInput,
   ReverseRentPaymentInput,
   StayPaymentsState,
   UnresolvedAmbiguousPaymentInfo,
+  UnresolvedAmbiguousReplacementInfo,
 } from './types';
 
 export interface PaymentContextValue extends PaymentControllerSnapshot {
@@ -68,6 +72,16 @@ export interface PaymentContextValue extends PaymentControllerSnapshot {
     PaymentActionResult<PaymentDetailBundle | null>
   >;
   clearPaymentDetail: () => void;
+  loadPropertyAuditHistory: (options?: {
+    categoryFilter?: FinancialAuditEventCategory;
+  }) => Promise<PaymentActionResult<PropertyAuditHistoryState>>;
+  refreshPropertyAuditHistory: () => Promise<
+    PaymentActionResult<PropertyAuditHistoryState>
+  >;
+  loadMorePropertyAuditHistory: () => Promise<
+    PaymentActionResult<PropertyAuditHistoryState>
+  >;
+  clearPropertyAuditHistory: () => void;
   recordRentPayment: (
     input: RecordRentPaymentInput,
     recordOptions?: RecordRentPaymentOptions
@@ -90,8 +104,17 @@ export interface PaymentContextValue extends PaymentControllerSnapshot {
     input: ReverseRentPaymentInput
   ) => Promise<PaymentActionResult<ReversePaymentMutationResult>>;
   recordReplacementPayment: (
-    input: RecordReplacementPaymentInput
+    input: RecordReplacementPaymentInput,
+    replaceOptions?: RecordReplacementPaymentOptions
   ) => Promise<PaymentActionResult<ReplacementPaymentMutationResult>>;
+  verifyPendingReplacementPayment: () => Promise<
+    PaymentActionResult<ReplacementPaymentMutationResult>
+  >;
+  clearPendingAmbiguousReplacement: () => void;
+  dismissReplacementConflict: () => void;
+  retryPendingReplacementStorage: () => Promise<
+    PaymentActionResult<UnresolvedAmbiguousReplacementInfo | null>
+  >;
   clearActionError: () => void;
 }
 
@@ -107,6 +130,7 @@ export interface PaymentProviderBaseProps {
   generateIdempotencyKey?: () => string;
   pendingPaymentStorage?: AuthSessionStorageAdapter;
   pageSize?: number;
+  externalRefreshVersion?: number;
 }
 
 const INITIAL_SNAPSHOT: PaymentControllerSnapshot = {
@@ -115,12 +139,16 @@ const INITIAL_SNAPSHOT: PaymentControllerSnapshot = {
     isMutating: false,
     isReconciling: false,
     isHydratingPendingPayment: false,
+    isHydratingPendingReplacement: false,
     persistenceError: null,
+    replacementPersistenceError: null,
     activeMutationKey: null,
     actionError: null,
     lastOutcome: null,
     unresolvedAmbiguousPayment: null,
     idempotencyConflict: null,
+    unresolvedAmbiguousReplacement: null,
+    replacementConflict: null,
   },
   methods: {
     loadStatus: 'idle',
@@ -169,6 +197,18 @@ const INITIAL_SNAPSHOT: PaymentControllerSnapshot = {
     loadError: null,
     bundle: null,
   },
+  auditHistory: {
+    propertyId: null,
+    loadStatus: 'idle',
+    isRefreshing: false,
+    isLoadingMore: false,
+    loadError: null,
+    loadErrorSource: null,
+    categoryFilter: 'all',
+    items: [],
+    hasMore: false,
+    nextCursor: null,
+  },
 };
 
 const NOT_READY_ERROR = {
@@ -188,9 +228,11 @@ export function PaymentProviderBase({
   generateIdempotencyKey,
   pendingPaymentStorage,
   pageSize,
+  externalRefreshVersion,
 }: PaymentProviderBaseProps) {
   const controllerRef = useRef<PaymentController | null>(null);
   const onPaymentsChangedRef = useRef(onPaymentsChanged);
+  const prevExternalRefreshVersionRef = useRef(externalRefreshVersion);
 
   useEffect(() => {
     onPaymentsChangedRef.current = onPaymentsChanged;
@@ -234,6 +276,16 @@ export function PaymentProviderBase({
     pendingPaymentStorage,
     pageSize,
   ]);
+
+  useEffect(() => {
+    if (externalRefreshVersion === prevExternalRefreshVersionRef.current) {
+      return;
+    }
+    prevExternalRefreshVersionRef.current = externalRefreshVersion;
+    if (externalRefreshVersion !== undefined) {
+      void controllerRef.current?.refreshLoadedFinancialViews();
+    }
+  }, [externalRefreshVersion]);
 
   useEffect(() => {
     controllerRef.current?.syncAccess({
@@ -314,6 +366,28 @@ export function PaymentProviderBase({
     controllerRef.current?.clearPaymentDetail();
   }, []);
 
+  const loadPropertyAuditHistory = useCallback(
+    async (auditOptions?: { categoryFilter?: FinancialAuditEventCategory }) => {
+      if (!controllerRef.current) return NOT_READY_ERROR;
+      return controllerRef.current.loadPropertyAuditHistory(auditOptions);
+    },
+    []
+  );
+
+  const refreshPropertyAuditHistory = useCallback(async () => {
+    if (!controllerRef.current) return NOT_READY_ERROR;
+    return controllerRef.current.refreshPropertyAuditHistory();
+  }, []);
+
+  const loadMorePropertyAuditHistory = useCallback(async () => {
+    if (!controllerRef.current) return NOT_READY_ERROR;
+    return controllerRef.current.loadMorePropertyAuditHistory();
+  }, []);
+
+  const clearPropertyAuditHistory = useCallback(() => {
+    controllerRef.current?.clearPropertyAuditHistory();
+  }, []);
+
   const recordRentPayment = useCallback(
     async (
       input: RecordRentPaymentInput,
@@ -368,12 +442,36 @@ export function PaymentProviderBase({
   );
 
   const recordReplacementPayment = useCallback(
-    async (input: RecordReplacementPaymentInput) => {
+    async (
+      input: RecordReplacementPaymentInput,
+      replaceOptions?: RecordReplacementPaymentOptions
+    ) => {
       if (!controllerRef.current) return NOT_READY_ERROR;
-      return controllerRef.current.recordReplacementPayment(input);
+      return controllerRef.current.recordReplacementPayment(
+        input,
+        replaceOptions
+      );
     },
     []
   );
+
+  const verifyPendingReplacementPayment = useCallback(async () => {
+    if (!controllerRef.current) return NOT_READY_ERROR;
+    return controllerRef.current.verifyPendingReplacementPayment();
+  }, []);
+
+  const clearPendingAmbiguousReplacement = useCallback(() => {
+    controllerRef.current?.clearPendingAmbiguousReplacement();
+  }, []);
+
+  const dismissReplacementConflict = useCallback(() => {
+    controllerRef.current?.dismissReplacementConflict();
+  }, []);
+
+  const retryPendingReplacementStorage = useCallback(async () => {
+    if (!controllerRef.current) return NOT_READY_ERROR;
+    return controllerRef.current.retryPendingReplacementStorage();
+  }, []);
 
   const clearActionError = useCallback(() => {
     controllerRef.current?.clearActionError();
@@ -392,6 +490,10 @@ export function PaymentProviderBase({
       loadPaymentDetail,
       refreshPaymentDetail,
       clearPaymentDetail,
+      loadPropertyAuditHistory,
+      refreshPropertyAuditHistory,
+      loadMorePropertyAuditHistory,
+      clearPropertyAuditHistory,
       recordRentPayment,
       verifyPendingRentPayment,
       clearPendingAmbiguousPayment,
@@ -401,6 +503,10 @@ export function PaymentProviderBase({
       reversePaymentAllocation,
       reverseRentPayment,
       recordReplacementPayment,
+      verifyPendingReplacementPayment,
+      clearPendingAmbiguousReplacement,
+      dismissReplacementConflict,
+      retryPendingReplacementStorage,
       clearActionError,
     }),
     [
@@ -415,6 +521,10 @@ export function PaymentProviderBase({
       loadPaymentDetail,
       refreshPaymentDetail,
       clearPaymentDetail,
+      loadPropertyAuditHistory,
+      refreshPropertyAuditHistory,
+      loadMorePropertyAuditHistory,
+      clearPropertyAuditHistory,
       recordRentPayment,
       verifyPendingRentPayment,
       clearPendingAmbiguousPayment,
@@ -424,6 +534,10 @@ export function PaymentProviderBase({
       reversePaymentAllocation,
       reverseRentPayment,
       recordReplacementPayment,
+      verifyPendingReplacementPayment,
+      clearPendingAmbiguousReplacement,
+      dismissReplacementConflict,
+      retryPendingReplacementStorage,
       clearActionError,
     ]
   );

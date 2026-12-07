@@ -6,11 +6,11 @@ import type {
 import type {
   BillingCycle,
   FinancialAuditEntityType,
-  Json,
   PaymentAllocationSource,
   PaymentAllocationStatus,
   PaymentStatus,
   RentBillingPeriodStatus,
+  SecurityDepositTransactionType,
   TableRow,
   TenantStayStatus,
 } from '@/lib/supabase/types';
@@ -105,27 +105,69 @@ export interface PersistedPaymentAllocation {
   updatedAt: string;
 }
 
-export interface PersistedFinancialAuditLog {
-  id: string;
-  propertyId: string;
-  stayId: string;
-  tenantId: string;
-  correlationId: string;
-  transactionXid: string;
-  entityType: FinancialAuditEntityType;
-  entityId: string;
-  paymentId: string | null;
-  paymentAllocationId: string | null;
-  securityDepositId: string | null;
-  securityDepositTransactionId: string | null;
-  billingPeriodId: string | null;
-  action: string;
-  amountPaise: number | null;
-  actorId: string;
-  reason: string | null;
-  beforeData: Json | null;
-  afterData: Json;
+export type FinancialAuditLogSummaryDbRow = Omit<
+  FinancialAuditLogDbRow,
+  'correlation_id' | 'transaction_xid' | 'actor_id'
+>;
+
+export type FinancialAuditEventCategory =
+  | 'all'
+  | 'payments'
+  | 'allocations'
+  | 'deposits'
+  | 'billing';
+
+export type FinancialAuditAction =
+  | 'payment_recorded'
+  | 'payment_reversed'
+  | 'allocation_created'
+  | 'allocation_reconciled'
+  | 'allocation_reversed'
+  | 'allocation_reconciliation_reversed'
+  | 'deposit_created'
+  | 'deposit_settled'
+  | 'deposit_receipt_recorded'
+  | 'deposit_deduction_recorded'
+  | 'deposit_refund_recorded'
+  | 'deposit_transaction_reversed'
+  | 'billing_period_calculated'
+  | 'billing_period_superseded';
+
+export interface FinancialAuditCursor {
   createdAt: string;
+  id: string;
+}
+
+export interface SanitizedAuditHistoryItem {
+  id: string;
+  category: Exclude<FinancialAuditEventCategory, 'all'>;
+  entityType: FinancialAuditEntityType;
+  action: string;
+  title: string;
+  description: string;
+  reasonSummary: string | null;
+  actorLabel: 'Owner';
+  amountPaise: number | null;
+  createdAt: string;
+  timestampIstLabel: string;
+  tenantName: string;
+  methodLabel: string | null;
+  periodRangeLabel: string | null;
+  depositTransactionType: SecurityDepositTransactionType | null;
+  isReplacementPayment: boolean;
+}
+
+export interface PropertyAuditHistoryState {
+  propertyId: string | null;
+  loadStatus: 'idle' | 'loading' | 'ready' | 'error';
+  isRefreshing: boolean;
+  isLoadingMore: boolean;
+  loadError: string | null;
+  loadErrorSource: 'load' | 'refresh' | 'load_more' | null;
+  categoryFilter: FinancialAuditEventCategory;
+  items: SanitizedAuditHistoryItem[];
+  hasMore: boolean;
+  nextCursor: FinancialAuditCursor | null;
 }
 
 export interface PersistedPaymentBillingPeriod {
@@ -170,19 +212,26 @@ export interface PaymentSummaryCardItem {
 export type PaymentAuditLogsSectionState =
   | {
       status: 'restricted';
-      entries: PersistedFinancialAuditLog[];
+      entries: SanitizedAuditHistoryItem[];
       errorMessage: null;
     }
   | {
       status: 'loaded';
-      entries: PersistedFinancialAuditLog[];
+      entries: SanitizedAuditHistoryItem[];
       errorMessage: null;
     }
   | {
       status: 'error';
-      entries: PersistedFinancialAuditLog[];
+      entries: SanitizedAuditHistoryItem[];
       errorMessage: string;
     };
+
+export interface PaymentLineageNode {
+  payment: PersistedPayment;
+  stepIndex: number;
+  isCurrent: boolean;
+  relationshipToCurrent: 'ancestor' | 'current' | 'descendant';
+}
 
 export interface PaymentDetailBundle {
   payment: PersistedPayment;
@@ -196,6 +245,9 @@ export interface PaymentDetailBundle {
   stayFinancialSummary: StayFinancialSummary | null;
   supersededPayment: PersistedPayment | null;
   supersedingPayment: PersistedPayment | null;
+  lineageChain: PaymentLineageNode[];
+  lineageStatus: 'complete' | 'partial';
+  lineageError: string | null;
   auditState: PaymentAuditLogsSectionState;
 }
 
@@ -300,17 +352,48 @@ export interface IdempotencyConflictInfo {
   message: string;
 }
 
+export interface UnresolvedAmbiguousReplacementInfo {
+  propertyId: string;
+  supersedesPaymentId: string;
+  tenantId: string;
+  stayId: string;
+  signature: string;
+  paymentDate: string;
+  amountPaise: number;
+  paymentMethodCode: string;
+  reference: string | null;
+  notes: string | null;
+  allocations: NormalizedPaymentAllocationItem[] | null;
+  createdAt: string;
+  updatedAt: string;
+  ambiguousAt: string | null;
+}
+
+export interface ReplacementConflictInfo {
+  propertyId: string;
+  supersedesPaymentId: string;
+  stayId: string;
+  existingPaymentId: string;
+  existingPayment: PersistedPayment | null;
+  identifiedBy: string;
+  message: string;
+}
+
 export interface PaymentMutationSnapshot {
   propertyId: string | null;
   isMutating: boolean;
   isReconciling: boolean;
   isHydratingPendingPayment: boolean;
+  isHydratingPendingReplacement: boolean;
   persistenceError: string | null;
+  replacementPersistenceError: string | null;
   activeMutationKey: string | null;
   actionError: string | null;
   lastOutcome: PaymentMutationOutcome | null;
   unresolvedAmbiguousPayment: UnresolvedAmbiguousPaymentInfo | null;
   idempotencyConflict: IdempotencyConflictInfo | null;
+  unresolvedAmbiguousReplacement: UnresolvedAmbiguousReplacementInfo | null;
+  replacementConflict: ReplacementConflictInfo | null;
 }
 
 export interface PaymentAllocationRequestInput {
@@ -358,6 +441,10 @@ export interface RecordReplacementPaymentInput {
   reference?: string | null;
   notes?: string | null;
   allocations?: readonly PaymentAllocationRequestInput[];
+}
+
+export interface RecordReplacementPaymentOptions {
+  blockEditedPayloadWhenAmbiguous?: boolean;
 }
 
 export interface NormalizedPaymentAllocationItem {
@@ -454,7 +541,15 @@ export interface PaymentDbClientLike {
     propertyId: string,
     paymentId: string,
     allocationIds: readonly string[]
-  ): Promise<PaymentQueryListResponse<FinancialAuditLogDbRow>>;
+  ): Promise<PaymentQueryListResponse<FinancialAuditLogSummaryDbRow>>;
+  listFinancialAuditLogsForProperty(
+    propertyId: string,
+    options: {
+      limit: number;
+      category?: FinancialAuditEventCategory;
+      cursor?: FinancialAuditCursor | null;
+    }
+  ): Promise<PaymentQueryListResponse<FinancialAuditLogSummaryDbRow>>;
   recordRentPayment(payload: {
     stayId: string;
     paymentDate: string;

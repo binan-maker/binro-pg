@@ -131,3 +131,73 @@ export function formatIsoDateToIndian(isoDate: string): string {
 
   return `${String(day).padStart(2, '0')} ${SHORT_MONTHS[month - 1]} ${year}`;
 }
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+/**
+ * Formats an ISO timestamp strictly in IST (Asia/Kolkata) for financial audit display.
+ * Returns '—' for empty or invalid timestamps.
+ */
+export function formatIndianDateTimeIst(
+  isoTimestamp: string | null | undefined
+): string {
+  if (typeof isoTimestamp !== 'string' || isoTimestamp.trim().length === 0) {
+    return '—';
+  }
+
+  const parsedMs = Date.parse(isoTimestamp.trim());
+  if (!Number.isFinite(parsedMs)) {
+    return '—';
+  }
+
+  const date = new Date(parsedMs);
+
+  try {
+    const formatter = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const parts = formatter.formatToParts(date);
+    const byType = new Map<string, string>();
+    for (const part of parts) {
+      if (part.type !== 'literal') {
+        byType.set(part.type, part.value);
+      }
+    }
+
+    const day = byType.get('day');
+    const month = byType.get('month');
+    const year = byType.get('year');
+    const hour = byType.get('hour');
+    const minute = byType.get('minute');
+    const dayPeriod = byType.get('dayPeriod');
+
+    if (day && month && year && hour && minute && dayPeriod) {
+      const normalizedDay = day.padStart(2, '0');
+      const normalizedHour = hour.padStart(2, '0');
+      const normalizedMinute = minute.padStart(2, '0');
+      const normalizedPeriod = dayPeriod.trim().toUpperCase();
+      return `${normalizedDay} ${month} ${year}, ${normalizedHour}:${normalizedMinute} ${normalizedPeriod} IST`;
+    }
+  } catch {
+    // Fallback to deterministic UTC+05:30 arithmetic below.
+  }
+
+  const istDate = new Date(parsedMs + IST_OFFSET_MS);
+  const day = String(istDate.getUTCDate()).padStart(2, '0');
+  const month = SHORT_MONTHS[istDate.getUTCMonth()] ?? 'Jan';
+  const year = istDate.getUTCFullYear();
+  const hours24 = istDate.getUTCHours();
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+  const hourStr = String(hours12).padStart(2, '0');
+  const minuteStr = String(istDate.getUTCMinutes()).padStart(2, '0');
+
+  return `${day} ${month} ${year}, ${hourStr}:${minuteStr} ${period} IST`;
+}
+

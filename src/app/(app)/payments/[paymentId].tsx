@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, StyleSheet, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { ScreenContainer, ScreenHeader } from '@/components/layout';
 import {
@@ -35,6 +35,7 @@ import { useTheme } from '@/hooks/use-theme';
 import {
   APP_ROUTES,
   buildPaymentDetailRoute,
+  buildReplacePaymentRoute,
   buildTenantDetailRoute,
 } from '@/types/navigation';
 import { formatIndianDate, formatIsoDateToIndian } from '@/utils/format';
@@ -99,6 +100,8 @@ export default function PaymentDetailScreen() {
     allocatePaymentToPeriod,
     reversePaymentAllocation,
     reverseRentPayment,
+    retryPendingReplacementStorage,
+    dismissReplacementConflict,
     clearActionError,
   } = usePayments();
 
@@ -111,6 +114,7 @@ export default function PaymentDetailScreen() {
   const [partialReversal, setPartialReversal] =
     useState<PartialReversalUiState | null>(null);
   const submitGuardRef = useRef(false);
+  const wasBlurredRef = useRef(false);
 
   const activePropertyId = activeProperty?.id ?? null;
   const hasAccess = Boolean(activeProperty && permissions.hasPropertyAccess);
@@ -119,6 +123,7 @@ export default function PaymentDetailScreen() {
     if (!hasAccess || !activePropertyId || !isPaymentIdValid) {
       return;
     }
+    wasBlurredRef.current = false;
     void loadPaymentDetail(paymentId);
     return () => {
       submitGuardRef.current = false;
@@ -139,6 +144,33 @@ export default function PaymentDetailScreen() {
     clearActionError,
     clearPaymentDetail,
   ]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (
+        wasBlurredRef.current &&
+        hasAccess &&
+        activePropertyId &&
+        isPaymentIdValid &&
+        detail.paymentId === paymentId &&
+        detail.loadStatus === 'ready'
+      ) {
+        wasBlurredRef.current = false;
+        void refreshPaymentDetail();
+      }
+      return () => {
+        wasBlurredRef.current = true;
+      };
+    }, [
+      hasAccess,
+      activePropertyId,
+      isPaymentIdValid,
+      paymentId,
+      detail.paymentId,
+      detail.loadStatus,
+      refreshPaymentDetail,
+    ])
+  );
 
   const bedLocationMap = useMemo(
     () =>
@@ -227,6 +259,23 @@ export default function PaymentDetailScreen() {
     partialReversal.paymentId === paymentId
       ? partialReversal
       : null;
+  const unresolvedReplacementPending =
+    permissions.canManagePayments &&
+    mutation.unresolvedAmbiguousReplacement &&
+    activePropertyId &&
+    mutation.unresolvedAmbiguousReplacement.propertyId === activePropertyId
+      ? mutation.unresolvedAmbiguousReplacement
+      : null;
+  const activeReplacementConflict =
+    permissions.canManagePayments &&
+    mutation.replacementConflict &&
+    activePropertyId &&
+    mutation.replacementConflict.propertyId === activePropertyId
+      ? mutation.replacementConflict
+      : null;
+  const replacementPersistenceBlocked =
+    permissions.canManagePayments &&
+    Boolean(mutation.replacementPersistenceError);
 
   const openAllocationReversalDialog = (
     allocation: PaymentAllocationDetail,
@@ -393,6 +442,116 @@ export default function PaymentDetailScreen() {
               logs are restricted to the active property owner.
             </AppText>
             <StatusBadge label="Read-Only" tone="info" />
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      {replacementPersistenceBlocked ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryCard,
+            backgroundColor: colors.errorSurface,
+            borderColor: colors.errorBorder,
+          }}>
+          <View style={styles.recoveryHeader}>
+            <AppIcon name="error" size="sm" color={colors.error} />
+            <View style={styles.flex}>
+              <AppText variant="label" color="error">
+                Replacement Recovery Storage Check Needed
+              </AppText>
+              <AppText variant="caption" color="error">
+                {mutation.replacementPersistenceError}
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.recoveryActions}>
+            <AppButton
+              label="Retry Storage Check"
+              variant="outline"
+              size="sm"
+              loading={mutation.isHydratingPendingReplacement}
+              disabled={reversalBusy || mutation.isHydratingPendingReplacement}
+              onPress={() => void retryPendingReplacementStorage()}
+            />
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      {activeReplacementConflict ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryCard,
+            backgroundColor: colors.errorSurface,
+            borderColor: colors.errorBorder,
+          }}>
+          <View style={styles.recoveryHeader}>
+            <AppIcon name="error" size="sm" color={colors.error} />
+            <View style={styles.flex}>
+              <AppText variant="label" color="error">
+                Replacement Already Recorded
+              </AppText>
+              <AppText variant="caption" color="textPrimary">
+                {activeReplacementConflict.message}
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.recoveryActions}>
+            <AppButton
+              label="Inspect Existing Replacement"
+              variant="primary"
+              size="sm"
+              onPress={() =>
+                router.push(
+                  buildPaymentDetailRoute(
+                    activeReplacementConflict.existingPaymentId
+                  )
+                )
+              }
+            />
+            <AppButton
+              label="Dismiss"
+              variant="outline"
+              size="sm"
+              onPress={dismissReplacementConflict}
+            />
+          </View>
+        </SurfaceCard>
+      ) : unresolvedReplacementPending ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryCard,
+            backgroundColor: colors.warningSurface,
+            borderColor: colors.warningBorder,
+          }}>
+          <View style={styles.recoveryHeader}>
+            <AppIcon name="warning" size="sm" color={colors.warning} />
+            <View style={styles.flex}>
+              <AppText variant="label" color="warning">
+                Unconfirmed Replacement Pending Verification
+              </AppText>
+              <AppText variant="caption" color="textPrimary">
+                A replacement payment of{' '}
+                {formatPaiseInr(unresolvedReplacementPending.amountPaise)} dated{' '}
+                {formatIsoDateToIndian(
+                  unresolvedReplacementPending.paymentDate
+                )}{' '}
+                (IST) is awaiting verification against the ledger.
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.recoveryActions}>
+            <AppButton
+              label="Verify Replacement Status"
+              variant="primary"
+              size="sm"
+              onPress={() =>
+                router.push(
+                  buildReplacePaymentRoute(
+                    unresolvedReplacementPending.supersedesPaymentId
+                  )
+                )
+              }
+            />
           </View>
         </SurfaceCard>
       ) : null}
@@ -714,7 +873,156 @@ export default function PaymentDetailScreen() {
                 </View>
               </>
             ) : null}
+
+            {permissions.canManagePayments &&
+            bundle.payment.status === 'reversed' &&
+            !bundle.supersedingPayment ? (
+              <>
+                <View
+                  style={[styles.divider, { borderTopColor: colors.divider }]}
+                />
+                <View style={styles.ownerActionFooter}>
+                  <AppText
+                    variant="caption"
+                    color="textSecondary"
+                    style={styles.flex}>
+                    {remainingActiveCount > 0
+                      ? `${remainingActiveCount} active allocation${remainingActiveCount === 1 ? '' : 's'} remain on this payment. Reverse active allocations before recording a replacement payment.`
+                      : 'This reversed payment has not been replaced yet. Record a linked replacement payment to supersede it.'}
+                  </AppText>
+                  {remainingActiveCount === 0 ? (
+                    <AppButton
+                      label="Record Replacement Payment"
+                      variant="primary"
+                      size="sm"
+                      disabled={reversalBusy}
+                      onPress={() =>
+                        router.push(buildReplacePaymentRoute(bundle.payment.id))
+                      }
+                    />
+                  ) : null}
+                </View>
+              </>
+            ) : null}
           </SurfaceCard>
+
+          {bundle.lineageChain.length > 1 ||
+          bundle.lineageStatus === 'partial' ? (
+            <>
+              <SectionHeader
+                title={`Replacement Lineage (${bundle.lineageChain.length})`}
+                subtitle="Chronological audit chain from original payment to latest replacement"
+              />
+              <SurfaceCard style={styles.card}>
+                {bundle.lineageStatus === 'partial' && bundle.lineageError ? (
+                  <View
+                    style={[
+                      styles.bannerBox,
+                      {
+                        backgroundColor: colors.warningSurface,
+                        borderColor: colors.warningBorder,
+                      },
+                    ]}>
+                    <AppIcon
+                      name="warning"
+                      size="sm"
+                      color={colors.warning}
+                    />
+                    <AppText
+                      variant="caption"
+                      color="textSecondary"
+                      style={styles.flex}>
+                      {bundle.lineageError}
+                    </AppText>
+                  </View>
+                ) : null}
+
+                <View style={styles.lineageList}>
+                  {bundle.lineageChain.map((node, index) => {
+                    const nodeBadge = getPaymentStatusBadge(node.payment.status);
+                    const relationLabel = node.isCurrent
+                      ? 'Current'
+                      : node.stepIndex === 0
+                        ? 'Original'
+                        : node.relationshipToCurrent === 'ancestor'
+                          ? 'Earlier Replacement'
+                          : index === bundle.lineageChain.length - 1
+                            ? 'Latest Replacement'
+                            : 'Newer Replacement';
+
+                    return (
+                      <View
+                        key={node.payment.id}
+                        style={[
+                          styles.lineageItem,
+                          {
+                            backgroundColor: node.isCurrent
+                              ? colors.primarySurface
+                              : colors.surfaceSubtle,
+                            borderColor: node.isCurrent
+                              ? colors.primary
+                              : colors.border,
+                          },
+                        ]}>
+                        <View style={styles.rowBetween}>
+                          <View style={styles.lineageBadges}>
+                            <StatusBadge
+                              label={relationLabel}
+                              tone={node.isCurrent ? 'info' : 'neutral'}
+                            />
+                            <StatusBadge
+                              label={nodeBadge.label}
+                              tone={nodeBadge.tone}
+                            />
+                          </View>
+                          <AppText
+                            variant="subheading"
+                            color={
+                              node.payment.status === 'posted'
+                                ? 'primary'
+                                : 'textSecondary'
+                            }>
+                            {formatPaiseInr(node.payment.amountPaise)}
+                          </AppText>
+                        </View>
+
+                        <View style={styles.rowBetween}>
+                          <View style={styles.flex}>
+                            <AppText variant="caption" color="textSecondary">
+                              {formatIsoDateToIndian(node.payment.paymentDate)}{' '}
+                              (IST)
+                              {node.payment.reference
+                                ? ` · Ref: ${node.payment.reference}`
+                                : ''}
+                            </AppText>
+                            {node.payment.status === 'reversed' &&
+                            node.payment.reversalReason ? (
+                              <AppText variant="caption" color="warning">
+                                Reason: {node.payment.reversalReason}
+                              </AppText>
+                            ) : null}
+                          </View>
+
+                          {!node.isCurrent ? (
+                            <AppButton
+                              label="Inspect"
+                              size="sm"
+                              variant="outline"
+                              onPress={() =>
+                                router.push(
+                                  buildPaymentDetailRoute(node.payment.id)
+                                )
+                              }
+                            />
+                          ) : null}
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              </SurfaceCard>
+            </>
+          ) : null}
 
           <SectionHeader
             title="Allocation & Advance Balance"
@@ -929,7 +1237,7 @@ export default function PaymentDetailScreen() {
                   <SurfaceCard key={entry.id} subtle style={styles.auditCard}>
                     <View style={styles.rowBetween}>
                       <AppText variant="label" color="textPrimary">
-                        {entry.action.replaceAll('_', ' ').toUpperCase()}
+                        {entry.title}
                       </AppText>
                       {entry.amountPaise !== null ? (
                         <AppText variant="bodyMedium" color="primary">
@@ -938,8 +1246,11 @@ export default function PaymentDetailScreen() {
                       ) : null}
                     </View>
                     <AppText variant="caption" color="textSecondary">
-                      {formatIndianDate(entry.createdAt)}
-                      {entry.reason ? ` · ${entry.reason}` : ''}
+                      {entry.description}
+                    </AppText>
+                    <AppText variant="caption" color="textSecondary">
+                      {entry.timestampIstLabel} · {entry.actorLabel}
+                      {entry.reasonSummary ? ` · ${entry.reasonSummary}` : ''}
                     </AppText>
                   </SurfaceCard>
                 ))}
@@ -1097,5 +1408,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.sm,
     marginTop: Spacing.xs,
+  },
+  lineageList: {
+    gap: Spacing.sm,
+  },
+  lineageItem: {
+    padding: Spacing.md,
+    borderRadius: Radii.md,
+    borderWidth: LayoutConstants.borderWidth,
+    gap: Spacing.xs,
+  },
+  lineageBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    flexWrap: 'wrap',
   },
 });

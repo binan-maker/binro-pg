@@ -1,16 +1,30 @@
+import { router } from 'expo-router';
+
 import {
   FoundationBanner,
   PlannedCapabilityList,
   ScreenContainer,
   ScreenHeader,
 } from '@/components/layout';
-import { EmptyState, StatusBadge } from '@/components/ui';
+import {
+  EmptyState,
+  ListRow,
+  SectionHeader,
+  StatusBadge,
+  SurfaceCard,
+} from '@/components/ui';
 import { useAccess, usePermissions } from '@/features/access';
 import { REPORTS_PLANNED_CAPABILITIES } from '@/features/modules';
+import { APP_ROUTES } from '@/types/navigation';
 
 export default function ReportsScreen() {
   const { activeProperty } = useAccess();
   const permissions = usePermissions();
+
+  const canOpenAuditHistory =
+    permissions.canViewAuditReports &&
+    activeProperty?.role === 'owner' &&
+    activeProperty.status === 'active';
 
   const visibleCapabilities = permissions.canViewAuditReports
     ? REPORTS_PLANNED_CAPABILITIES
@@ -42,6 +56,25 @@ export default function ReportsScreen() {
             : 'Operational occupancy and collection summaries are scoped to this property. Financial audit logs are restricted to the property owner.'
         }
       />
+
+      {canOpenAuditHistory ? (
+        <>
+          <SectionHeader
+            title="Audit & Oversight"
+            subtitle="Owner-only chronological trail of financial events"
+          />
+          <SurfaceCard padded={false}>
+            <ListRow
+              leadingIcon="shield"
+              title="Financial Audit History"
+              subtitle="Inspect rent payments, allocations, security deposits, and billing updates in IST"
+              showChevron
+              onPress={() => router.push(APP_ROUTES.REPORTS_AUDIT)}
+              accessibilityLabel="Open Financial Audit History"
+            />
+          </SurfaceCard>
+        </>
+      ) : null}
 
       <EmptyState
         icon="reports"

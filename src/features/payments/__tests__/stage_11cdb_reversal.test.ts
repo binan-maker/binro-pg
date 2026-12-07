@@ -340,6 +340,9 @@ function createReversalFakeClient(
     async listFinancialAuditLogsForPayment() {
       return { data: [], error: null };
     },
+    async listFinancialAuditLogsForProperty() {
+      return { data: [], error: null };
+    },
     async recordRentPayment() {
       return { data: PAY_1, error: null };
     },

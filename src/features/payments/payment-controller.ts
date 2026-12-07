@@ -8,16 +8,24 @@ import type {
   PaymentStatus,
 } from '@/lib/supabase/types';
 
+import { isValidAuditCategory, validateAuditCursor } from './audit-history';
 import {
   type PersistedPendingRentPaymentRecord,
   clearPendingRentPayment,
   readPendingRentPayment,
   writePendingRentPayment,
 } from './pending-payment-storage';
+import {
+  type PersistedPendingReplacementPaymentRecord,
+  clearPendingReplacementPayment,
+  readPendingReplacementPayment,
+  writePendingReplacementPayment,
+} from './pending-replacement-storage';
 
 import {
   fetchPaymentDetailBundle,
   fetchPaymentMethods,
+  fetchPropertyAuditHistoryPage,
   fetchPropertyPaymentLedgerPage,
   fetchPropertyPaymentSummaryTotals,
   fetchStayPaymentsBundle,
@@ -32,6 +40,7 @@ import {
 } from './repository';
 import type {
   AllocatePaymentToPeriodInput,
+  FinancialAuditEventCategory,
   IdempotencyConflictInfo,
   NormalizedPaymentAllocationItem,
   PaymentActionResult,
@@ -46,18 +55,23 @@ import type {
   PersistedPayment,
   PersistedPaymentAllocation,
   PersistedPaymentBillingPeriod,
+  PropertyAuditHistoryState,
   PropertyPaymentLedgerState,
   PropertyPaymentSummaryTotals,
   RecordRentPaymentInput,
   RecordRentPaymentOptions,
   RecordReplacementPaymentInput,
+  RecordReplacementPaymentOptions,
+  ReplacementConflictInfo,
   ReversePaymentAllocationInput,
   ReverseRentPaymentInput,
   StayPaymentsState,
   UnresolvedAmbiguousPaymentInfo,
+  UnresolvedAmbiguousReplacementInfo,
 } from './types';
 import {
   createCanonicalPaymentPayloadSignature,
+  createCanonicalReplacementPayloadSignature,
   generatePaymentIdempotencyKey,
   isValidUuid,
   validateAllocatePaymentInput,
@@ -83,6 +97,7 @@ export interface PaymentControllerSnapshot {
   ledger: PropertyPaymentLedgerState;
   stayPayments: StayPaymentsState;
   detail: PaymentDetailState;
+  auditHistory: PropertyAuditHistoryState;
 }
 
 export interface PaymentControllerOptions {
@@ -150,6 +165,17 @@ export interface PaymentController {
     PaymentActionResult<PaymentDetailBundle | null>
   >;
   clearPaymentDetail(): void;
+  loadPropertyAuditHistory(options?: {
+    categoryFilter?: FinancialAuditEventCategory;
+  }): Promise<PaymentActionResult<PropertyAuditHistoryState>>;
+  refreshPropertyAuditHistory(): Promise<
+    PaymentActionResult<PropertyAuditHistoryState>
+  >;
+  loadMorePropertyAuditHistory(): Promise<
+    PaymentActionResult<PropertyAuditHistoryState>
+  >;
+  clearPropertyAuditHistory(): void;
+  refreshLoadedFinancialViews(): Promise<void>;
   recordRentPayment(
     input: RecordRentPaymentInput,
     recordOptions?: RecordRentPaymentOptions
@@ -172,8 +198,17 @@ export interface PaymentController {
     input: ReverseRentPaymentInput
   ): Promise<PaymentActionResult<ReversePaymentMutationResult>>;
   recordReplacementPayment(
-    input: RecordReplacementPaymentInput
+    input: RecordReplacementPaymentInput,
+    replaceOptions?: RecordReplacementPaymentOptions
   ): Promise<PaymentActionResult<ReplacementPaymentMutationResult>>;
+  verifyPendingReplacementPayment(): Promise<
+    PaymentActionResult<ReplacementPaymentMutationResult>
+  >;
+  clearPendingAmbiguousReplacement(): void;
+  dismissReplacementConflict(): void;
+  retryPendingReplacementStorage(): Promise<
+    PaymentActionResult<UnresolvedAmbiguousReplacementInfo | null>
+  >;
   clearActionError(): void;
   dispose(): void;
 }
@@ -194,12 +229,16 @@ const INITIAL_MUTATION_SNAPSHOT: PaymentMutationSnapshot = {
   isMutating: false,
   isReconciling: false,
   isHydratingPendingPayment: false,
+  isHydratingPendingReplacement: false,
   persistenceError: null,
+  replacementPersistenceError: null,
   activeMutationKey: null,
   actionError: null,
   lastOutcome: null,
   unresolvedAmbiguousPayment: null,
   idempotencyConflict: null,
+  unresolvedAmbiguousReplacement: null,
+  replacementConflict: null,
 };
 
 const INITIAL_METHODS_STATE: PaymentMethodsState = {
@@ -244,6 +283,19 @@ const INITIAL_DETAIL_STATE: PaymentDetailState = {
   bundle: null,
 };
 
+const INITIAL_AUDIT_HISTORY_STATE: PropertyAuditHistoryState = {
+  propertyId: null,
+  loadStatus: 'idle',
+  isRefreshing: false,
+  isLoadingMore: false,
+  loadError: null,
+  loadErrorSource: null,
+  categoryFilter: 'all',
+  items: [],
+  hasMore: false,
+  nextCursor: null,
+};
+
 export function createPaymentController(
   options: PaymentControllerOptions
 ): PaymentController {
@@ -259,6 +311,7 @@ export function createPaymentController(
     ledger: { ...INITIAL_LEDGER_STATE, summary: { ...INITIAL_SUMMARY_TOTALS } },
     stayPayments: { ...INITIAL_STAY_PAYMENTS_STATE },
     detail: { ...INITIAL_DETAIL_STATE },
+    auditHistory: { ...INITIAL_AUDIT_HISTORY_STATE },
   };
 
   let activeUserId: string | null = null;
@@ -270,6 +323,8 @@ export function createPaymentController(
   let nextLedgerLoadToken = 0;
   let nextStayLoadToken = 0;
   let nextDetailLoadToken = 0;
+  let nextAuditLoadToken = 0;
+  let auditLoadMoreInFlight = false;
   let nextMutationToken = 0;
   let activeMutationToken: number | null = null;
   let preparingRecordMutation = false;
@@ -281,8 +336,15 @@ export function createPaymentController(
   let hydrationStatus: 'idle' | 'hydrating' | 'ready' | 'error' = pendingStorage
     ? 'idle'
     : 'ready';
+  let hydrationReplacementStatus: 'idle' | 'hydrating' | 'ready' | 'error' =
+    pendingStorage ? 'idle' : 'ready';
   let persistenceError: string | null = null;
+  let replacementPersistenceError: string | null = null;
   let pendingStorageCleanupTarget: {
+    userId: string;
+    propertyId: string;
+  } | null = null;
+  let pendingReplacementStorageCleanupTarget: {
     userId: string;
     propertyId: string;
   } | null = null;
@@ -311,7 +373,30 @@ export function createPaymentController(
     };
   } | null = null;
 
+  let pendingReplacementIntent: {
+    userId: string;
+    propertyId: string;
+    supersedesPaymentId: string;
+    tenantId: string;
+    stayId: string;
+    signature: string;
+    isAmbiguousUnresolved: boolean;
+    createdAt: string;
+    updatedAt: string;
+    ambiguousAt: string | null;
+    payload: {
+      supersedesPaymentId: string;
+      paymentDate: string;
+      amountPaise: number;
+      paymentMethodCode: string;
+      reference: string | null;
+      notes: string | null;
+      allocations: NormalizedPaymentAllocationItem[] | null;
+    };
+  } | null = null;
+
   let activeIdempotencyConflict: IdempotencyConflictInfo | null = null;
+  let activeReplacementConflict: ReplacementConflictInfo | null = null;
 
   function getUnresolvedAmbiguousSnapshot(): UnresolvedAmbiguousPaymentInfo | null {
     if (
@@ -342,6 +427,35 @@ export function createPaymentController(
     };
   }
 
+  function getUnresolvedAmbiguousReplacementSnapshot(): UnresolvedAmbiguousReplacementInfo | null {
+    if (
+      !pendingReplacementIntent ||
+      !pendingReplacementIntent.isAmbiguousUnresolved ||
+      pendingReplacementIntent.propertyId !== activePropertyId ||
+      pendingReplacementIntent.userId !== activeUserId
+    ) {
+      return null;
+    }
+    return {
+      propertyId: pendingReplacementIntent.propertyId,
+      supersedesPaymentId: pendingReplacementIntent.supersedesPaymentId,
+      tenantId: pendingReplacementIntent.tenantId,
+      stayId: pendingReplacementIntent.stayId,
+      signature: pendingReplacementIntent.signature,
+      paymentDate: pendingReplacementIntent.payload.paymentDate,
+      amountPaise: pendingReplacementIntent.payload.amountPaise,
+      paymentMethodCode: pendingReplacementIntent.payload.paymentMethodCode,
+      reference: pendingReplacementIntent.payload.reference,
+      notes: pendingReplacementIntent.payload.notes,
+      allocations: pendingReplacementIntent.payload.allocations
+        ? pendingReplacementIntent.payload.allocations.map((item) => ({ ...item }))
+        : null,
+      createdAt: pendingReplacementIntent.createdAt,
+      updatedAt: pendingReplacementIntent.updatedAt,
+      ambiguousAt: pendingReplacementIntent.ambiguousAt,
+    };
+  }
+
   function getIdempotencyConflictSnapshot(): IdempotencyConflictInfo | null {
     if (
       !activeIdempotencyConflict ||
@@ -352,6 +466,16 @@ export function createPaymentController(
     return activeIdempotencyConflict;
   }
 
+  function getReplacementConflictSnapshot(): ReplacementConflictInfo | null {
+    if (
+      !activeReplacementConflict ||
+      activeReplacementConflict.propertyId !== activePropertyId
+    ) {
+      return null;
+    }
+    return activeReplacementConflict;
+  }
+
   function emitMutationState(patch: Partial<PaymentMutationSnapshot>): void {
     emit({
       ...state,
@@ -359,9 +483,15 @@ export function createPaymentController(
         ...state.mutation,
         ...patch,
         isHydratingPendingPayment: hydrationStatus === 'hydrating',
+        isHydratingPendingReplacement:
+          hydrationReplacementStatus === 'hydrating',
         persistenceError,
+        replacementPersistenceError,
         unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
         idempotencyConflict: getIdempotencyConflictSnapshot(),
+        unresolvedAmbiguousReplacement:
+          getUnresolvedAmbiguousReplacementSnapshot(),
+        replacementConflict: getReplacementConflictSnapshot(),
       },
     });
   }
@@ -378,6 +508,34 @@ export function createPaymentController(
       stayId: pending.stayId,
       signature: pending.signature,
       idempotencyKey: pending.key,
+      paymentDate: pending.payload.paymentDate,
+      amountPaise: pending.payload.amountPaise,
+      paymentMethodCode: pending.payload.paymentMethodCode,
+      reference: pending.payload.reference,
+      notes: pending.payload.notes,
+      allocations: pending.payload.allocations
+        ? pending.payload.allocations.map((item) => ({ ...item }))
+        : null,
+      phase,
+      isAmbiguousUnresolved: phase === 'ambiguous',
+      createdAt: pending.createdAt,
+      updatedAt: pending.updatedAt,
+      ambiguousAt: pending.ambiguousAt,
+    };
+  }
+
+  function buildPersistedRecordFromPendingReplacement(
+    pending: NonNullable<typeof pendingReplacementIntent>,
+    phase: 'in_flight' | 'ambiguous'
+  ): PersistedPendingReplacementPaymentRecord {
+    return {
+      version: 1,
+      userId: pending.userId,
+      propertyId: pending.propertyId,
+      supersedesPaymentId: pending.supersedesPaymentId,
+      tenantId: pending.tenantId,
+      stayId: pending.stayId,
+      signature: pending.signature,
       paymentDate: pending.payload.paymentDate,
       amountPaise: pending.payload.amountPaise,
       paymentMethodCode: pending.payload.paymentMethodCode,
@@ -428,6 +586,40 @@ export function createPaymentController(
     }
   }
 
+  async function markPendingReplacementAsAmbiguousAndPersist(
+    propertyId: string,
+    userId: string,
+    signatureToMatch: string
+  ): Promise<void> {
+    if (
+      !pendingReplacementIntent ||
+      pendingReplacementIntent.propertyId !== propertyId ||
+      pendingReplacementIntent.userId !== userId ||
+      pendingReplacementIntent.signature !== signatureToMatch
+    ) {
+      return;
+    }
+
+    const nowIso = getNowIso();
+    const updated = {
+      ...pendingReplacementIntent,
+      isAmbiguousUnresolved: true,
+      ambiguousAt: pendingReplacementIntent.ambiguousAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+    pendingReplacementIntent = updated;
+
+    if (pendingStorage) {
+      const writeRes = await writePendingReplacementPayment(
+        pendingStorage,
+        buildPersistedRecordFromPendingReplacement(updated, 'ambiguous')
+      );
+      if (!writeRes.ok && isContextCurrent(accessEpoch, propertyId, userId)) {
+        replacementPersistenceError = writeRes.error;
+      }
+    }
+  }
+
   async function clearPendingAfterResolution(
     propertyId: string,
     userId: string,
@@ -471,6 +663,49 @@ export function createPaymentController(
     }
   }
 
+  async function clearPendingReplacementAfterResolution(
+    propertyId: string,
+    userId: string,
+    signatureToMatch: string
+  ): Promise<void> {
+    if (
+      pendingReplacementIntent &&
+      pendingReplacementIntent.propertyId === propertyId &&
+      pendingReplacementIntent.userId === userId &&
+      pendingReplacementIntent.signature === signatureToMatch
+    ) {
+      pendingReplacementIntent = null;
+    }
+
+    if (!pendingStorage) {
+      return;
+    }
+
+    const clearRes = await clearPendingReplacementPayment(
+      pendingStorage,
+      userId,
+      propertyId
+    );
+    if (!clearRes.ok) {
+      pendingReplacementStorageCleanupTarget = { userId, propertyId };
+      if (activeUserId === userId && activePropertyId === propertyId && !disposed) {
+        replacementPersistenceError = clearRes.error;
+      }
+      return;
+    }
+
+    if (
+      pendingReplacementStorageCleanupTarget &&
+      pendingReplacementStorageCleanupTarget.userId === userId &&
+      pendingReplacementStorageCleanupTarget.propertyId === propertyId
+    ) {
+      pendingReplacementStorageCleanupTarget = null;
+    }
+    if (activeUserId === userId && activePropertyId === propertyId && !disposed) {
+      replacementPersistenceError = null;
+    }
+  }
+
   function runHydrationForContext(
     epoch: number,
     userId: string,
@@ -479,7 +714,9 @@ export function createPaymentController(
   ): Promise<void> {
     if (!pendingStorage) {
       hydrationStatus = 'ready';
+      hydrationReplacementStatus = 'ready';
       persistenceError = null;
+      replacementPersistenceError = null;
       return Promise.resolve();
     }
 
@@ -489,10 +726,14 @@ export function createPaymentController(
     }
 
     hydrationStatus = 'hydrating';
+    hydrationReplacementStatus = 'hydrating';
     persistenceError = null;
+    replacementPersistenceError = null;
     emitMutationState({});
 
     const task = (async () => {
+      // 1. Hydrate/cleanup pending rent payment storage
+      let skipRentRead = false;
       if (
         pendingStorageCleanupTarget &&
         pendingStorageCleanupTarget.userId === userId &&
@@ -509,54 +750,126 @@ export function createPaymentController(
         if (!cleanupRes.ok) {
           hydrationStatus = 'error';
           persistenceError = cleanupRes.error;
-          emitMutationState({});
+          skipRentRead = true;
+        } else {
+          pendingStorageCleanupTarget = null;
+        }
+      }
+
+      if (!skipRentRead) {
+        const readRes = await readPendingRentPayment(
+          pendingStorage,
+          userId,
+          propertyId
+        );
+        if (!isContextCurrent(epoch, propertyId, userId)) {
           return;
         }
-        pendingStorageCleanupTarget = null;
-      }
 
-      const readRes = await readPendingRentPayment(
-        pendingStorage,
-        userId,
-        propertyId
-      );
-      if (!isContextCurrent(epoch, propertyId, userId)) {
-        return;
-      }
-
-      if (readRes.status === 'ok') {
-        const rec = readRes.record;
-        pendingRecordIdempotency = {
-          userId: rec.userId,
-          propertyId: rec.propertyId,
-          tenantId: rec.tenantId,
-          stayId: rec.stayId,
-          signature: rec.signature,
-          key: rec.idempotencyKey,
-          isAmbiguousUnresolved: true,
-          createdAt: rec.createdAt,
-          updatedAt: rec.updatedAt,
-          ambiguousAt: rec.ambiguousAt ?? rec.updatedAt,
-          payload: {
+        if (readRes.status === 'ok') {
+          const rec = readRes.record;
+          pendingRecordIdempotency = {
+            userId: rec.userId,
+            propertyId: rec.propertyId,
+            tenantId: rec.tenantId,
             stayId: rec.stayId,
-            paymentDate: rec.paymentDate,
-            amountPaise: rec.amountPaise,
-            paymentMethodCode: rec.paymentMethodCode,
-            reference: rec.reference,
-            notes: rec.notes,
-            allocations: rec.allocations
-              ? rec.allocations.map((item) => ({ ...item }))
-              : null,
-          },
-        };
-        hydrationStatus = 'ready';
-        persistenceError = null;
-      } else if (readRes.status === 'empty') {
-        hydrationStatus = 'ready';
-        persistenceError = null;
-      } else {
-        hydrationStatus = 'error';
-        persistenceError = readRes.error;
+            signature: rec.signature,
+            key: rec.idempotencyKey,
+            isAmbiguousUnresolved: true,
+            createdAt: rec.createdAt,
+            updatedAt: rec.updatedAt,
+            ambiguousAt: rec.ambiguousAt ?? rec.updatedAt,
+            payload: {
+              stayId: rec.stayId,
+              paymentDate: rec.paymentDate,
+              amountPaise: rec.amountPaise,
+              paymentMethodCode: rec.paymentMethodCode,
+              reference: rec.reference,
+              notes: rec.notes,
+              allocations: rec.allocations
+                ? rec.allocations.map((item) => ({ ...item }))
+                : null,
+            },
+          };
+          hydrationStatus = 'ready';
+          persistenceError = null;
+        } else if (readRes.status === 'empty') {
+          hydrationStatus = 'ready';
+          persistenceError = null;
+        } else {
+          hydrationStatus = 'error';
+          persistenceError = readRes.error;
+        }
+      }
+
+      // 2. Hydrate/cleanup pending replacement payment storage
+      let skipReplacementRead = false;
+      if (
+        pendingReplacementStorageCleanupTarget &&
+        pendingReplacementStorageCleanupTarget.userId === userId &&
+        pendingReplacementStorageCleanupTarget.propertyId === propertyId
+      ) {
+        const cleanupRepRes = await clearPendingReplacementPayment(
+          pendingStorage,
+          userId,
+          propertyId
+        );
+        if (!isContextCurrent(epoch, propertyId, userId)) {
+          return;
+        }
+        if (!cleanupRepRes.ok) {
+          hydrationReplacementStatus = 'error';
+          replacementPersistenceError = cleanupRepRes.error;
+          skipReplacementRead = true;
+        } else {
+          pendingReplacementStorageCleanupTarget = null;
+        }
+      }
+
+      if (!skipReplacementRead) {
+        const readRepRes = await readPendingReplacementPayment(
+          pendingStorage,
+          userId,
+          propertyId
+        );
+        if (!isContextCurrent(epoch, propertyId, userId)) {
+          return;
+        }
+
+        if (readRepRes.status === 'ok') {
+          const rec = readRepRes.record;
+          pendingReplacementIntent = {
+            userId: rec.userId,
+            propertyId: rec.propertyId,
+            supersedesPaymentId: rec.supersedesPaymentId,
+            tenantId: rec.tenantId,
+            stayId: rec.stayId,
+            signature: rec.signature,
+            isAmbiguousUnresolved: true,
+            createdAt: rec.createdAt,
+            updatedAt: rec.updatedAt,
+            ambiguousAt: rec.ambiguousAt ?? rec.updatedAt,
+            payload: {
+              supersedesPaymentId: rec.supersedesPaymentId,
+              paymentDate: rec.paymentDate,
+              amountPaise: rec.amountPaise,
+              paymentMethodCode: rec.paymentMethodCode,
+              reference: rec.reference,
+              notes: rec.notes,
+              allocations: rec.allocations
+                ? rec.allocations.map((item) => ({ ...item }))
+                : null,
+            },
+          };
+          hydrationReplacementStatus = 'ready';
+          replacementPersistenceError = null;
+        } else if (readRepRes.status === 'empty') {
+          hydrationReplacementStatus = 'ready';
+          replacementPersistenceError = null;
+        } else {
+          hydrationReplacementStatus = 'error';
+          replacementPersistenceError = readRepRes.error;
+        }
       }
 
       emitMutationState({});
@@ -672,6 +985,116 @@ export function createPaymentController(
     return { ok: true };
   }
 
+  async function ensureReplacementHydratedForCurrentContext(
+    epoch: number,
+    userId: string,
+    propertyId: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!pendingStorage) {
+      return { ok: true };
+    }
+
+    if (
+      pendingReplacementStorageCleanupTarget &&
+      pendingReplacementStorageCleanupTarget.userId === userId &&
+      pendingReplacementStorageCleanupTarget.propertyId === propertyId
+    ) {
+      const cleanupRes = await clearPendingReplacementPayment(
+        pendingStorage,
+        userId,
+        propertyId
+      );
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error:
+            'Active property changed while verifying replacement recovery storage.',
+        };
+      }
+      if (!cleanupRes.ok) {
+        hydrationReplacementStatus = 'error';
+        replacementPersistenceError = cleanupRes.error;
+        emitMutationState({});
+        return { ok: false, error: cleanupRes.error };
+      }
+      pendingReplacementStorageCleanupTarget = null;
+      replacementPersistenceError = null;
+      hydrationReplacementStatus = 'ready';
+      emitMutationState({});
+    }
+
+    if (
+      replacementPersistenceError !== null &&
+      pendingReplacementIntent &&
+      pendingReplacementIntent.isAmbiguousUnresolved &&
+      pendingReplacementIntent.propertyId === propertyId &&
+      pendingReplacementIntent.userId === userId
+    ) {
+      const retryWriteRes = await writePendingReplacementPayment(
+        pendingStorage,
+        buildPersistedRecordFromPendingReplacement(
+          pendingReplacementIntent,
+          'ambiguous'
+        )
+      );
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error:
+            'Active property changed while verifying replacement recovery storage.',
+        };
+      }
+      if (!retryWriteRes.ok) {
+        replacementPersistenceError = retryWriteRes.error;
+        emitMutationState({});
+        return { ok: false, error: retryWriteRes.error };
+      }
+      replacementPersistenceError = null;
+      hydrationReplacementStatus = 'ready';
+      emitMutationState({});
+    }
+
+    if (hydrationReplacementStatus === 'hydrating' && activeHydrationPromise) {
+      await activeHydrationPromise;
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error:
+            'Active property changed while verifying replacement recovery storage.',
+        };
+      }
+    }
+
+    if (
+      hydrationReplacementStatus === 'idle' ||
+      hydrationReplacementStatus === 'error' ||
+      replacementPersistenceError !== null
+    ) {
+      await runHydrationForContext(epoch, userId, propertyId, true);
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error:
+            'Active property changed while verifying replacement recovery storage.',
+        };
+      }
+    }
+
+    if (
+      hydrationReplacementStatus !== 'ready' ||
+      replacementPersistenceError !== null
+    ) {
+      return {
+        ok: false,
+        error:
+          replacementPersistenceError ??
+          'Unable to verify stored replacement recovery state. Replacement submissions remain locked until storage is accessible.',
+      };
+    }
+
+    return { ok: true };
+  }
+
   function buildIdempotencyConflictInfo(params: {
     propertyId: string;
     stayId: string;
@@ -687,6 +1110,26 @@ export function createPaymentController(
       existingPaymentId: params.existingPaymentId,
       existingPayment: params.existingPayment,
       identifiedBy: `Matched existing saved payment ${params.existingPaymentId} in this property by submission key ${params.consumedIdempotencyKey}, whose stored stay, amount, date, method, reference, notes, or allocations differ from the pending submission.`,
+      message: params.message,
+    };
+  }
+
+  function buildReplacementConflictInfo(params: {
+    propertyId: string;
+    supersedesPaymentId: string;
+    stayId: string;
+    existingPaymentId: string;
+    existingPayment: PersistedPayment | null;
+    message: string;
+  }): ReplacementConflictInfo {
+    return {
+      propertyId: params.propertyId,
+      supersedesPaymentId: params.supersedesPaymentId,
+      stayId: params.stayId,
+      existingPaymentId: params.existingPaymentId,
+      existingPayment: params.existingPayment,
+      identifiedBy:
+        'A replacement payment already exists for this reversed parent payment with different details than your pending submission.',
       message: params.message,
     };
   }
@@ -835,10 +1278,30 @@ export function createPaymentController(
     nextLedgerLoadToken += 1;
     nextStayLoadToken += 1;
     nextDetailLoadToken += 1;
+    nextAuditLoadToken += 1;
+    auditLoadMoreInFlight = false;
     activeMutationToken = null;
     preparingRecordMutation = false;
 
     if (sameIdentity) {
+      const canKeepAuditHistory =
+        nextRole === 'owner' && nextStatus === 'active';
+      const sanitizedDetail =
+        nextRole !== 'owner' &&
+        state.detail.bundle &&
+        state.detail.bundle.auditState.status !== 'restricted'
+          ? {
+              ...state.detail,
+              bundle: {
+                ...state.detail.bundle,
+                auditState: {
+                  status: 'restricted' as const,
+                  entries: [],
+                  errorMessage: null,
+                },
+              },
+            }
+          : state.detail;
       emit({
         ...state,
         mutation: {
@@ -847,30 +1310,56 @@ export function createPaymentController(
           isMutating: false,
           isReconciling: false,
           isHydratingPendingPayment: hydrationStatus === 'hydrating',
+          isHydratingPendingReplacement:
+            hydrationReplacementStatus === 'hydrating',
           persistenceError,
+          replacementPersistenceError,
           activeMutationKey: null,
           unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
           idempotencyConflict: getIdempotencyConflictSnapshot(),
+          unresolvedAmbiguousReplacement:
+            getUnresolvedAmbiguousReplacementSnapshot(),
+          replacementConflict: getReplacementConflictSnapshot(),
         },
+        detail: sanitizedDetail,
+        auditHistory: canKeepAuditHistory
+          ? state.auditHistory
+          : {
+              ...INITIAL_AUDIT_HISTORY_STATE,
+              propertyId: null,
+            },
       });
-      if (pendingStorage && hydrationStatus === 'idle' && nextUserId && nextPropertyId) {
+      if (
+        pendingStorage &&
+        (hydrationStatus === 'idle' || hydrationReplacementStatus === 'idle') &&
+        nextUserId &&
+        nextPropertyId
+      ) {
         void runHydrationForContext(accessEpoch, nextUserId, nextPropertyId);
       }
       return;
     }
 
     pendingRecordIdempotency = null;
+    pendingReplacementIntent = null;
     activeIdempotencyConflict = null;
+    activeReplacementConflict = null;
     activeHydrationPromise = null;
     activeHydrationTag = null;
     persistenceError = null;
+    replacementPersistenceError = null;
     hydrationStatus = pendingStorage && nextUserId && nextPropertyId ? 'idle' : 'ready';
+    hydrationReplacementStatus =
+      pendingStorage && nextUserId && nextPropertyId ? 'idle' : 'ready';
 
     emit({
       mutation: {
         ...INITIAL_MUTATION_SNAPSHOT,
         propertyId: nextPropertyId,
         isHydratingPendingPayment: Boolean(
+          pendingStorage && nextUserId && nextPropertyId
+        ),
+        isHydratingPendingReplacement: Boolean(
           pendingStorage && nextUserId && nextPropertyId
         ),
       },
@@ -882,6 +1371,13 @@ export function createPaymentController(
       },
       stayPayments: { ...INITIAL_STAY_PAYMENTS_STATE },
       detail: { ...INITIAL_DETAIL_STATE },
+      auditHistory: {
+        ...INITIAL_AUDIT_HISTORY_STATE,
+        propertyId:
+          nextRole === 'owner' && nextStatus === 'active'
+            ? nextPropertyId
+            : null,
+      },
     });
 
     if (pendingStorage && nextUserId && nextPropertyId) {
@@ -1734,7 +2230,426 @@ export function createPaymentController(
     });
   }
 
-  async function refreshLoadedViewsSafe(
+  function checkOwnerAuditReadPreconditions():
+    | {
+        ok: true;
+        propertyId: string;
+        userId: string;
+        epoch: number;
+        client: PaymentDbClientLike;
+      }
+    | { ok: false; result: PaymentActionResult<never> } {
+    if (disposed) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: 'Payment manager is no longer active.',
+          category: 'unknown',
+          outcome: 'failed',
+        },
+      };
+    }
+
+    if (
+      !activeUserId ||
+      !activePropertyId ||
+      activeRole !== 'owner' ||
+      activePropertyStatus !== 'active'
+    ) {
+      const mapped = classifyAndMapFinancialError(
+        {
+          code: '42501',
+          message: 'Only the owner of an active property can view financial audit logs.',
+        },
+        'load_audit_logs'
+      );
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error:
+            activeRole === 'owner' && activePropertyStatus !== 'active'
+              ? 'Financial audit history is available only for active properties.'
+              : mapped.message,
+          category: 'permission',
+          outcome: 'failed',
+        },
+      };
+    }
+
+    const resolved = options.resolveClient();
+    if (!resolved.ok) {
+      const mapped = classifyAndMapFinancialError(
+        resolved.error ?? new Error(resolved.message),
+        'load_audit_logs'
+      );
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          error: mapped.message,
+          category: mapped.category,
+          outcome: 'failed',
+        },
+      };
+    }
+
+    return {
+      ok: true,
+      propertyId: activePropertyId,
+      userId: activeUserId,
+      epoch: accessEpoch,
+      client: resolved.client,
+    };
+  }
+
+  async function ensureMethodsMapOptional(
+    client: PaymentDbClientLike,
+    epoch: number,
+    propertyId: string,
+    userId: string
+  ): Promise<Map<string, PaymentMethodRecord>> {
+    try {
+      return await ensureMethodsMap(client, epoch, propertyId, userId);
+    } catch {
+      return getCachedMethodsMap();
+    }
+  }
+
+  async function fetchAndApplyAuditFirstPage(params: {
+    categoryFilter: FinancialAuditEventCategory;
+    isRefresh: boolean;
+    targetLimit?: number;
+  }): Promise<PaymentActionResult<PropertyAuditHistoryState>> {
+    const pre = checkOwnerAuditReadPreconditions();
+    if (!pre.ok) {
+      return pre.result;
+    }
+
+    if (!isValidAuditCategory(params.categoryFilter)) {
+      return {
+        ok: false,
+        error: 'Selected audit category filter is invalid.',
+        category: 'validation',
+        outcome: 'failed',
+      };
+    }
+
+    nextAuditLoadToken += 1;
+    auditLoadMoreInFlight = false;
+    const loadToken = nextAuditLoadToken;
+
+    const samePropertyAndCategory =
+      state.auditHistory.propertyId === pre.propertyId &&
+      state.auditHistory.categoryFilter === params.categoryFilter;
+    const isPreservedRefresh =
+      params.isRefresh &&
+      samePropertyAndCategory &&
+      state.auditHistory.loadStatus === 'ready';
+
+    emit({
+      ...state,
+      auditHistory: {
+        ...state.auditHistory,
+        propertyId: pre.propertyId,
+        categoryFilter: params.categoryFilter,
+        loadStatus: isPreservedRefresh ? 'ready' : 'loading',
+        isRefreshing: params.isRefresh,
+        isLoadingMore: false,
+        loadError: null,
+        loadErrorSource: null,
+        items: samePropertyAndCategory ? state.auditHistory.items : [],
+        hasMore: samePropertyAndCategory ? state.auditHistory.hasMore : false,
+        nextCursor: samePropertyAndCategory ? state.auditHistory.nextCursor : null,
+      },
+    });
+
+    try {
+      const methodsByCode = await ensureMethodsMapOptional(
+        pre.client,
+        pre.epoch,
+        pre.propertyId,
+        pre.userId
+      );
+      const limitToLoad = Math.max(
+        1,
+        Math.min(params.targetLimit ?? pageSize, 100)
+      );
+
+      const pageData = await fetchPropertyAuditHistoryPage(
+        pre.client,
+        pre.propertyId,
+        {
+          limit: limitToLoad,
+          category: params.categoryFilter,
+          cursor: null,
+          methodsByCode,
+        }
+      );
+
+      if (
+        !isContextCurrent(pre.epoch, pre.propertyId, pre.userId) ||
+        loadToken !== nextAuditLoadToken ||
+        activeRole !== 'owner' ||
+        activePropertyStatus !== 'active'
+      ) {
+        return {
+          ok: false,
+          error: 'Active property context changed while loading audit history.',
+          category: 'unknown',
+          outcome: 'failed',
+        };
+      }
+
+      const nextAuditState: PropertyAuditHistoryState = {
+        propertyId: pre.propertyId,
+        loadStatus: 'ready',
+        isRefreshing: false,
+        isLoadingMore: false,
+        loadError: null,
+        loadErrorSource: null,
+        categoryFilter: params.categoryFilter,
+        items: pageData.items,
+        hasMore: pageData.hasMore,
+        nextCursor: pageData.nextCursor,
+      };
+
+      emit({
+        ...state,
+        auditHistory: nextAuditState,
+      });
+
+      return { ok: true, data: nextAuditState };
+    } catch (error) {
+      if (
+        !isContextCurrent(pre.epoch, pre.propertyId, pre.userId) ||
+        loadToken !== nextAuditLoadToken ||
+        activeRole !== 'owner' ||
+        activePropertyStatus !== 'active'
+      ) {
+        return {
+          ok: false,
+          error: 'Active property context changed while loading audit history.',
+          category: 'unknown',
+          outcome: 'failed',
+        };
+      }
+
+      const mapped = classifyAndMapFinancialError(error, 'load_audit_logs');
+      emit({
+        ...state,
+        auditHistory: {
+          ...state.auditHistory,
+          propertyId: pre.propertyId,
+          categoryFilter: params.categoryFilter,
+          loadStatus: isPreservedRefresh ? 'ready' : 'error',
+          isRefreshing: false,
+          isLoadingMore: false,
+          loadError: mapped.message,
+          loadErrorSource: params.isRefresh ? 'refresh' : 'load',
+        },
+      });
+
+      return {
+        ok: false,
+        error: mapped.message,
+        category: mapped.category,
+        outcome: 'failed',
+      };
+    }
+  }
+
+  async function loadPropertyAuditHistory(auditOptions?: {
+    categoryFilter?: FinancialAuditEventCategory;
+  }): Promise<PaymentActionResult<PropertyAuditHistoryState>> {
+    const pre = checkOwnerAuditReadPreconditions();
+    if (!pre.ok) {
+      return pre.result;
+    }
+
+    const filter =
+      auditOptions?.categoryFilter ?? state.auditHistory.categoryFilter;
+    return fetchAndApplyAuditFirstPage({
+      categoryFilter: filter,
+      isRefresh: false,
+    });
+  }
+
+  async function refreshPropertyAuditHistory(): Promise<
+    PaymentActionResult<PropertyAuditHistoryState>
+  > {
+    const pre = checkOwnerAuditReadPreconditions();
+    if (!pre.ok) {
+      return pre.result;
+    }
+
+    const loadedCount = Math.max(pageSize, state.auditHistory.items.length);
+    return fetchAndApplyAuditFirstPage({
+      categoryFilter: state.auditHistory.categoryFilter,
+      isRefresh: true,
+      targetLimit: Math.min(loadedCount, 100),
+    });
+  }
+
+  async function loadMorePropertyAuditHistory(): Promise<
+    PaymentActionResult<PropertyAuditHistoryState>
+  > {
+    const pre = checkOwnerAuditReadPreconditions();
+    if (!pre.ok) {
+      return pre.result;
+    }
+
+    if (auditLoadMoreInFlight || state.auditHistory.isLoadingMore) {
+      return { ok: true, data: state.auditHistory };
+    }
+
+    if (
+      state.auditHistory.loadStatus !== 'ready' ||
+      !state.auditHistory.hasMore ||
+      !state.auditHistory.nextCursor
+    ) {
+      return { ok: true, data: state.auditHistory };
+    }
+
+    const cursorCheck = validateAuditCursor(state.auditHistory.nextCursor);
+    if (!cursorCheck.ok) {
+      return {
+        ok: false,
+        error: cursorCheck.error,
+        category: 'validation',
+        outcome: 'failed',
+      };
+    }
+
+    auditLoadMoreInFlight = true;
+    const currentToken = nextAuditLoadToken;
+    const categoryFilter = state.auditHistory.categoryFilter;
+    const cursor = cursorCheck.cursor;
+
+    emit({
+      ...state,
+      auditHistory: {
+        ...state.auditHistory,
+        isLoadingMore: true,
+        loadError: null,
+        loadErrorSource: null,
+      },
+    });
+
+    try {
+      const methodsByCode = await ensureMethodsMapOptional(
+        pre.client,
+        pre.epoch,
+        pre.propertyId,
+        pre.userId
+      );
+
+      const pageData = await fetchPropertyAuditHistoryPage(
+        pre.client,
+        pre.propertyId,
+        {
+          limit: pageSize,
+          category: categoryFilter,
+          cursor,
+          methodsByCode,
+        }
+      );
+
+      if (
+        !isContextCurrent(pre.epoch, pre.propertyId, pre.userId) ||
+        currentToken !== nextAuditLoadToken ||
+        activeRole !== 'owner' ||
+        activePropertyStatus !== 'active'
+      ) {
+        return {
+          ok: false,
+          error: 'Active property context changed while loading more audit events.',
+          category: 'unknown',
+          outcome: 'failed',
+        };
+      }
+
+      const existingIds = new Set(
+        state.auditHistory.items.map((item) => item.id)
+      );
+      const appended = [
+        ...state.auditHistory.items,
+        ...pageData.items.filter((item) => !existingIds.has(item.id)),
+      ];
+
+      const nextAuditState: PropertyAuditHistoryState = {
+        ...state.auditHistory,
+        isLoadingMore: false,
+        loadError: null,
+        loadErrorSource: null,
+        items: appended,
+        hasMore: pageData.hasMore,
+        nextCursor: pageData.nextCursor,
+      };
+
+      emit({
+        ...state,
+        auditHistory: nextAuditState,
+      });
+
+      return { ok: true, data: nextAuditState };
+    } catch (error) {
+      if (
+        !isContextCurrent(pre.epoch, pre.propertyId, pre.userId) ||
+        currentToken !== nextAuditLoadToken ||
+        activeRole !== 'owner' ||
+        activePropertyStatus !== 'active'
+      ) {
+        return {
+          ok: false,
+          error: 'Active property context changed while loading more audit events.',
+          category: 'unknown',
+          outcome: 'failed',
+        };
+      }
+
+      const mapped = classifyAndMapFinancialError(error, 'load_audit_logs');
+      emit({
+        ...state,
+        auditHistory: {
+          ...state.auditHistory,
+          isLoadingMore: false,
+          loadError: mapped.message,
+          loadErrorSource: 'load_more',
+        },
+      });
+
+      return {
+        ok: false,
+        error: mapped.message,
+        category: mapped.category,
+        outcome: 'failed',
+      };
+    } finally {
+      auditLoadMoreInFlight = false;
+    }
+  }
+
+  function clearPropertyAuditHistory(): void {
+    if (disposed) {
+      return;
+    }
+    nextAuditLoadToken += 1;
+    auditLoadMoreInFlight = false;
+    emit({
+      ...state,
+      auditHistory: {
+        ...INITIAL_AUDIT_HISTORY_STATE,
+        propertyId:
+          activeRole === 'owner' && activePropertyStatus === 'active'
+            ? activePropertyId
+            : null,
+      },
+    });
+  }
+
+  async function refreshLoadedPaymentSlicesOnly(
     epoch: number,
     propertyId: string,
     userId: string
@@ -1772,12 +2687,38 @@ export function createPaymentController(
     if (state.detail.paymentId) {
       jobs.push(fetchAndApplyPaymentDetail(state.detail.paymentId, true));
     }
+    if (
+      activeRole === 'owner' &&
+      activePropertyStatus === 'active' &&
+      state.auditHistory.propertyId === propertyId &&
+      state.auditHistory.loadStatus !== 'idle'
+    ) {
+      jobs.push(refreshPropertyAuditHistory());
+    }
 
     if (jobs.length > 0) {
       await Promise.allSettled(jobs);
     }
+  }
 
+  async function refreshLoadedViewsSafe(
+    epoch: number,
+    propertyId: string,
+    userId: string
+  ): Promise<void> {
+    await refreshLoadedPaymentSlicesOnly(epoch, propertyId, userId);
     await notifyPaymentsChangedSafe(epoch, propertyId, userId);
+  }
+
+  async function refreshLoadedFinancialViews(): Promise<void> {
+    if (disposed || !activeUserId || !activePropertyId) {
+      return;
+    }
+    await refreshLoadedPaymentSlicesOnly(
+      accessEpoch,
+      activePropertyId,
+      activeUserId
+    );
   }
 
   async function runPaymentMutation<T>(params: {
@@ -1934,7 +2875,9 @@ export function createPaymentController(
 
       if (
         (mapped.isAmbiguousNetwork ||
-          (params.operation === 'record_payment' && mapped.category === 'unknown')) &&
+          ((params.operation === 'record_payment' ||
+            params.operation === 'replace_payment') &&
+            mapped.category === 'unknown')) &&
         params.reconcileOnAmbiguousNetwork
       ) {
         emitMutationState({
@@ -2013,8 +2956,12 @@ export function createPaymentController(
       }
 
       const keepsUnresolvedAmbiguous =
-        pendingRecordIdempotency?.propertyId === pre.propertyId &&
-        pendingRecordIdempotency.isAmbiguousUnresolved;
+        (params.operation === 'record_payment' &&
+          pendingRecordIdempotency?.propertyId === pre.propertyId &&
+          pendingRecordIdempotency.isAmbiguousUnresolved) ||
+        (params.operation === 'replace_payment' &&
+          pendingReplacementIntent?.propertyId === pre.propertyId &&
+          pendingReplacementIntent.isAmbiguousUnresolved);
       const effectiveOutcome: Exclude<
         PaymentMutationOutcome,
         'confirmed' | 'reconciled'
@@ -3547,7 +4494,8 @@ export function createPaymentController(
   }
 
   async function recordReplacementPayment(
-    input: RecordReplacementPaymentInput
+    input: RecordReplacementPaymentInput,
+    replaceOptions?: RecordReplacementPaymentOptions
   ): Promise<PaymentActionResult<ReplacementPaymentMutationResult>> {
     const pre = checkOwnerMutationPreconditions('replace_payment');
     if (!pre.ok) {
@@ -3564,71 +4512,73 @@ export function createPaymentController(
     }
 
     const trimmedSupersededId = input.supersedesPaymentId.trim();
-    const hasAllocations = Boolean(
-      input.allocations && input.allocations.length > 0
-    );
-
-    let methodsByCode: Map<string, PaymentMethodRecord>;
-    let supersededPayment = null;
-    let supersededAllocs: PersistedPaymentAllocation[] = [];
-    let supersedingExists = false;
-    let periodsById: Map<string, PersistedPaymentBillingPeriod> | undefined;
-    let existingPeriodAllocs: PersistedPaymentAllocation[] | undefined;
+    preparingRecordMutation = true;
+    let delegatedToRunMutation = false;
 
     try {
-      const [loadedMethods, supRes, supAllocsRes, existingSupersedingRes] =
-        await Promise.all([
-          ensureMethodsMap(pre.client, pre.epoch, pre.propertyId, pre.userId),
-          pre.client.getPaymentById(pre.propertyId, trimmedSupersededId),
-          pre.client.listAllocationsForPaymentIds(pre.propertyId, [
-            trimmedSupersededId,
-          ]),
-          pre.client.getPaymentBySupersedesPaymentId(
-            pre.propertyId,
-            trimmedSupersededId
-          ),
-        ]);
-
-      if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+      const hydrationCheck = await ensureReplacementHydratedForCurrentContext(
+        pre.epoch,
+        pre.userId,
+        pre.propertyId
+      );
+      if (!hydrationCheck.ok) {
+        emitMutationState({ actionError: hydrationCheck.error });
         return {
           ok: false,
-          error: 'Active property changed while preparing replacement payment.',
+          error: hydrationCheck.error,
           category: 'unknown',
+          outcome:
+            pendingReplacementIntent?.propertyId === pre.propertyId &&
+            pendingReplacementIntent.isAmbiguousUnresolved
+              ? 'ambiguous'
+              : 'failed',
+        };
+      }
+
+      if (
+        pendingReplacementIntent &&
+        pendingReplacementIntent.isAmbiguousUnresolved &&
+        pendingReplacementIntent.propertyId === pre.propertyId &&
+        pendingReplacementIntent.userId === pre.userId &&
+        pendingReplacementIntent.supersedesPaymentId !== trimmedSupersededId
+      ) {
+        const msg =
+          'A previous replacement payment submission still has an unconfirmed status. Verify its status or retry the exact original details before starting another replacement.';
+        emitMutationState({ actionError: msg });
+        return {
+          ok: false,
+          error: msg,
+          category: 'idempotency_conflict',
           outcome: 'failed',
         };
       }
 
-      if (supRes.error) throw supRes.error;
-      if (supAllocsRes.error) throw supAllocsRes.error;
-      if (existingSupersedingRes.error) throw existingSupersedingRes.error;
-
-      methodsByCode = loadedMethods;
-      if (supRes.data && supRes.data.property_id === pre.propertyId) {
-        supersededPayment = mapPaymentRecord(supRes.data);
-      }
-      supersededAllocs = (supAllocsRes.data ?? [])
-        .filter(
-          (a) =>
-            a.property_id === pre.propertyId &&
-            a.payment_id === trimmedSupersededId
-        )
-        .map(mapPaymentAllocationRecord);
-      supersedingExists = Boolean(
-        existingSupersedingRes.data &&
-          existingSupersedingRes.data.property_id === pre.propertyId
+      const hasAllocations = Boolean(
+        input.allocations && input.allocations.length > 0
       );
 
-      if (hasAllocations && supersededPayment) {
-        const [stayPeriodsRes, stayAllocsRes] = await Promise.all([
-          pre.client.listBillingPeriodsForStay(
-            pre.propertyId,
-            supersededPayment.stayId
-          ),
-          pre.client.listAllocationsForStay(
-            pre.propertyId,
-            supersededPayment.stayId
-          ),
-        ]);
+      let methodsByCode: Map<string, PaymentMethodRecord>;
+      let supersededPayment: PersistedPayment | null = null;
+      let supersededAllocs: PersistedPaymentAllocation[] = [];
+      let supersedingPaymentRow: PersistedPayment | null = null;
+      let supersedingExists = false;
+      let periodsById: Map<string, PersistedPaymentBillingPeriod> | undefined;
+      let existingPeriodAllocs: PersistedPaymentAllocation[] | undefined;
+
+      try {
+        const [loadedMethods, supRes, supAllocsRes, existingSupersedingRes] =
+          await Promise.all([
+            ensureMethodsMap(pre.client, pre.epoch, pre.propertyId, pre.userId),
+            pre.client.getPaymentById(pre.propertyId, trimmedSupersededId),
+            pre.client.listAllocationsForPaymentIds(pre.propertyId, [
+              trimmedSupersededId,
+            ]),
+            pre.client.getPaymentBySupersedesPaymentId(
+              pre.propertyId,
+              trimmedSupersededId
+            ),
+          ]);
+
         if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
           return {
             ok: false,
@@ -3638,108 +4588,170 @@ export function createPaymentController(
             outcome: 'failed',
           };
         }
-        if (stayPeriodsRes.error) throw stayPeriodsRes.error;
-        if (stayAllocsRes.error) throw stayAllocsRes.error;
 
-        periodsById = new Map<string, PersistedPaymentBillingPeriod>();
-        for (const row of stayPeriodsRes.data ?? []) {
-          if (row.property_id === pre.propertyId) {
-            periodsById.set(row.id, mapPaymentBillingPeriodRecord(row));
-          }
+        if (supRes.error) throw supRes.error;
+        if (supAllocsRes.error) throw supAllocsRes.error;
+        if (existingSupersedingRes.error) throw existingSupersedingRes.error;
+
+        methodsByCode = loadedMethods;
+        if (supRes.data && supRes.data.property_id === pre.propertyId) {
+          supersededPayment = mapPaymentRecord(supRes.data);
         }
-        existingPeriodAllocs = (stayAllocsRes.data ?? [])
-          .filter((a) => a.property_id === pre.propertyId)
+        supersededAllocs = (supAllocsRes.data ?? [])
+          .filter(
+            (a) =>
+              a.property_id === pre.propertyId &&
+              a.payment_id === trimmedSupersededId
+          )
           .map(mapPaymentAllocationRecord);
-      }
-    } catch (error) {
-      const mapped = classifyAndMapFinancialError(error, 'replace_payment');
-      return {
-        ok: false,
-        error: mapped.message,
-        category: mapped.category,
-        outcome: 'failed',
-      };
-    }
-
-    const todayIst = (options.getTodayIst ?? getTodayIndianIsoDate)();
-    const validation = validateReplacementPaymentInput(input, {
-      propertyId: pre.propertyId,
-      supersededPayment,
-      supersededAllocations: supersededAllocs,
-      supersedingPaymentExists: supersedingExists,
-      methodsByCode,
-      periodsById,
-      existingPeriodAllocations: existingPeriodAllocs,
-      todayIst,
-    });
-
-    if (!validation.isValid) {
-      return {
-        ok: false,
-        error: validation.summaryError,
-        category: 'validation',
-        outcome: 'failed',
-      };
-    }
-
-    const validated = validation.value;
-
-    return runPaymentMutation<ReplacementPaymentMutationResult>({
-      mutationKey: `replace-payment:${validated.supersedesPaymentId}`,
-      operation: 'replace_payment',
-      preClient: pre.client,
-      execute: async ({ propertyId, userId, epoch, client }) => {
-        const rpcRes = await client.recordReplacementPayment({
-          supersedesPaymentId: validated.supersedesPaymentId,
-          paymentDate: validated.paymentDate,
-          amountPaise: validated.amountPaise,
-          paymentMethodCode: validated.paymentMethodCode,
-          reference: validated.reference,
-          notes: validated.notes,
-          allocations: validated.allocations,
-        });
-
-        if (rpcRes.error) {
-          throw rpcRes.error;
+        if (
+          existingSupersedingRes.data &&
+          existingSupersedingRes.data.property_id === pre.propertyId
+        ) {
+          supersedingExists = true;
+          supersedingPaymentRow = mapPaymentRecord(existingSupersedingRes.data);
         }
 
-        if (!rpcRes.data || !isValidUuid(rpcRes.data)) {
-          return {
-            ok: false,
-            error:
-              'Replacement payment did not return a valid payment identifier.',
-            category: 'unknown',
-            outcome: 'failed',
-          };
+        if (hasAllocations && supersededPayment) {
+          const [stayPeriodsRes, stayAllocsRes] = await Promise.all([
+            pre.client.listBillingPeriodsForStay(
+              pre.propertyId,
+              supersededPayment.stayId
+            ),
+            pre.client.listAllocationsForStay(
+              pre.propertyId,
+              supersededPayment.stayId
+            ),
+          ]);
+          if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+            return {
+              ok: false,
+              error:
+                'Active property changed while preparing replacement payment.',
+              category: 'unknown',
+              outcome: 'failed',
+            };
+          }
+          if (stayPeriodsRes.error) throw stayPeriodsRes.error;
+          if (stayAllocsRes.error) throw stayAllocsRes.error;
+
+          periodsById = new Map<string, PersistedPaymentBillingPeriod>();
+          for (const row of stayPeriodsRes.data ?? []) {
+            if (row.property_id === pre.propertyId) {
+              periodsById.set(row.id, mapPaymentBillingPeriodRecord(row));
+            }
+          }
+          existingPeriodAllocs = (stayAllocsRes.data ?? [])
+            .filter((a) => a.property_id === pre.propertyId)
+            .map(mapPaymentAllocationRecord);
         }
-
-        const newPaymentId = rpcRes.data.trim();
-        const detail = await fetchPaymentDetailSafe({
-          client,
-          propertyId,
-          paymentId: newPaymentId,
-          epoch,
-          userId,
-          methodsByCode,
-        });
-
+      } catch (error) {
+        const mapped = classifyAndMapFinancialError(error, 'replace_payment');
         return {
-          ok: true,
-          data: {
-            paymentId: newPaymentId,
-            supersededPaymentId: validated.supersedesPaymentId,
-            detail,
-          },
+          ok: false,
+          error: mapped.message,
+          category: mapped.category,
+          outcome:
+            pendingReplacementIntent?.propertyId === pre.propertyId &&
+            pendingReplacementIntent.isAmbiguousUnresolved
+              ? 'ambiguous'
+              : 'failed',
         };
-      },
-      reconcileOnAmbiguousNetwork: async ({
-        propertyId,
-        userId,
-        epoch,
-        client,
-      }) => {
-        try {
-          const check = await reconcileReplacementPayment(client, propertyId, {
+      }
+
+      const isSameUnresolvedParent = Boolean(
+        pendingReplacementIntent &&
+          pendingReplacementIntent.isAmbiguousUnresolved &&
+          pendingReplacementIntent.propertyId === pre.propertyId &&
+          pendingReplacementIntent.userId === pre.userId &&
+          pendingReplacementIntent.supersedesPaymentId === trimmedSupersededId
+      );
+
+      // When retrying an unresolved ambiguous replacement for this exact parent, allow
+      // payload normalization even if the replacement actually committed on the server,
+      // so reconciliation can match or report conflict cleanly.
+      const todayIst = (options.getTodayIst ?? getTodayIndianIsoDate)();
+      const validation = validateReplacementPaymentInput(input, {
+        propertyId: pre.propertyId,
+        supersededPayment,
+        supersededAllocations: supersededAllocs,
+        supersedingPaymentExists: isSameUnresolvedParent
+          ? false
+          : supersedingExists,
+        methodsByCode,
+        periodsById,
+        existingPeriodAllocations: existingPeriodAllocs,
+        todayIst,
+      });
+
+      if (!validation.isValid) {
+        if (!isSameUnresolvedParent && supersedingExists && supersedingPaymentRow) {
+          void refreshLoadedViewsSafe(pre.epoch, pre.propertyId, pre.userId);
+        }
+        return {
+          ok: false,
+          error: validation.summaryError,
+          category: 'validation',
+          outcome: 'failed',
+        };
+      }
+
+      const validated = validation.value;
+      const signature = createCanonicalReplacementPayloadSignature({
+        supersedesPaymentId: validated.supersedesPaymentId,
+        paymentDate: validated.paymentDate,
+        amountPaise: validated.amountPaise,
+        paymentMethodCode: validated.paymentMethodCode,
+        reference: validated.reference,
+        notes: validated.notes,
+        allocations: validated.allocations,
+      });
+
+      if (
+        pendingReplacementIntent &&
+        pendingReplacementIntent.isAmbiguousUnresolved &&
+        pendingReplacementIntent.propertyId === pre.propertyId &&
+        pendingReplacementIntent.userId === pre.userId &&
+        pendingReplacementIntent.signature !== signature
+      ) {
+        const msg =
+          'A previous replacement payment submission still has an unconfirmed status. Verify its status or retry the exact original details before starting another replacement.';
+        emitMutationState({ actionError: msg });
+        return {
+          ok: false,
+          error: msg,
+          category: 'idempotency_conflict',
+          outcome: 'failed',
+        };
+      }
+
+      const isRetryingUnresolvedAmbiguousSamePayload = Boolean(
+        pendingReplacementIntent &&
+          pendingReplacementIntent.isAmbiguousUnresolved &&
+          pendingReplacementIntent.propertyId === pre.propertyId &&
+          pendingReplacementIntent.userId === pre.userId &&
+          pendingReplacementIntent.signature === signature
+      );
+
+      if (
+        !pendingReplacementIntent ||
+        pendingReplacementIntent.propertyId !== pre.propertyId ||
+        pendingReplacementIntent.userId !== pre.userId ||
+        pendingReplacementIntent.signature !== signature
+      ) {
+        const nowIso = getNowIso();
+        pendingReplacementIntent = {
+          userId: pre.userId,
+          propertyId: pre.propertyId,
+          supersedesPaymentId: validated.supersedesPaymentId,
+          tenantId: supersededPayment?.tenantId ?? '',
+          stayId: supersededPayment?.stayId ?? '',
+          signature,
+          isAmbiguousUnresolved: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          ambiguousAt: null,
+          payload: {
             supersedesPaymentId: validated.supersedesPaymentId,
             paymentDate: validated.paymentDate,
             amountPaise: validated.amountPaise,
@@ -3747,15 +4759,86 @@ export function createPaymentController(
             reference: validated.reference,
             notes: validated.notes,
             allocations: validated.allocations,
-          });
+          },
+        };
+      }
+
+      if (pendingStorage) {
+        const writeRes = await writePendingReplacementPayment(
+          pendingStorage,
+          buildPersistedRecordFromPendingReplacement(
+            pendingReplacementIntent,
+            isRetryingUnresolvedAmbiguousSamePayload ? 'ambiguous' : 'in_flight'
+          )
+        );
+        if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+          return {
+            ok: false,
+            error:
+              'Active property changed while securing replacement recovery lock.',
+            category: 'unknown',
+            outcome: 'failed',
+          };
+        }
+        if (!writeRes.ok) {
+          if (!isRetryingUnresolvedAmbiguousSamePayload) {
+            pendingReplacementIntent = null;
+          }
+          replacementPersistenceError = writeRes.error;
+          emitMutationState({ actionError: writeRes.error });
+          return {
+            ok: false,
+            error: writeRes.error,
+            category: 'unknown',
+            outcome: isRetryingUnresolvedAmbiguousSamePayload
+              ? 'ambiguous'
+              : 'failed',
+          };
+        }
+        replacementPersistenceError = null;
+      }
+
+      const activeSignature = pendingReplacementIntent.signature;
+      const targetStayId = supersededPayment?.stayId ?? '';
+      void replaceOptions;
+
+      delegatedToRunMutation = true;
+      preparingRecordMutation = false;
+
+      const reconcileReplacementOutcome = async (ctx: {
+        propertyId: string;
+        userId: string;
+        epoch: number;
+        client: PaymentDbClientLike;
+      }): Promise<PaymentActionResult<ReplacementPaymentMutationResult>> => {
+        try {
+          const check = await reconcileReplacementPayment(
+            ctx.client,
+            ctx.propertyId,
+            {
+              supersedesPaymentId: validated.supersedesPaymentId,
+              paymentDate: validated.paymentDate,
+              amountPaise: validated.amountPaise,
+              paymentMethodCode: validated.paymentMethodCode,
+              reference: validated.reference,
+              notes: validated.notes,
+              allocations: validated.allocations,
+            }
+          );
 
           if (check.status === 'matched') {
+            activeReplacementConflict = null;
+            await clearPendingReplacementAfterResolution(
+              ctx.propertyId,
+              ctx.userId,
+              activeSignature
+            );
             const detail = await fetchPaymentDetailSafe({
-              client,
-              propertyId,
+              client: ctx.client,
+              propertyId: ctx.propertyId,
               paymentId: check.paymentId,
-              epoch,
-              userId,
+              epoch: ctx.epoch,
+              userId: ctx.userId,
               methodsByCode,
             });
             return {
@@ -3770,33 +4853,436 @@ export function createPaymentController(
           }
 
           if (check.status === 'conflict') {
+            const msg =
+              'Another replacement payment already supersedes this reversed payment with different details. Payment records have been refreshed — inspect the existing replacement before taking further action.';
+            activeReplacementConflict = buildReplacementConflictInfo({
+              propertyId: ctx.propertyId,
+              supersedesPaymentId: validated.supersedesPaymentId,
+              stayId: targetStayId,
+              existingPaymentId: check.existingPaymentId,
+              existingPayment: check.existingPayment,
+              message: msg,
+            });
+            await clearPendingReplacementAfterResolution(
+              ctx.propertyId,
+              ctx.userId,
+              activeSignature
+            );
             return {
               ok: false,
-              error:
-                'A different replacement payment already supersedes this reversed payment. Payment records have been refreshed.',
+              error: msg,
               category: 'already_superseded',
               outcome: 'failed',
             };
           }
 
+          await markPendingReplacementAsAmbiguousAndPersist(
+            ctx.propertyId,
+            ctx.userId,
+            activeSignature
+          );
+
           return {
             ok: false,
             error:
-              'Connection dropped while recording the replacement payment. Records have been refreshed — inspect before trying again.',
+              'Connection was interrupted before confirmation was received. Keep this recovery lock active and verify status or retry with the exact same details.',
             category: 'network',
             outcome: 'ambiguous',
           };
         } catch {
+          await markPendingReplacementAsAmbiguousAndPersist(
+            ctx.propertyId,
+            ctx.userId,
+            activeSignature
+          );
+
           return {
             ok: false,
             error:
-              'Connection dropped and replacement payment could not be confirmed. Refresh financial records before retrying.',
+              'Connection was interrupted and the replacement payment could not be confirmed. Verify status or refresh payment records before retrying.',
             category: 'network',
             outcome: 'ambiguous',
           };
         }
-      },
+      };
+
+      const mutationPromise =
+        runPaymentMutation<ReplacementPaymentMutationResult>({
+          mutationKey: `replace-payment:${validated.supersedesPaymentId}`,
+          operation: 'replace_payment',
+          preClient: pre.client,
+          execute: async ({ propertyId, userId, epoch, client }) => {
+            if (isRetryingUnresolvedAmbiguousSamePayload) {
+              const preCheck = await reconcileReplacementPayment(
+                client,
+                propertyId,
+                {
+                  supersedesPaymentId: validated.supersedesPaymentId,
+                  paymentDate: validated.paymentDate,
+                  amountPaise: validated.amountPaise,
+                  paymentMethodCode: validated.paymentMethodCode,
+                  reference: validated.reference,
+                  notes: validated.notes,
+                  allocations: validated.allocations,
+                }
+              );
+              if (preCheck.status === 'matched') {
+                activeReplacementConflict = null;
+                await clearPendingReplacementAfterResolution(
+                  propertyId,
+                  userId,
+                  activeSignature
+                );
+                const detail = await fetchPaymentDetailSafe({
+                  client,
+                  propertyId,
+                  paymentId: preCheck.paymentId,
+                  epoch,
+                  userId,
+                  methodsByCode,
+                });
+                return {
+                  ok: true,
+                  data: {
+                    paymentId: preCheck.paymentId,
+                    supersededPaymentId: validated.supersedesPaymentId,
+                    detail,
+                  },
+                  reconciled: true,
+                };
+              }
+              if (preCheck.status === 'conflict') {
+                const msg =
+                  'Another replacement payment already supersedes this reversed payment with different details. Payment records have been refreshed — inspect the existing replacement before taking further action.';
+                activeReplacementConflict = buildReplacementConflictInfo({
+                  propertyId,
+                  supersedesPaymentId: validated.supersedesPaymentId,
+                  stayId: targetStayId,
+                  existingPaymentId: preCheck.existingPaymentId,
+                  existingPayment: preCheck.existingPayment,
+                  message: msg,
+                });
+                await clearPendingReplacementAfterResolution(
+                  propertyId,
+                  userId,
+                  activeSignature
+                );
+                return {
+                  ok: false,
+                  error: msg,
+                  category: 'already_superseded',
+                  outcome: 'failed',
+                };
+              }
+            }
+
+            const rpcRes = await client.recordReplacementPayment({
+              supersedesPaymentId: validated.supersedesPaymentId,
+              paymentDate: validated.paymentDate,
+              amountPaise: validated.amountPaise,
+              paymentMethodCode: validated.paymentMethodCode,
+              reference: validated.reference,
+              notes: validated.notes,
+              allocations: validated.allocations,
+            });
+
+            if (rpcRes.error) {
+              const mapped = classifyAndMapFinancialError(
+                rpcRes.error,
+                'replace_payment'
+              );
+              if (mapped.category === 'already_superseded') {
+                return reconcileReplacementOutcome({
+                  propertyId,
+                  userId,
+                  epoch,
+                  client,
+                });
+              }
+              if (mapped.isAmbiguousNetwork || mapped.category === 'unknown') {
+                await markPendingReplacementAsAmbiguousAndPersist(
+                  propertyId,
+                  userId,
+                  activeSignature
+                );
+              } else {
+                // Pre-commit terminal domain rejection from the database transaction.
+                await clearPendingReplacementAfterResolution(
+                  propertyId,
+                  userId,
+                  activeSignature
+                );
+              }
+              throw rpcRes.error;
+            }
+
+            if (!rpcRes.data || !isValidUuid(rpcRes.data)) {
+              await markPendingReplacementAsAmbiguousAndPersist(
+                propertyId,
+                userId,
+                activeSignature
+              );
+              return {
+                ok: false,
+                error:
+                  'Replacement payment did not return a valid payment identifier. Verify status before retrying.',
+                category: 'unknown',
+                outcome: 'ambiguous',
+              };
+            }
+
+            activeReplacementConflict = null;
+            await clearPendingReplacementAfterResolution(
+              propertyId,
+              userId,
+              activeSignature
+            );
+            const newPaymentId = rpcRes.data.trim();
+            const detail = await fetchPaymentDetailSafe({
+              client,
+              propertyId,
+              paymentId: newPaymentId,
+              epoch,
+              userId,
+              methodsByCode,
+            });
+
+            return {
+              ok: true,
+              data: {
+                paymentId: newPaymentId,
+                supersededPaymentId: validated.supersedesPaymentId,
+                detail,
+              },
+            };
+          },
+          reconcileOnAmbiguousNetwork: reconcileReplacementOutcome,
+        });
+
+      return await mutationPromise;
+    } finally {
+      if (!delegatedToRunMutation) {
+        preparingRecordMutation = false;
+      }
+    }
+  }
+
+  async function verifyPendingReplacementPayment(): Promise<
+    PaymentActionResult<ReplacementPaymentMutationResult>
+  > {
+    const pre = checkOwnerMutationPreconditions('replace_payment');
+    if (!pre.ok) {
+      return pre.result;
+    }
+
+    preparingRecordMutation = true;
+    let delegatedToRunMutation = false;
+
+    try {
+      if (pendingStorage && !pendingReplacementIntent?.isAmbiguousUnresolved) {
+        const hydrationCheck = await ensureReplacementHydratedForCurrentContext(
+          pre.epoch,
+          pre.userId,
+          pre.propertyId
+        );
+        if (!hydrationCheck.ok) {
+          emitMutationState({ actionError: hydrationCheck.error });
+          return {
+            ok: false,
+            error: hydrationCheck.error,
+            category: 'unknown',
+            outcome: 'failed',
+          };
+        }
+      } else if (
+        pendingStorage &&
+        hydrationReplacementStatus === 'hydrating' &&
+        activeHydrationPromise
+      ) {
+        await activeHydrationPromise;
+        if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+          return {
+            ok: false,
+            error:
+              'Active property changed while verifying pending replacement.',
+            category: 'unknown',
+            outcome: 'failed',
+          };
+        }
+      }
+
+      const pending = pendingReplacementIntent;
+      if (
+        !pending ||
+        !pending.isAmbiguousUnresolved ||
+        pending.propertyId !== pre.propertyId ||
+        pending.userId !== pre.userId
+      ) {
+        return {
+          ok: false,
+          error:
+            'No unconfirmed replacement payment submission is pending verification.',
+          category: 'validation',
+          outcome: 'failed',
+        };
+      }
+
+      delegatedToRunMutation = true;
+      preparingRecordMutation = false;
+
+      const mutationPromise =
+        runPaymentMutation<ReplacementPaymentMutationResult>({
+          mutationKey: `verify-replacement:${pending.supersedesPaymentId}`,
+          operation: 'replace_payment',
+          preClient: pre.client,
+          initialIsReconciling: true,
+          execute: async ({ propertyId, userId, epoch, client }) => {
+            const check = await reconcileReplacementPayment(client, propertyId, {
+              supersedesPaymentId: pending.supersedesPaymentId,
+              paymentDate: pending.payload.paymentDate,
+              amountPaise: pending.payload.amountPaise,
+              paymentMethodCode: pending.payload.paymentMethodCode,
+              reference: pending.payload.reference,
+              notes: pending.payload.notes,
+              allocations: pending.payload.allocations,
+            });
+
+            if (check.status === 'matched') {
+              activeReplacementConflict = null;
+              await clearPendingReplacementAfterResolution(
+                propertyId,
+                userId,
+                pending.signature
+              );
+              const detail = await fetchPaymentDetailSafe({
+                client,
+                propertyId,
+                paymentId: check.paymentId,
+                epoch,
+                userId,
+              });
+              return {
+                ok: true,
+                data: {
+                  paymentId: check.paymentId,
+                  supersededPaymentId: pending.supersedesPaymentId,
+                  detail,
+                },
+                reconciled: true,
+              };
+            }
+
+            if (check.status === 'conflict') {
+              const msg =
+                'Another replacement payment already supersedes this reversed payment with different details. Payment records have been refreshed — inspect the existing replacement before taking further action.';
+              activeReplacementConflict = buildReplacementConflictInfo({
+                propertyId,
+                supersedesPaymentId: pending.supersedesPaymentId,
+                stayId: pending.stayId,
+                existingPaymentId: check.existingPaymentId,
+                existingPayment: check.existingPayment,
+                message: msg,
+              });
+              await clearPendingReplacementAfterResolution(
+                propertyId,
+                userId,
+                pending.signature
+              );
+              return {
+                ok: false,
+                error: msg,
+                category: 'already_superseded',
+                outcome: 'failed',
+              };
+            }
+
+            await refreshLoadedViewsSafe(epoch, propertyId, userId);
+            return {
+              ok: false,
+              error:
+                'Checked server ledger: no replacement payment was found for this parent payment yet. The original submission may still complete, so keep this recovery lock active and verify status again or retry with the exact same details.',
+              category: 'network',
+              outcome: 'ambiguous',
+            };
+          },
+        });
+
+      return await mutationPromise;
+    } finally {
+      if (!delegatedToRunMutation) {
+        preparingRecordMutation = false;
+      }
+    }
+  }
+
+  function clearPendingAmbiguousReplacement(): void {
+    if (disposed) {
+      return;
+    }
+    // Fail-closed: never discard an unresolved ambiguous replacement lock on the client.
+    if (pendingReplacementIntent?.isAmbiguousUnresolved) {
+      return;
+    }
+    pendingReplacementIntent = null;
+    emitMutationState({
+      actionError: null,
+      lastOutcome:
+        state.mutation.lastOutcome === 'ambiguous'
+          ? null
+          : state.mutation.lastOutcome,
     });
+  }
+
+  function dismissReplacementConflict(): void {
+    if (disposed) {
+      return;
+    }
+    activeReplacementConflict = null;
+    emitMutationState({
+      actionError: null,
+    });
+  }
+
+  async function retryPendingReplacementStorage(): Promise<
+    PaymentActionResult<UnresolvedAmbiguousReplacementInfo | null>
+  > {
+    if (disposed) {
+      return {
+        ok: false,
+        error: 'Payment manager is no longer active.',
+        category: 'unknown',
+        outcome: 'failed',
+      };
+    }
+    if (!activeUserId || !activePropertyId) {
+      return {
+        ok: false,
+        error:
+          'Active property context is required before checking replacement recovery storage.',
+        category: 'validation',
+        outcome: 'failed',
+      };
+    }
+
+    const res = await ensureReplacementHydratedForCurrentContext(
+      accessEpoch,
+      activeUserId,
+      activePropertyId
+    );
+    if (!res.ok) {
+      emitMutationState({ actionError: res.error });
+      return {
+        ok: false,
+        error: res.error,
+        category: 'unknown',
+        outcome: 'failed',
+      };
+    }
+    emitMutationState({ actionError: null });
+    return {
+      ok: true,
+      data: getUnresolvedAmbiguousReplacementSnapshot(),
+    };
   }
 
   function clearActionError(): void {
@@ -3815,11 +5301,14 @@ export function createPaymentController(
   function dispose(): void {
     disposed = true;
     activeMutationToken = null;
+    auditLoadMoreInFlight = false;
     preparingRecordMutation = false;
     activeHydrationPromise = null;
     activeHydrationTag = null;
     pendingRecordIdempotency = null;
+    pendingReplacementIntent = null;
     activeIdempotencyConflict = null;
+    activeReplacementConflict = null;
     listeners.clear();
   }
 
@@ -3845,6 +5334,11 @@ export function createPaymentController(
     loadPaymentDetail,
     refreshPaymentDetail,
     clearPaymentDetail,
+    loadPropertyAuditHistory,
+    refreshPropertyAuditHistory,
+    loadMorePropertyAuditHistory,
+    clearPropertyAuditHistory,
+    refreshLoadedFinancialViews,
     recordRentPayment,
     verifyPendingRentPayment,
     clearPendingAmbiguousPayment,
@@ -3854,6 +5348,10 @@ export function createPaymentController(
     reversePaymentAllocation,
     reverseRentPayment,
     recordReplacementPayment,
+    verifyPendingReplacementPayment,
+    clearPendingAmbiguousReplacement,
+    dismissReplacementConflict,
+    retryPendingReplacementStorage,
     clearActionError,
     dispose,
   };

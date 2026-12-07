@@ -1,6 +1,13 @@
 import type { Json, TypedSupabaseClient } from '@/lib/supabase/types';
 
+import {
+  getEntityTypesForAuditCategory,
+  isValidAuditCategory,
+  validateAuditCursor,
+} from './audit-history';
 import type {
+  FinancialAuditCursor,
+  FinancialAuditLogSummaryDbRow,
   PaymentBillingPeriodDbRow,
   PaymentDbClientLike,
   PaymentPostgrestErrorLike,
@@ -8,6 +15,7 @@ import type {
   PaymentStayContextDbRow,
   PaymentTenantSummaryDbRow,
 } from './types';
+import { isValidUuid } from './validation';
 
 export const PAYMENT_METHOD_COLUMNS =
   'code, label, requires_reference, is_active, sort_order, created_at' as const;
@@ -18,8 +26,10 @@ export const PAYMENT_COLUMNS =
 export const PAYMENT_ALLOCATION_COLUMNS =
   'id, payment_id, billing_period_id, stay_id, tenant_id, property_id, amount_paise, status, allocation_source, reconciled_from_allocation_id, reversed_at, reversed_by, reversal_reason, created_by, created_at, updated_at' as const;
 
-export const AUDIT_LOG_COLUMNS =
-  'id, property_id, stay_id, tenant_id, correlation_id, transaction_xid, entity_type, entity_id, payment_id, payment_allocation_id, security_deposit_id, security_deposit_transaction_id, billing_period_id, action, amount_paise, actor_id, reason, before_data, after_data, created_at' as const;
+export const AUDIT_LOG_SUMMARY_COLUMNS =
+  'id, property_id, stay_id, tenant_id, entity_type, entity_id, payment_id, payment_allocation_id, security_deposit_id, security_deposit_transaction_id, billing_period_id, action, amount_paise, reason, before_data, after_data, created_at' as const;
+
+export const AUDIT_LOG_COLUMNS = AUDIT_LOG_SUMMARY_COLUMNS;
 
 const PAYMENT_STAY_COLUMNS =
   'id, property_id, tenant_id, bed_id, previous_stay_id, check_in_date, check_out_date, status' as const;
@@ -367,7 +377,7 @@ export function createPaymentDbClientFromSupabase(
     async listFinancialAuditLogsForPayment(propertyId, paymentId, allocationIds) {
       const paymentAuditPromise = supabase
         .from('financial_audit_logs')
-        .select(AUDIT_LOG_COLUMNS)
+        .select(AUDIT_LOG_SUMMARY_COLUMNS)
         .eq('property_id', propertyId)
         .eq('payment_id', paymentId)
         .order('created_at', { ascending: false })
@@ -379,7 +389,7 @@ export function createPaymentDbClientFromSupabase(
           ? runChunkedInQuery(allocationIds, async (chunk) => {
               const { data, error } = await supabase
                 .from('financial_audit_logs')
-                .select(AUDIT_LOG_COLUMNS)
+                .select(AUDIT_LOG_SUMMARY_COLUMNS)
                 .eq('property_id', propertyId)
                 .in('payment_allocation_id', [...chunk])
                 .order('created_at', { ascending: false })
@@ -388,7 +398,10 @@ export function createPaymentDbClientFromSupabase(
 
               return { data: data ?? null, error };
             })
-          : Promise.resolve({ data: [], error: null });
+          : Promise.resolve({
+              data: [] as FinancialAuditLogSummaryDbRow[],
+              error: null,
+            });
 
       const [payAuditRes, allocAuditRes] = await Promise.all([
         paymentAuditPromise,
@@ -401,10 +414,7 @@ export function createPaymentDbClientFromSupabase(
         return { data: null, error: firstErr };
       }
 
-      const byId = new Map<
-        string,
-        NonNullable<typeof payAuditRes.data>[number]
-      >();
+      const byId = new Map<string, FinancialAuditLogSummaryDbRow>();
       for (const row of payAuditRes.data ?? []) {
         byId.set(row.id, row);
       }
@@ -421,6 +431,71 @@ export function createPaymentDbClientFromSupabase(
       });
 
       return { data: sorted, error: null };
+    },
+
+    async listFinancialAuditLogsForProperty(propertyId, options) {
+      if (!isValidUuid(propertyId)) {
+        return {
+          data: null,
+          error: {
+            code: '22P02',
+            message: 'Invalid property identifier for financial audit query.',
+          },
+        };
+      }
+
+      const category = options.category ?? 'all';
+      if (!isValidAuditCategory(category)) {
+        return {
+          data: null,
+          error: {
+            code: '22023',
+            message: 'Invalid financial audit event category filter.',
+          },
+        };
+      }
+
+      let validatedCursor: FinancialAuditCursor | null = null;
+      if (options.cursor !== undefined && options.cursor !== null) {
+        const cursorCheck = validateAuditCursor(options.cursor);
+        if (!cursorCheck.ok) {
+          return {
+            data: null,
+            error: {
+              code: '22023',
+              message: cursorCheck.error,
+            },
+          };
+        }
+        validatedCursor = cursorCheck.cursor;
+      }
+
+      const safeLimit = Number.isFinite(options.limit)
+        ? Math.max(1, Math.min(Math.trunc(options.limit), 101))
+        : 26;
+
+      let query = supabase
+        .from('financial_audit_logs')
+        .select(AUDIT_LOG_SUMMARY_COLUMNS)
+        .eq('property_id', propertyId.trim());
+
+      if (category !== 'all') {
+        const entityTypes = getEntityTypesForAuditCategory(category);
+        query = query.in('entity_type', [...entityTypes]);
+      }
+
+      if (validatedCursor) {
+        query = query.or(
+          `created_at.lt.${validatedCursor.createdAt},and(created_at.eq.${validatedCursor.createdAt},id.lt.${validatedCursor.id})`
+        );
+      }
+
+      const { data, error } = await query
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(safeLimit);
+
+      return { data: data ?? null, error };
     },
 
     async recordRentPayment(payload) {

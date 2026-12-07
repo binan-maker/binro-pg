@@ -557,6 +557,10 @@ function createFakePaymentDbClient(
         error: null,
       };
     },
+    async listFinancialAuditLogsForProperty() {
+      calls.auditQueries += 1;
+      return { data: [], error: null };
+    },
     async recordRentPayment(payload) {
       calls.recordPayloads.push(payload);
       const stay = store.stays.find((s) => s.id === payload.stayId);

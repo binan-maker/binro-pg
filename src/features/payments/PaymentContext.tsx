@@ -43,6 +43,7 @@ export function PaymentProvider({ children }: PaymentProviderProps) {
   const {
     tenantAgreements,
     hub,
+    agreementsChangeVersion,
     refreshTenantAgreements,
     refreshPropertyHub,
   } = useAgreements();
@@ -87,7 +88,8 @@ export function PaymentProvider({ children }: PaymentProviderProps) {
       resolveClient={resolveSingletonPaymentClient}
       onPaymentsChanged={handlePaymentsChanged}
       getTodayIst={getTodayIndianIsoDate}
-      pendingPaymentStorage={pendingPaymentStorage}>
+      pendingPaymentStorage={pendingPaymentStorage}
+      externalRefreshVersion={agreementsChangeVersion}>
       {children}
     </PaymentProviderBase>
   );

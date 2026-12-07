@@ -44,10 +44,10 @@ export type {
 export {
   fetchPaymentDetailBundle,
   fetchPaymentMethods,
+  fetchPropertyAuditHistoryPage,
   fetchPropertyPaymentLedgerPage,
   fetchPropertyPaymentSummaryTotals,
   fetchStayPaymentsBundle,
-  mapFinancialAuditLogRecord,
   mapPaymentAllocationRecord,
   mapPaymentBillingPeriodRecord,
   mapPaymentMethodRecord,
@@ -57,9 +57,11 @@ export {
   reconcilePaymentReversal,
   reconcileRecordedPaymentByIdempotencyKey,
   reconcileReplacementPayment,
+  resolvePaymentLineageChain,
   sortPaymentsDescending,
 } from './repository';
 export type {
+  PropertyAuditHistoryPageData,
   ReconcileAllocatePairResult,
   ReconcileAllocationReversalResult,
   ReconcilePaymentReversalResult,
@@ -68,14 +70,37 @@ export type {
 } from './repository';
 export {
   AUDIT_LOG_COLUMNS,
+  AUDIT_LOG_SUMMARY_COLUMNS,
   createPaymentDbClientFromSupabase,
   PAYMENT_ALLOCATION_COLUMNS,
   PAYMENT_COLUMNS,
   PAYMENT_METHOD_COLUMNS,
 } from './supabase-client-adapter';
+export {
+  extractAllowlistedAuditContext,
+  FINANCIAL_AUDIT_ACTIONS,
+  FINANCIAL_AUDIT_CATEGORIES,
+  FINANCIAL_AUDIT_ENTITY_TYPES,
+  getAuditCategoryForEntityType,
+  getEntityTypesForAuditCategory,
+  isValidAuditCategory,
+  parseAuditSnapshotObject,
+  sanitizeAuditTextSummary,
+  sanitizeFinancialAuditLogRow,
+  sanitizeFinancialAuditLogRows,
+  validateAuditCursor,
+} from './audit-history';
+export type {
+  AllowlistedAuditSnapshotContext,
+  AuditEnrichmentContext,
+} from './audit-history';
 export type {
   AllocatePaymentToPeriodInput,
+  FinancialAuditAction,
+  FinancialAuditCursor,
+  FinancialAuditEventCategory,
   FinancialAuditLogDbRow,
+  FinancialAuditLogSummaryDbRow,
   IdempotencyConflictInfo,
   NormalizedPaymentAllocationItem,
   PaymentActionResult,
@@ -89,6 +114,7 @@ export type {
   PaymentDbRow,
   PaymentDetailBundle,
   PaymentDetailState,
+  PaymentLineageNode,
   PaymentMethodDbRow,
   PaymentMethodRecord,
   PaymentMethodsState,
@@ -100,19 +126,23 @@ export type {
   PaymentStayContextDbRow,
   PaymentSummaryCardItem,
   PaymentTenantSummaryDbRow,
-  PersistedFinancialAuditLog,
   PersistedPayment,
   PersistedPaymentAllocation,
   PersistedPaymentBillingPeriod,
+  PropertyAuditHistoryState,
   PropertyPaymentLedgerState,
   PropertyPaymentSummaryTotals,
   RecordRentPaymentInput,
   RecordRentPaymentOptions,
   RecordReplacementPaymentInput,
+  RecordReplacementPaymentOptions,
+  ReplacementConflictInfo,
   ReversePaymentAllocationInput,
   ReverseRentPaymentInput,
+  SanitizedAuditHistoryItem,
   StayPaymentsState,
   UnresolvedAmbiguousPaymentInfo,
+  UnresolvedAmbiguousReplacementInfo,
 } from './types';
 export {
   applyFifoSuggestionInputs,
@@ -134,6 +164,7 @@ export {
 } from './recording-helpers';
 export {
   createCanonicalPaymentPayloadSignature,
+  createCanonicalReplacementPayloadSignature,
   generatePaymentIdempotencyKey,
   isValidUuid,
   normalizeAllocationListForComparison,
@@ -167,3 +198,15 @@ export {
   type ReadPendingRentPaymentResult,
   type WritePendingRentPaymentResult,
 } from './pending-payment-storage';
+export {
+  buildPendingReplacementPaymentStorageKey,
+  clearPendingReplacementPayment,
+  parsePersistedPendingReplacementPayment,
+  readPendingReplacementPayment,
+  writePendingReplacementPayment,
+  type ClearPendingReplacementPaymentResult,
+  type PendingReplacementPaymentPhase,
+  type PersistedPendingReplacementPaymentRecord,
+  type ReadPendingReplacementPaymentResult,
+  type WritePendingReplacementPaymentResult,
+} from './pending-replacement-storage';

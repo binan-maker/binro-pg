@@ -6,6 +6,7 @@ export const APP_ROUTES = {
   TENANTS: '/tenants' as Href,
   PAYMENTS: '/payments' as Href,
   REPORTS: '/reports' as Href,
+  REPORTS_AUDIT: '/reports/audit' as Href,
   STAFF: '/staff' as Href,
   SETTINGS: '/settings' as Href,
   SIGN_IN: '/sign-in' as Href,
@@ -68,4 +69,8 @@ export function buildRecordPaymentRoute(params?: {
 
 export function buildPaymentDetailRoute(paymentId: string): Href {
   return `/payments/${encodeURIComponent(paymentId)}` as Href;
+}
+
+export function buildReplacePaymentRoute(paymentId: string): Href {
+  return `/payments/replace/${encodeURIComponent(paymentId)}` as Href;
 }

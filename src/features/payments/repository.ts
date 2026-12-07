@@ -6,8 +6,17 @@ import {
 import { compareIsoDates } from '@/features/rent/dates';
 import type { PaymentStatus } from '@/lib/supabase/types';
 
+import {
+  extractAllowlistedAuditContext,
+  getEntityTypesForAuditCategory,
+  isValidAuditCategory,
+  sanitizeFinancialAuditLogRows,
+  validateAuditCursor,
+} from './audit-history';
 import type {
-  FinancialAuditLogDbRow,
+  FinancialAuditCursor,
+  FinancialAuditEventCategory,
+  FinancialAuditLogSummaryDbRow,
   NormalizedPaymentAllocationItem,
   PaymentAllocationDbRow,
   PaymentAllocationDetail,
@@ -16,21 +25,27 @@ import type {
   PaymentDbClientLike,
   PaymentDbRow,
   PaymentDetailBundle,
+  PaymentLineageNode,
   PaymentMethodDbRow,
   PaymentMethodRecord,
+  PaymentQuerySingleResponse,
   PaymentStayContextDbRow,
   PaymentSummaryCardItem,
   PaymentTenantSummaryDbRow,
-  PersistedFinancialAuditLog,
   PersistedPayment,
   PersistedPaymentAllocation,
   PersistedPaymentBillingPeriod,
   PropertyPaymentSummaryTotals,
+  SanitizedAuditHistoryItem,
 } from './types';
-import { normalizeAllocationListForComparison } from './validation';
+import {
+  isValidUuid,
+  normalizeAllocationListForComparison,
+} from './validation';
 
 const SUMMARY_PAGE_SIZE = 250;
 const SUMMARY_MAX_PAGES = 40;
+export const MAX_LINEAGE_HOPS = 25;
 
 export function mapPaymentMethodRecord(
   row: PaymentMethodDbRow
@@ -113,31 +128,25 @@ export function mapPaymentBillingPeriodRecord(
   };
 }
 
-export function mapFinancialAuditLogRecord(
-  row: FinancialAuditLogDbRow
-): PersistedFinancialAuditLog {
-  return {
-    id: row.id,
-    propertyId: row.property_id,
-    stayId: row.stay_id,
-    tenantId: row.tenant_id,
-    correlationId: row.correlation_id,
-    transactionXid: row.transaction_xid,
-    entityType: row.entity_type,
-    entityId: row.entity_id,
-    paymentId: row.payment_id,
-    paymentAllocationId: row.payment_allocation_id,
-    securityDepositId: row.security_deposit_id,
-    securityDepositTransactionId: row.security_deposit_transaction_id,
-    billingPeriodId: row.billing_period_id,
-    action: row.action,
-    amountPaise: row.amount_paise,
-    actorId: row.actor_id,
-    reason: row.reason,
-    beforeData: row.before_data,
-    afterData: row.after_data,
-    createdAt: row.created_at,
-  };
+function sortAuditRowsDescending(
+  rows: readonly FinancialAuditLogSummaryDbRow[]
+): FinancialAuditLogSummaryDbRow[] {
+  const byId = new Map<string, FinancialAuditLogSummaryDbRow>();
+  for (const row of rows) {
+    byId.set(row.id, row);
+  }
+  return [...byId.values()].sort((a, b) => {
+    const aMs = Date.parse(a.created_at);
+    const bMs = Date.parse(b.created_at);
+    if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) {
+      return bMs - aMs;
+    }
+    const timeDiff = b.created_at.localeCompare(a.created_at);
+    if (timeDiff !== 0) {
+      return timeDiff;
+    }
+    return b.id.localeCompare(a.id);
+  });
 }
 
 export function sortPaymentsDescending(
@@ -163,6 +172,20 @@ function throwFirstError(
     if (res.error) {
       throw res.error;
     }
+  }
+}
+
+async function safeLookupPayment(
+  promise: Promise<PaymentQuerySingleResponse<PaymentDbRow>>
+): Promise<{ data: PaymentDbRow | null; failed: boolean }> {
+  try {
+    const res = await promise;
+    if (res.error) {
+      return { data: null, failed: true };
+    }
+    return { data: res.data, failed: false };
+  } catch {
+    return { data: null, failed: true };
   }
 }
 
@@ -673,9 +696,13 @@ export async function fetchPaymentDetailBundle(
     client.listPaymentsForStay(propertyId, payment.stayId),
     client.listAllocationsForStay(propertyId, payment.stayId),
     payment.supersedesPaymentId
-      ? client.getPaymentById(propertyId, payment.supersedesPaymentId)
-      : Promise.resolve({ data: null as PaymentDbRow | null, error: null }),
-    client.getPaymentBySupersedesPaymentId(propertyId, payment.id),
+      ? safeLookupPayment(
+          client.getPaymentById(propertyId, payment.supersedesPaymentId)
+        )
+      : Promise.resolve({ data: null, failed: false }),
+    safeLookupPayment(
+      client.getPaymentBySupersedesPaymentId(propertyId, payment.id)
+    ),
   ]);
 
   throwFirstError([
@@ -685,8 +712,6 @@ export async function fetchPaymentDetailBundle(
     stayPeriodsRes,
     stayPaymentsRes,
     stayAllocsRes,
-    supersededRes,
-    supersedingRes,
   ]);
 
   const allocations = (allocsRes.data ?? [])
@@ -711,6 +736,15 @@ export async function fetchPaymentDetailBundle(
     .filter((a) => a.property_id === propertyId && a.stay_id === payment.stayId)
     .map(mapPaymentAllocationRecord);
 
+  const tenantRow = (tenantsRes.data ?? []).find(
+    (t) => t.property_id === propertyId && t.id === payment.tenantId
+  );
+
+  const detailTenantsById = new Map<string, PaymentTenantSummaryDbRow>();
+  if (tenantRow) {
+    detailTenantsById.set(tenantRow.id, tenantRow);
+  }
+
   let auditState: PaymentAuditLogsSectionState;
   if (!options.canViewAuditLogs) {
     auditState = {
@@ -732,11 +766,16 @@ export async function fetchPaymentDetailBundle(
           errorMessage: 'Unable to load payment audit entries right now.',
         };
       } else {
+        const scopedAuditRows = sortAuditRowsDescending(
+          (auditRes.data ?? []).filter((row) => row.property_id === propertyId)
+        );
         auditState = {
           status: 'loaded',
-          entries: (auditRes.data ?? [])
-            .filter((row) => row.property_id === propertyId)
-            .map(mapFinancialAuditLogRecord),
+          entries: sanitizeFinancialAuditLogRows(scopedAuditRows, {
+            methodsByCode,
+            tenantsById: detailTenantsById,
+            periodsById,
+          }),
           errorMessage: null,
         };
       }
@@ -749,24 +788,38 @@ export async function fetchPaymentDetailBundle(
     }
   }
 
-  const tenantRow = (tenantsRes.data ?? []).find(
-    (t) => t.property_id === propertyId && t.id === payment.tenantId
-  );
-
   const stayRow =
     stayRes.data && stayRes.data.property_id === propertyId
       ? stayRes.data
       : null;
 
+  const immediateSupersededError = supersededRes.failed;
+  const immediateSupersedingError = supersedingRes.failed;
+
   const supersededPayment =
-    supersededRes.data && supersededRes.data.property_id === propertyId
+    !immediateSupersededError &&
+    supersededRes.data &&
+    supersededRes.data.property_id === propertyId
       ? mapPaymentRecord(supersededRes.data)
       : null;
 
   const supersedingPayment =
-    supersedingRes.data && supersedingRes.data.property_id === propertyId
+    !immediateSupersedingError &&
+    supersedingRes.data &&
+    supersedingRes.data.property_id === propertyId
       ? mapPaymentRecord(supersedingRes.data)
       : null;
+
+  const lineageResult = await resolvePaymentLineageChain({
+    client,
+    propertyId,
+    currentPayment: payment,
+    immediateSuperseded: supersededPayment,
+    immediateSuperseding: supersedingPayment,
+    immediateSupersededError,
+    immediateSupersedingError,
+    stayPayments,
+  });
 
   return {
     payment,
@@ -786,7 +839,186 @@ export async function fetchPaymentDetailBundle(
     }),
     supersededPayment,
     supersedingPayment,
+    lineageChain: lineageResult.lineageChain,
+    lineageStatus: lineageResult.lineageStatus,
+    lineageError: lineageResult.lineageError,
     auditState,
+  };
+}
+
+export async function resolvePaymentLineageChain(params: {
+  client: PaymentDbClientLike;
+  propertyId: string;
+  currentPayment: PersistedPayment;
+  immediateSuperseded: PersistedPayment | null;
+  immediateSuperseding: PersistedPayment | null;
+  immediateSupersededError?: boolean;
+  immediateSupersedingError?: boolean;
+  stayPayments?: readonly PersistedPayment[];
+}): Promise<{
+  lineageChain: PaymentLineageNode[];
+  lineageStatus: 'complete' | 'partial';
+  lineageError: string | null;
+}> {
+  const {
+    client,
+    propertyId,
+    currentPayment,
+    immediateSuperseded,
+    immediateSuperseding,
+    immediateSupersededError = false,
+    immediateSupersedingError = false,
+  } = params;
+
+  const byId = new Map<string, PersistedPayment>();
+  const bySupersedesId = new Map<string, PersistedPayment>();
+  for (const row of params.stayPayments ?? []) {
+    if (row.propertyId === propertyId) {
+      byId.set(row.id, row);
+      if (row.supersedesPaymentId) {
+        bySupersedesId.set(row.supersedesPaymentId, row);
+      }
+    }
+  }
+
+  const visited = new Set<string>([currentPayment.id]);
+  const ancestors: PersistedPayment[] = [];
+  const descendants: PersistedPayment[] = [];
+  let lineageStatus: 'complete' | 'partial' = 'complete';
+  let lineageError: string | null = null;
+
+  const markPartial = (msg: string) => {
+    lineageStatus = 'partial';
+    if (!lineageError) {
+      lineageError = msg;
+    }
+  };
+
+  // Walk backwards from currentPayment -> oldest ancestor
+  let backCursor: PersistedPayment | null = null;
+  if (immediateSupersededError) {
+    markPartial('Could not load earlier replacement history.');
+  } else if (immediateSuperseded && immediateSuperseded.propertyId === propertyId) {
+    if (visited.has(immediateSuperseded.id)) {
+      markPartial('Detected a circular replacement reference while loading history.');
+    } else {
+      visited.add(immediateSuperseded.id);
+      ancestors.unshift(immediateSuperseded);
+      backCursor = immediateSuperseded;
+    }
+  } else if (currentPayment.supersedesPaymentId) {
+    markPartial('Could not load the superseded parent payment.');
+  }
+
+  while (backCursor && backCursor.supersedesPaymentId) {
+    if (ancestors.length >= MAX_LINEAGE_HOPS) {
+      markPartial('Replacement history exceeded maximum display depth.');
+      break;
+    }
+
+    const parentId = backCursor.supersedesPaymentId;
+    if (visited.has(parentId)) {
+      markPartial('Detected a circular replacement reference while loading history.');
+      break;
+    }
+
+    let parentPayment = byId.get(parentId) ?? null;
+    if (!parentPayment) {
+      try {
+        const res = await client.getPaymentById(propertyId, parentId);
+        if (res.error) {
+          markPartial('Could not load earlier replacement history.');
+          break;
+        }
+        if (!res.data || res.data.property_id !== propertyId) {
+          markPartial('An earlier payment in this replacement chain could not be loaded.');
+          break;
+        }
+        parentPayment = mapPaymentRecord(res.data);
+      } catch {
+        markPartial('Could not load earlier replacement history.');
+        break;
+      }
+    }
+
+    if (visited.has(parentPayment.id)) {
+      markPartial('Detected a circular replacement reference while loading history.');
+      break;
+    }
+
+    visited.add(parentPayment.id);
+    ancestors.unshift(parentPayment);
+    backCursor = parentPayment;
+  }
+
+  // Walk forwards from currentPayment -> newest descendant
+  let forwardCursor: PersistedPayment | null = null;
+  if (immediateSupersedingError) {
+    markPartial('Could not load newer replacement history.');
+  } else if (immediateSuperseding && immediateSuperseding.propertyId === propertyId) {
+    if (visited.has(immediateSuperseding.id)) {
+      markPartial('Detected a circular replacement reference while loading history.');
+    } else {
+      visited.add(immediateSuperseding.id);
+      descendants.push(immediateSuperseding);
+      forwardCursor = immediateSuperseding;
+    }
+  }
+
+  while (forwardCursor) {
+    if (descendants.length >= MAX_LINEAGE_HOPS) {
+      markPartial('Replacement history exceeded maximum display depth.');
+      break;
+    }
+
+    let childPayment = bySupersedesId.get(forwardCursor.id) ?? null;
+    if (!childPayment) {
+      try {
+        const res = await client.getPaymentBySupersedesPaymentId(
+          propertyId,
+          forwardCursor.id
+        );
+        if (res.error) {
+          markPartial('Could not load newer replacement history.');
+          break;
+        }
+        if (!res.data || res.data.property_id !== propertyId) {
+          break;
+        }
+        childPayment = mapPaymentRecord(res.data);
+      } catch {
+        markPartial('Could not load newer replacement history.');
+        break;
+      }
+    }
+
+    if (visited.has(childPayment.id)) {
+      markPartial('Detected a circular replacement reference while loading history.');
+      break;
+    }
+
+    visited.add(childPayment.id);
+    descendants.push(childPayment);
+    forwardCursor = childPayment;
+  }
+
+  const ordered = [...ancestors, currentPayment, ...descendants];
+  const lineageChain: PaymentLineageNode[] = ordered.map((node, index) => ({
+    payment: node,
+    stepIndex: index,
+    isCurrent: node.id === currentPayment.id,
+    relationshipToCurrent:
+      index < ancestors.length
+        ? 'ancestor'
+        : index === ancestors.length
+          ? 'current'
+          : 'descendant',
+  }));
+
+  return {
+    lineageChain,
+    lineageStatus,
+    lineageError,
   };
 }
 
@@ -1030,7 +1262,11 @@ export async function reconcilePaymentReversal(
 
 export type ReconcileReplacementPaymentResult =
   | { status: 'matched'; paymentId: string; payment: PersistedPayment }
-  | { status: 'conflict'; existingPaymentId: string }
+  | {
+      status: 'conflict';
+      existingPaymentId: string;
+      existingPayment: PersistedPayment;
+    }
   | { status: 'not_found' };
 
 export async function reconcileReplacementPayment(
@@ -1069,6 +1305,7 @@ export async function reconcileReplacementPayment(
     .map(mapPaymentAllocationRecord);
 
   const fieldsMatch =
+    payment.supersedesPaymentId === expected.supersedesPaymentId &&
     payment.paymentDate === expected.paymentDate &&
     payment.amountPaise === expected.amountPaise &&
     payment.paymentMethodCode === expected.paymentMethodCode &&
@@ -1087,5 +1324,174 @@ export async function reconcileReplacementPayment(
   return {
     status: 'conflict',
     existingPaymentId: payment.id,
+    existingPayment: payment,
   };
 }
+
+export interface PropertyAuditHistoryPageData {
+  items: SanitizedAuditHistoryItem[];
+  hasMore: boolean;
+  nextCursor: FinancialAuditCursor | null;
+}
+
+export async function fetchPropertyAuditHistoryPage(
+  client: PaymentDbClientLike,
+  propertyId: string,
+  options: {
+    limit: number;
+    category?: FinancialAuditEventCategory;
+    cursor?: FinancialAuditCursor | null;
+    methodsByCode?: ReadonlyMap<string, PaymentMethodRecord>;
+  }
+): Promise<PropertyAuditHistoryPageData> {
+  if (!isValidUuid(propertyId)) {
+    throw {
+      code: '22P02',
+      message: 'Invalid property identifier for financial audit history.',
+    };
+  }
+
+  const category = options.category ?? 'all';
+  if (!isValidAuditCategory(category)) {
+    throw {
+      code: '22023',
+      message: 'Invalid financial audit category filter.',
+    };
+  }
+
+  let validatedCursor: FinancialAuditCursor | null = null;
+  if (options.cursor !== undefined && options.cursor !== null) {
+    const cursorCheck = validateAuditCursor(options.cursor);
+    if (!cursorCheck.ok) {
+      throw {
+        code: '22023',
+        message: cursorCheck.error,
+      };
+    }
+    validatedCursor = cursorCheck.cursor;
+  }
+
+  const limit = Math.max(1, Math.min(Math.trunc(options.limit), 100));
+
+  const [auditRes, methodsByCode] = await Promise.all([
+    client.listFinancialAuditLogsForProperty(propertyId, {
+      limit: limit + 1,
+      category,
+      cursor: validatedCursor,
+    }),
+    options.methodsByCode
+      ? Promise.resolve(options.methodsByCode)
+      : fetchPaymentMethods(client)
+          .then((res) => res.methodsByCode)
+          .catch(() => new Map<string, PaymentMethodRecord>()),
+  ]);
+
+  if (auditRes.error) {
+    throw auditRes.error;
+  }
+
+  const allowedEntityTypes =
+    category === 'all' ? null : new Set(getEntityTypesForAuditCategory(category));
+
+  const scopedRows = sortAuditRowsDescending(
+    (auditRes.data ?? []).filter(
+      (row) =>
+        row.property_id === propertyId &&
+        (!allowedEntityTypes || allowedEntityTypes.has(row.entity_type))
+    )
+  );
+
+  const hasMore = scopedRows.length > limit;
+  const pageRows = scopedRows.slice(0, limit);
+  const lastRow =
+    hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1] : null;
+  const nextCursor: FinancialAuditCursor | null = lastRow
+    ? { createdAt: lastRow.created_at, id: lastRow.id }
+    : null;
+
+  if (pageRows.length === 0) {
+    return {
+      items: [],
+      hasMore: false,
+      nextCursor: null,
+    };
+  }
+
+  const tenantIds = [
+    ...new Set(
+      pageRows
+        .map((row) => row.tenant_id)
+        .filter((id) => typeof id === 'string' && isValidUuid(id))
+    ),
+  ];
+
+  const periodIdSet = new Set<string>();
+  for (const row of pageRows) {
+    if (
+      row.entity_type === 'payment_allocation' ||
+      row.entity_type === 'billing_period'
+    ) {
+      const ctx = extractAllowlistedAuditContext({
+        entityType: row.entity_type,
+        action: row.action,
+        rowReason: row.reason,
+        rowAmountPaise: row.amount_paise,
+        rowBillingPeriodId: row.billing_period_id,
+        beforeData: row.before_data,
+        afterData: row.after_data,
+      });
+      if (ctx.billingPeriodId && isValidUuid(ctx.billingPeriodId)) {
+        periodIdSet.add(ctx.billingPeriodId);
+      } else if (
+        row.entity_type === 'billing_period' &&
+        (!ctx.periodStart || !ctx.periodEndExclusive) &&
+        isValidUuid(row.entity_id)
+      ) {
+        periodIdSet.add(row.entity_id);
+      }
+    }
+  }
+  const periodIds = [...periodIdSet];
+
+  const [tenantsRes, periodsRes] = await Promise.all([
+    tenantIds.length > 0
+      ? client
+          .listTenantsByIds(propertyId, tenantIds)
+          .catch(() => ({ data: null, error: null }))
+      : Promise.resolve({ data: [] as PaymentTenantSummaryDbRow[], error: null }),
+    periodIds.length > 0
+      ? client
+          .listBillingPeriodsForIds(propertyId, periodIds)
+          .catch(() => ({ data: null, error: null }))
+      : Promise.resolve({ data: [] as PaymentBillingPeriodDbRow[], error: null }),
+  ]);
+
+  const tenantsById = new Map<string, PaymentTenantSummaryDbRow>();
+  if (!tenantsRes.error) {
+    for (const row of tenantsRes.data ?? []) {
+      if (row.property_id === propertyId) {
+        tenantsById.set(row.id, row);
+      }
+    }
+  }
+
+  const periodsById = new Map<string, PersistedPaymentBillingPeriod>();
+  if (!periodsRes.error) {
+    for (const row of periodsRes.data ?? []) {
+      if (row.property_id === propertyId) {
+        periodsById.set(row.id, mapPaymentBillingPeriodRecord(row));
+      }
+    }
+  }
+
+  return {
+    items: sanitizeFinancialAuditLogRows(pageRows, {
+      methodsByCode,
+      tenantsById,
+      periodsById,
+    }),
+    hasMore,
+    nextCursor,
+  };
+}
+

@@ -80,6 +80,7 @@ export interface AgreementContextValue extends AgreementControllerSnapshot {
     input: GenerateBillingPeriodsInput
   ) => Promise<AgreementActionResult<GeneratePeriodsMutationResult>>;
   clearActionError: () => void;
+  agreementsChangeVersion: number;
 }
 
 export const AgreementContext = createContext<AgreementContextValue | null>(
@@ -148,11 +149,13 @@ export function AgreementProviderBase({
 
   const [snapshot, setSnapshot] =
     useState<AgreementControllerSnapshot>(INITIAL_SNAPSHOT);
+  const [agreementsChangeVersion, setAgreementsChangeVersion] = useState(0);
 
   useEffect(() => {
     const controller = createAgreementController({
       resolveClient,
       onAgreementsChanged: async () => {
+        setAgreementsChangeVersion((prev) => prev + 1);
         if (onAgreementsChangedRef.current) {
           await onAgreementsChangedRef.current();
         }
@@ -311,6 +314,7 @@ export function AgreementProviderBase({
       updateDraftTerm,
       generateBillingPeriods,
       clearActionError,
+      agreementsChangeVersion,
     }),
     [
       snapshot,
@@ -330,6 +334,7 @@ export function AgreementProviderBase({
       updateDraftTerm,
       generateBillingPeriods,
       clearActionError,
+      agreementsChangeVersion,
     ]
   );
 

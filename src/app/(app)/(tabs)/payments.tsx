@@ -39,6 +39,7 @@ import {
   APP_ROUTES,
   buildPaymentDetailRoute,
   buildRecordPaymentRoute,
+  buildReplacePaymentRoute,
   buildTenantDetailRoute,
 } from '@/types/navigation';
 import { formatIsoDateToIndian } from '@/utils/format';
@@ -80,6 +81,8 @@ export default function PaymentsScreen() {
     loadPropertyLedger,
     refreshPropertyLedger,
     loadMorePropertyLedger,
+    retryPendingReplacementStorage,
+    dismissReplacementConflict,
   } = usePayments();
 
   const [activeSection, setActiveSection] =
@@ -183,6 +186,21 @@ export default function PaymentsScreen() {
       : null;
   const persistenceBlocked =
     permissions.canManagePayments && Boolean(mutation.persistenceError);
+  const unresolvedReplacementPending =
+    permissions.canManagePayments &&
+    mutation.unresolvedAmbiguousReplacement &&
+    mutation.unresolvedAmbiguousReplacement.propertyId === activeProperty.id
+      ? mutation.unresolvedAmbiguousReplacement
+      : null;
+  const activeReplacementConflict =
+    permissions.canManagePayments &&
+    mutation.replacementConflict &&
+    mutation.replacementConflict.propertyId === activeProperty.id
+      ? mutation.replacementConflict
+      : null;
+  const replacementPersistenceBlocked =
+    permissions.canManagePayments &&
+    Boolean(mutation.replacementPersistenceError);
 
   return (
     <ScreenContainer
@@ -288,6 +306,116 @@ export default function PaymentsScreen() {
                       ? unresolvedPending.stayId
                       : undefined,
                   })
+                )
+              }
+            />
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      {replacementPersistenceBlocked ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryBanner,
+            backgroundColor: colors.errorSurface,
+            borderColor: colors.errorBorder,
+          }}>
+          <View style={styles.ledgerErrorRow}>
+            <AppIcon name="error" size="sm" color={colors.error} />
+            <View style={[styles.flex, styles.recoveryBannerBody]}>
+              <AppText variant="bodyMedium" color="error">
+                Replacement Recovery Storage Check Needed
+              </AppText>
+              <AppText variant="caption" color="error">
+                {mutation.replacementPersistenceError}
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.ledgerErrorActions}>
+            <AppButton
+              label="Retry Storage Check"
+              size="sm"
+              variant="outline"
+              loading={mutation.isHydratingPendingReplacement}
+              disabled={mutation.isHydratingPendingReplacement}
+              onPress={() => void retryPendingReplacementStorage()}
+            />
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      {activeReplacementConflict ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryBanner,
+            backgroundColor: colors.errorSurface,
+            borderColor: colors.errorBorder,
+          }}>
+          <View style={styles.ledgerErrorRow}>
+            <AppIcon name="error" size="sm" color={colors.error} />
+            <View style={[styles.flex, styles.recoveryBannerBody]}>
+              <AppText variant="bodyMedium" color="error">
+                Replacement Already Recorded
+              </AppText>
+              <AppText variant="caption" color="textSecondary">
+                {activeReplacementConflict.message}
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.ledgerErrorActions}>
+            <AppButton
+              label="Inspect Replacement"
+              size="sm"
+              variant="primary"
+              onPress={() =>
+                router.push(
+                  buildPaymentDetailRoute(
+                    activeReplacementConflict.existingPaymentId
+                  )
+                )
+              }
+            />
+            <AppButton
+              label="Dismiss"
+              size="sm"
+              variant="outline"
+              onPress={dismissReplacementConflict}
+            />
+          </View>
+        </SurfaceCard>
+      ) : unresolvedReplacementPending ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryBanner,
+            backgroundColor: colors.warningSurface,
+            borderColor: colors.warningBorder,
+          }}>
+          <View style={styles.ledgerErrorRow}>
+            <AppIcon name="warning" size="sm" color={colors.warning} />
+            <View style={[styles.flex, styles.recoveryBannerBody]}>
+              <AppText variant="bodyMedium" color="warning">
+                Unconfirmed Replacement Pending Verification
+              </AppText>
+              <AppText variant="caption" color="textSecondary">
+                Replacement of{' '}
+                {formatPaiseInr(unresolvedReplacementPending.amountPaise)} dated{' '}
+                {formatIsoDateToIndian(
+                  unresolvedReplacementPending.paymentDate
+                )}{' '}
+                (IST) is awaiting verification against the ledger.
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.ledgerErrorActions}>
+            <AppButton
+              label="Verify Replacement Status"
+              size="sm"
+              variant="primary"
+              onPress={() =>
+                router.push(
+                  buildReplacePaymentRoute(
+                    unresolvedReplacementPending.supersedesPaymentId
+                  )
                 )
               }
             />
@@ -919,6 +1047,8 @@ const styles = StyleSheet.create({
   },
   ledgerErrorActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
     justifyContent: 'flex-end',
   },
   recoveryBanner: {
