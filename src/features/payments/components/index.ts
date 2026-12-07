@@ -15,6 +15,10 @@ export {
   type PaymentSummaryCardProps,
 } from './PaymentSummaryCard';
 export {
+  ReversalReasonDialog,
+  type ReversalReasonDialogProps,
+} from './ReversalReasonDialog';
+export {
   StayPaymentsSection,
   type StayPaymentsSectionProps,
 } from './StayPaymentsSection';

@@ -1873,9 +1873,15 @@ describe('Stage 11C-C — Payment Recording, Allocation & Advance Payment UI', (
       assert.equal(/\bas\s+any\b/.test(code), false, `as any in ${rel}`);
       assert.equal(/\bas\s+unknown\b/.test(code), false, `as unknown in ${rel}`);
       assert.equal(/@ts-(?:ignore|expect-error)/.test(code), false, `ts-ignore in ${rel}`);
-      // Ensure Stage 11C-D mutation functions are NOT invoked by Stage 11C-C UI
+      // Ensure unapproved Stage 11C-D actions are NOT invoked in Stage 11C-C UI
+      // Note: Stage 11C-D-B intentionally adds owner reversal calls to [paymentId].tsx,
+      // while replacement payment actions (Stage 11C-D-C) remain blocked everywhere.
+      const forbiddenPattern =
+        rel === 'src/app/(app)/payments/[paymentId].tsx'
+          ? /\brecordReplacementPayment\b/
+          : /\b(reverseRentPayment|reversePaymentAllocation|recordReplacementPayment)\b/;
       assert.equal(
-        /\b(reverseRentPayment|reversePaymentAllocation|recordReplacementPayment)\b/.test(code),
+        forbiddenPattern.test(code),
         false,
         `Stage 11C-D action found in ${rel}`
       );

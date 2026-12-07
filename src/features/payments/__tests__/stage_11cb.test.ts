@@ -1444,7 +1444,7 @@ describe('Stage 11C-B — PaymentController Security, Idempotency, Reconciliatio
     assert.equal(retryIdentical.ok, true);
     assert.equal(calls.recordPayloads.at(-1)?.idempotencyKey, 'pay_key_2');
 
-    // Submit with edited amount after a timeout -> MUST mint pay_key_3
+    // Submit with timeout -> edited amount while unresolved MUST be blocked without minting pay_key_4
     shouldTimeout = true;
     await controller.recordRentPayment({
       stayId: STAY_1,
@@ -1455,12 +1455,35 @@ describe('Stage 11C-B — PaymentController Security, Idempotency, Reconciliatio
     assert.equal(calls.recordPayloads.at(-1)?.idempotencyKey, 'pay_key_3');
 
     shouldTimeout = false;
-    await controller.recordRentPayment({
+    const editedWhileAmbiguous = await controller.recordRentPayment({
       stayId: STAY_1,
       paymentDate: '2026-10-12',
       amountRupeesInput: '3500', // edited!
       paymentMethodCode: 'cash',
     });
+    assert.equal(editedWhileAmbiguous.ok, false);
+    if (!editedWhileAmbiguous.ok) {
+      assert.equal(editedWhileAmbiguous.category, 'idempotency_conflict');
+    }
+    assert.equal(calls.recordPayloads.at(-1)?.idempotencyKey, 'pay_key_3');
+
+    // Retrying exact original payload resolves using pay_key_3, then a fresh payment mints pay_key_4
+    const resolvedOriginal = await controller.recordRentPayment({
+      stayId: STAY_1,
+      paymentDate: '2026-10-12',
+      amountRupeesInput: '3000',
+      paymentMethodCode: 'cash',
+    });
+    assert.equal(resolvedOriginal.ok, true);
+    assert.equal(calls.recordPayloads.at(-1)?.idempotencyKey, 'pay_key_3');
+
+    const freshPayment = await controller.recordRentPayment({
+      stayId: STAY_1,
+      paymentDate: '2026-10-12',
+      amountRupeesInput: '3500',
+      paymentMethodCode: 'cash',
+    });
+    assert.equal(freshPayment.ok, true);
     assert.equal(calls.recordPayloads.at(-1)?.idempotencyKey, 'pay_key_4');
 
     controller.dispose();

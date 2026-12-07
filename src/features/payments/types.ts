@@ -275,19 +275,42 @@ export type PaymentActionResult<T> =
 
 export interface UnresolvedAmbiguousPaymentInfo {
   propertyId: string;
+  tenantId: string;
   stayId: string;
   signature: string;
   idempotencyKey: string;
+  paymentDate: string;
+  amountPaise: number;
+  paymentMethodCode: string;
+  reference: string | null;
+  notes: string | null;
+  allocations: NormalizedPaymentAllocationItem[] | null;
+  createdAt: string;
+  updatedAt: string;
+  ambiguousAt: string | null;
+}
+
+export interface IdempotencyConflictInfo {
+  propertyId: string;
+  stayId: string;
+  consumedIdempotencyKey: string;
+  existingPaymentId: string;
+  existingPayment: PersistedPayment | null;
+  identifiedBy: string;
+  message: string;
 }
 
 export interface PaymentMutationSnapshot {
   propertyId: string | null;
   isMutating: boolean;
   isReconciling: boolean;
+  isHydratingPendingPayment: boolean;
+  persistenceError: string | null;
   activeMutationKey: string | null;
   actionError: string | null;
   lastOutcome: PaymentMutationOutcome | null;
   unresolvedAmbiguousPayment: UnresolvedAmbiguousPaymentInfo | null;
+  idempotencyConflict: IdempotencyConflictInfo | null;
 }
 
 export interface PaymentAllocationRequestInput {

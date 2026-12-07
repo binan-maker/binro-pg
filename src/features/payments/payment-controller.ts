@@ -3,7 +3,17 @@ import {
   classifyAndMapFinancialError,
 } from '@/features/financial';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
-import type { PaymentStatus } from '@/lib/supabase/types';
+import type {
+  AuthSessionStorageAdapter,
+  PaymentStatus,
+} from '@/lib/supabase/types';
+
+import {
+  type PersistedPendingRentPaymentRecord,
+  clearPendingRentPayment,
+  readPendingRentPayment,
+  writePendingRentPayment,
+} from './pending-payment-storage';
 
 import {
   fetchPaymentDetailBundle,
@@ -22,6 +32,7 @@ import {
 } from './repository';
 import type {
   AllocatePaymentToPeriodInput,
+  IdempotencyConflictInfo,
   NormalizedPaymentAllocationItem,
   PaymentActionResult,
   PaymentClientResolverResult,
@@ -32,6 +43,7 @@ import type {
   PaymentMethodsState,
   PaymentMutationOutcome,
   PaymentMutationSnapshot,
+  PersistedPayment,
   PersistedPaymentAllocation,
   PersistedPaymentBillingPeriod,
   PropertyPaymentLedgerState,
@@ -77,7 +89,9 @@ export interface PaymentControllerOptions {
   resolveClient: () => PaymentClientResolverResult;
   onPaymentsChanged?: () => Promise<void>;
   getTodayIst?: () => string;
+  getNowIso?: () => string;
   generateIdempotencyKey?: () => string;
+  pendingPaymentStorage?: AuthSessionStorageAdapter;
   pageSize?: number;
 }
 
@@ -144,6 +158,10 @@ export interface PaymentController {
     PaymentActionResult<RecordPaymentMutationResult>
   >;
   clearPendingAmbiguousPayment(): void;
+  dismissIdempotencyConflict(): void;
+  retryPendingPaymentStorage(): Promise<
+    PaymentActionResult<UnresolvedAmbiguousPaymentInfo | null>
+  >;
   allocatePaymentToPeriod(
     input: AllocatePaymentToPeriodInput
   ): Promise<PaymentActionResult<AllocatePaymentMutationResult>>;
@@ -175,10 +193,13 @@ const INITIAL_MUTATION_SNAPSHOT: PaymentMutationSnapshot = {
   propertyId: null,
   isMutating: false,
   isReconciling: false,
+  isHydratingPendingPayment: false,
+  persistenceError: null,
   activeMutationKey: null,
   actionError: null,
   lastOutcome: null,
   unresolvedAmbiguousPayment: null,
+  idempotencyConflict: null,
 };
 
 const INITIAL_METHODS_STATE: PaymentMethodsState = {
@@ -251,14 +272,34 @@ export function createPaymentController(
   let nextDetailLoadToken = 0;
   let nextMutationToken = 0;
   let activeMutationToken: number | null = null;
+  let preparingRecordMutation = false;
   let disposed = false;
 
-  let pendingRecordIdempotency: {
+  const pendingStorage = options.pendingPaymentStorage ?? null;
+  const getNowIso = options.getNowIso ?? (() => new Date().toISOString());
+
+  let hydrationStatus: 'idle' | 'hydrating' | 'ready' | 'error' = pendingStorage
+    ? 'idle'
+    : 'ready';
+  let persistenceError: string | null = null;
+  let pendingStorageCleanupTarget: {
+    userId: string;
     propertyId: string;
+  } | null = null;
+  let activeHydrationPromise: Promise<void> | null = null;
+  let activeHydrationTag: string | null = null;
+
+  let pendingRecordIdempotency: {
+    userId: string;
+    propertyId: string;
+    tenantId: string;
     stayId: string;
     signature: string;
     key: string;
     isAmbiguousUnresolved: boolean;
+    createdAt: string;
+    updatedAt: string;
+    ambiguousAt: string | null;
     payload: {
       stayId: string;
       paymentDate: string;
@@ -270,20 +311,415 @@ export function createPaymentController(
     };
   } | null = null;
 
+  let activeIdempotencyConflict: IdempotencyConflictInfo | null = null;
+
   function getUnresolvedAmbiguousSnapshot(): UnresolvedAmbiguousPaymentInfo | null {
     if (
       !pendingRecordIdempotency ||
       !pendingRecordIdempotency.isAmbiguousUnresolved ||
-      pendingRecordIdempotency.propertyId !== activePropertyId
+      pendingRecordIdempotency.propertyId !== activePropertyId ||
+      pendingRecordIdempotency.userId !== activeUserId
     ) {
       return null;
     }
     return {
       propertyId: pendingRecordIdempotency.propertyId,
+      tenantId: pendingRecordIdempotency.tenantId,
       stayId: pendingRecordIdempotency.stayId,
       signature: pendingRecordIdempotency.signature,
       idempotencyKey: pendingRecordIdempotency.key,
+      paymentDate: pendingRecordIdempotency.payload.paymentDate,
+      amountPaise: pendingRecordIdempotency.payload.amountPaise,
+      paymentMethodCode: pendingRecordIdempotency.payload.paymentMethodCode,
+      reference: pendingRecordIdempotency.payload.reference,
+      notes: pendingRecordIdempotency.payload.notes,
+      allocations: pendingRecordIdempotency.payload.allocations
+        ? pendingRecordIdempotency.payload.allocations.map((item) => ({ ...item }))
+        : null,
+      createdAt: pendingRecordIdempotency.createdAt,
+      updatedAt: pendingRecordIdempotency.updatedAt,
+      ambiguousAt: pendingRecordIdempotency.ambiguousAt,
     };
+  }
+
+  function getIdempotencyConflictSnapshot(): IdempotencyConflictInfo | null {
+    if (
+      !activeIdempotencyConflict ||
+      activeIdempotencyConflict.propertyId !== activePropertyId
+    ) {
+      return null;
+    }
+    return activeIdempotencyConflict;
+  }
+
+  function emitMutationState(patch: Partial<PaymentMutationSnapshot>): void {
+    emit({
+      ...state,
+      mutation: {
+        ...state.mutation,
+        ...patch,
+        isHydratingPendingPayment: hydrationStatus === 'hydrating',
+        persistenceError,
+        unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
+        idempotencyConflict: getIdempotencyConflictSnapshot(),
+      },
+    });
+  }
+
+  function buildPersistedRecordFromPending(
+    pending: NonNullable<typeof pendingRecordIdempotency>,
+    phase: 'in_flight' | 'ambiguous'
+  ): PersistedPendingRentPaymentRecord {
+    return {
+      version: 1,
+      userId: pending.userId,
+      propertyId: pending.propertyId,
+      tenantId: pending.tenantId,
+      stayId: pending.stayId,
+      signature: pending.signature,
+      idempotencyKey: pending.key,
+      paymentDate: pending.payload.paymentDate,
+      amountPaise: pending.payload.amountPaise,
+      paymentMethodCode: pending.payload.paymentMethodCode,
+      reference: pending.payload.reference,
+      notes: pending.payload.notes,
+      allocations: pending.payload.allocations
+        ? pending.payload.allocations.map((item) => ({ ...item }))
+        : null,
+      phase,
+      isAmbiguousUnresolved: phase === 'ambiguous',
+      createdAt: pending.createdAt,
+      updatedAt: pending.updatedAt,
+      ambiguousAt: pending.ambiguousAt,
+    };
+  }
+
+  async function markPendingAsAmbiguousAndPersist(
+    propertyId: string,
+    userId: string,
+    keyToMatch: string
+  ): Promise<void> {
+    if (
+      !pendingRecordIdempotency ||
+      pendingRecordIdempotency.propertyId !== propertyId ||
+      pendingRecordIdempotency.userId !== userId ||
+      pendingRecordIdempotency.key !== keyToMatch
+    ) {
+      return;
+    }
+
+    const nowIso = getNowIso();
+    const updated = {
+      ...pendingRecordIdempotency,
+      isAmbiguousUnresolved: true,
+      ambiguousAt: pendingRecordIdempotency.ambiguousAt ?? nowIso,
+      updatedAt: nowIso,
+    };
+    pendingRecordIdempotency = updated;
+
+    if (pendingStorage) {
+      const writeRes = await writePendingRentPayment(
+        pendingStorage,
+        buildPersistedRecordFromPending(updated, 'ambiguous')
+      );
+      if (!writeRes.ok && isContextCurrent(accessEpoch, propertyId, userId)) {
+        persistenceError = writeRes.error;
+      }
+    }
+  }
+
+  async function clearPendingAfterResolution(
+    propertyId: string,
+    userId: string,
+    keyToMatch: string
+  ): Promise<void> {
+    if (
+      pendingRecordIdempotency &&
+      pendingRecordIdempotency.propertyId === propertyId &&
+      pendingRecordIdempotency.userId === userId &&
+      pendingRecordIdempotency.key === keyToMatch
+    ) {
+      pendingRecordIdempotency = null;
+    }
+
+    if (!pendingStorage) {
+      return;
+    }
+
+    const clearRes = await clearPendingRentPayment(
+      pendingStorage,
+      userId,
+      propertyId
+    );
+    if (!clearRes.ok) {
+      pendingStorageCleanupTarget = { userId, propertyId };
+      if (activeUserId === userId && activePropertyId === propertyId && !disposed) {
+        persistenceError = clearRes.error;
+      }
+      return;
+    }
+
+    if (
+      pendingStorageCleanupTarget &&
+      pendingStorageCleanupTarget.userId === userId &&
+      pendingStorageCleanupTarget.propertyId === propertyId
+    ) {
+      pendingStorageCleanupTarget = null;
+    }
+    if (activeUserId === userId && activePropertyId === propertyId && !disposed) {
+      persistenceError = null;
+    }
+  }
+
+  function runHydrationForContext(
+    epoch: number,
+    userId: string,
+    propertyId: string,
+    forceRetry = false
+  ): Promise<void> {
+    if (!pendingStorage) {
+      hydrationStatus = 'ready';
+      persistenceError = null;
+      return Promise.resolve();
+    }
+
+    const tag = `${epoch}:${userId}:${propertyId}`;
+    if (!forceRetry && activeHydrationPromise && activeHydrationTag === tag) {
+      return activeHydrationPromise;
+    }
+
+    hydrationStatus = 'hydrating';
+    persistenceError = null;
+    emitMutationState({});
+
+    const task = (async () => {
+      if (
+        pendingStorageCleanupTarget &&
+        pendingStorageCleanupTarget.userId === userId &&
+        pendingStorageCleanupTarget.propertyId === propertyId
+      ) {
+        const cleanupRes = await clearPendingRentPayment(
+          pendingStorage,
+          userId,
+          propertyId
+        );
+        if (!isContextCurrent(epoch, propertyId, userId)) {
+          return;
+        }
+        if (!cleanupRes.ok) {
+          hydrationStatus = 'error';
+          persistenceError = cleanupRes.error;
+          emitMutationState({});
+          return;
+        }
+        pendingStorageCleanupTarget = null;
+      }
+
+      const readRes = await readPendingRentPayment(
+        pendingStorage,
+        userId,
+        propertyId
+      );
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return;
+      }
+
+      if (readRes.status === 'ok') {
+        const rec = readRes.record;
+        pendingRecordIdempotency = {
+          userId: rec.userId,
+          propertyId: rec.propertyId,
+          tenantId: rec.tenantId,
+          stayId: rec.stayId,
+          signature: rec.signature,
+          key: rec.idempotencyKey,
+          isAmbiguousUnresolved: true,
+          createdAt: rec.createdAt,
+          updatedAt: rec.updatedAt,
+          ambiguousAt: rec.ambiguousAt ?? rec.updatedAt,
+          payload: {
+            stayId: rec.stayId,
+            paymentDate: rec.paymentDate,
+            amountPaise: rec.amountPaise,
+            paymentMethodCode: rec.paymentMethodCode,
+            reference: rec.reference,
+            notes: rec.notes,
+            allocations: rec.allocations
+              ? rec.allocations.map((item) => ({ ...item }))
+              : null,
+          },
+        };
+        hydrationStatus = 'ready';
+        persistenceError = null;
+      } else if (readRes.status === 'empty') {
+        hydrationStatus = 'ready';
+        persistenceError = null;
+      } else {
+        hydrationStatus = 'error';
+        persistenceError = readRes.error;
+      }
+
+      emitMutationState({});
+    })().finally(() => {
+      if (activeHydrationTag === tag) {
+        activeHydrationPromise = null;
+        activeHydrationTag = null;
+      }
+    });
+
+    activeHydrationTag = tag;
+    activeHydrationPromise = task;
+    return task;
+  }
+
+  async function ensureHydratedForCurrentContext(
+    epoch: number,
+    userId: string,
+    propertyId: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!pendingStorage) {
+      return { ok: true };
+    }
+
+    if (
+      pendingStorageCleanupTarget &&
+      pendingStorageCleanupTarget.userId === userId &&
+      pendingStorageCleanupTarget.propertyId === propertyId
+    ) {
+      const cleanupRes = await clearPendingRentPayment(
+        pendingStorage,
+        userId,
+        propertyId
+      );
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error: 'Active property changed while verifying payment storage.',
+        };
+      }
+      if (!cleanupRes.ok) {
+        hydrationStatus = 'error';
+        persistenceError = cleanupRes.error;
+        emitMutationState({});
+        return { ok: false, error: cleanupRes.error };
+      }
+      pendingStorageCleanupTarget = null;
+      persistenceError = null;
+      hydrationStatus = 'ready';
+      emitMutationState({});
+    }
+
+    if (
+      persistenceError !== null &&
+      pendingRecordIdempotency &&
+      pendingRecordIdempotency.isAmbiguousUnresolved &&
+      pendingRecordIdempotency.propertyId === propertyId &&
+      pendingRecordIdempotency.userId === userId
+    ) {
+      const retryWriteRes = await writePendingRentPayment(
+        pendingStorage,
+        buildPersistedRecordFromPending(pendingRecordIdempotency, 'ambiguous')
+      );
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error: 'Active property changed while verifying payment storage.',
+        };
+      }
+      if (!retryWriteRes.ok) {
+        persistenceError = retryWriteRes.error;
+        emitMutationState({});
+        return { ok: false, error: retryWriteRes.error };
+      }
+      persistenceError = null;
+      hydrationStatus = 'ready';
+      emitMutationState({});
+    }
+
+    if (hydrationStatus === 'hydrating' && activeHydrationPromise) {
+      await activeHydrationPromise;
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error: 'Active property changed while verifying payment storage.',
+        };
+      }
+    }
+
+    if (
+      hydrationStatus === 'idle' ||
+      hydrationStatus === 'error' ||
+      persistenceError !== null
+    ) {
+      await runHydrationForContext(epoch, userId, propertyId, true);
+      if (!isContextCurrent(epoch, propertyId, userId)) {
+        return {
+          ok: false,
+          error: 'Active property changed while verifying payment storage.',
+        };
+      }
+    }
+
+    if (hydrationStatus !== 'ready' || persistenceError !== null) {
+      return {
+        ok: false,
+        error:
+          persistenceError ??
+          'Unable to verify stored payment recovery state. New payments are locked until storage is accessible.',
+      };
+    }
+
+    return { ok: true };
+  }
+
+  function buildIdempotencyConflictInfo(params: {
+    propertyId: string;
+    stayId: string;
+    consumedIdempotencyKey: string;
+    existingPaymentId: string;
+    existingPayment: PersistedPayment | null;
+    message: string;
+  }): IdempotencyConflictInfo {
+    return {
+      propertyId: params.propertyId,
+      stayId: params.stayId,
+      consumedIdempotencyKey: params.consumedIdempotencyKey,
+      existingPaymentId: params.existingPaymentId,
+      existingPayment: params.existingPayment,
+      identifiedBy: `Matched existing saved payment ${params.existingPaymentId} in this property by submission key ${params.consumedIdempotencyKey}, whose stored stay, amount, date, method, reference, notes, or allocations differ from the pending submission.`,
+      message: params.message,
+    };
+  }
+
+  async function fetchPaymentDetailSafe(params: {
+    client: PaymentDbClientLike;
+    propertyId: string;
+    paymentId: string;
+    epoch: number;
+    userId: string;
+    methodsByCode?: ReadonlyMap<string, PaymentMethodRecord>;
+  }): Promise<PaymentDetailBundle | null> {
+    try {
+      const methodsMap =
+        params.methodsByCode ??
+        (await ensureMethodsMap(
+          params.client,
+          params.epoch,
+          params.propertyId,
+          params.userId
+        ));
+      return await fetchPaymentDetailBundle(
+        params.client,
+        params.propertyId,
+        params.paymentId,
+        {
+          canViewAuditLogs: activeRole === 'owner',
+          methodsByCode: methodsMap,
+        }
+      );
+    } catch {
+      return null;
+    }
   }
 
   function emit(next: PaymentControllerSnapshot): void {
@@ -384,6 +820,12 @@ export function createPaymentController(
       return;
     }
 
+    const sameIdentity =
+      nextUserId !== null &&
+      nextPropertyId !== null &&
+      activeUserId === nextUserId &&
+      activePropertyId === nextPropertyId;
+
     activeUserId = nextUserId;
     activePropertyId = nextPropertyId;
     activeRole = nextRole;
@@ -394,12 +836,43 @@ export function createPaymentController(
     nextStayLoadToken += 1;
     nextDetailLoadToken += 1;
     activeMutationToken = null;
+    preparingRecordMutation = false;
+
+    if (sameIdentity) {
+      emit({
+        ...state,
+        mutation: {
+          ...state.mutation,
+          propertyId: nextPropertyId,
+          isMutating: false,
+          isReconciling: false,
+          isHydratingPendingPayment: hydrationStatus === 'hydrating',
+          persistenceError,
+          activeMutationKey: null,
+          unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
+          idempotencyConflict: getIdempotencyConflictSnapshot(),
+        },
+      });
+      if (pendingStorage && hydrationStatus === 'idle' && nextUserId && nextPropertyId) {
+        void runHydrationForContext(accessEpoch, nextUserId, nextPropertyId);
+      }
+      return;
+    }
+
     pendingRecordIdempotency = null;
+    activeIdempotencyConflict = null;
+    activeHydrationPromise = null;
+    activeHydrationTag = null;
+    persistenceError = null;
+    hydrationStatus = pendingStorage && nextUserId && nextPropertyId ? 'idle' : 'ready';
 
     emit({
       mutation: {
         ...INITIAL_MUTATION_SNAPSHOT,
         propertyId: nextPropertyId,
+        isHydratingPendingPayment: Boolean(
+          pendingStorage && nextUserId && nextPropertyId
+        ),
       },
       methods: { ...INITIAL_METHODS_STATE },
       ledger: {
@@ -410,6 +883,10 @@ export function createPaymentController(
       stayPayments: { ...INITIAL_STAY_PAYMENTS_STATE },
       detail: { ...INITIAL_DETAIL_STATE },
     });
+
+    if (pendingStorage && nextUserId && nextPropertyId) {
+      void runHydrationForContext(accessEpoch, nextUserId, nextPropertyId);
+    }
   }
 
   function checkReadPreconditions(
@@ -521,7 +998,7 @@ export function createPaymentController(
       };
     }
 
-    if (activeMutationToken !== null) {
+    if (activeMutationToken !== null || preparingRecordMutation) {
       return {
         ok: false,
         result: {
@@ -1297,7 +1774,7 @@ export function createPaymentController(
     }
 
     if (jobs.length > 0) {
-      await Promise.all(jobs);
+      await Promise.allSettled(jobs);
     }
 
     await notifyPaymentsChangedSafe(epoch, propertyId, userId);
@@ -1312,6 +1789,7 @@ export function createPaymentController(
       | 'reverse_payment'
       | 'replace_payment';
     preClient?: PaymentDbClientLike;
+    initialIsReconciling?: boolean;
     execute: (ctx: {
       propertyId: string;
       userId: string;
@@ -1324,6 +1802,12 @@ export function createPaymentController(
       epoch: number;
       client: PaymentDbClientLike;
     }) => Promise<PaymentActionResult<T>>;
+    getContextChangeFallback?: (ctx: {
+      propertyId: string;
+      userId: string;
+      epoch: number;
+      client: PaymentDbClientLike;
+    }) => PaymentActionResult<T> | null;
   }): Promise<PaymentActionResult<T>> {
     const pre = checkOwnerMutationPreconditions(params.operation);
     if (!pre.ok) {
@@ -1340,7 +1824,7 @@ export function createPaymentController(
         ...state.mutation,
         propertyId: pre.propertyId,
         isMutating: true,
-        isReconciling: false,
+        isReconciling: Boolean(params.initialIsReconciling),
         activeMutationKey: params.mutationKey,
         actionError: null,
         lastOutcome: null,
@@ -1358,6 +1842,13 @@ export function createPaymentController(
       const outcome = await params.execute(ctx);
 
       if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+        if (!outcome.ok && outcome.outcome === 'partial') {
+          return outcome;
+        }
+        const partialFallback = params.getContextChangeFallback?.(ctx);
+        if (partialFallback) {
+          return partialFallback;
+        }
         return {
           ok: false,
           error: 'Active property changed while saving payment changes.',
@@ -1367,9 +1858,27 @@ export function createPaymentController(
       }
 
       if (!outcome.ok) {
-        if (outcome.outcome === 'partial') {
+        if (
+          outcome.outcome === 'partial' ||
+          outcome.outcome === 'ambiguous' ||
+          outcome.category === 'idempotency_conflict' ||
+          outcome.category === 'stale_record' ||
+          outcome.category === 'immutable' ||
+          outcome.category === 'over_allocation' ||
+          outcome.category === 'active_allocations_exist' ||
+          outcome.category === 'already_superseded' ||
+          outcome.category === 'concurrency' ||
+          outcome.category === 'conflict'
+        ) {
           await refreshLoadedViewsSafe(pre.epoch, pre.propertyId, pre.userId);
           if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+            if (outcome.outcome === 'partial') {
+              return outcome;
+            }
+            const partialFallback = params.getContextChangeFallback?.(ctx);
+            if (partialFallback) {
+              return partialFallback;
+            }
             return {
               ok: false,
               error: 'Active property changed while refreshing payments.',
@@ -1379,17 +1888,12 @@ export function createPaymentController(
           }
         }
 
-        emit({
-          ...state,
-          mutation: {
-            ...state.mutation,
-            isMutating: false,
-            isReconciling: false,
-            activeMutationKey: null,
-            actionError: outcome.error,
-            lastOutcome: outcome.outcome,
-            unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
-          },
+        emitMutationState({
+          isMutating: false,
+          isReconciling: false,
+          activeMutationKey: null,
+          actionError: outcome.error,
+          lastOutcome: outcome.outcome,
         });
         return outcome;
       }
@@ -1404,21 +1908,20 @@ export function createPaymentController(
         };
       }
 
-      emit({
-        ...state,
-        mutation: {
-          ...state.mutation,
-          isMutating: false,
-          isReconciling: false,
-          activeMutationKey: null,
-          actionError: null,
-          lastOutcome: outcome.reconciled ? 'reconciled' : 'confirmed',
-          unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
-        },
+      emitMutationState({
+        isMutating: false,
+        isReconciling: false,
+        activeMutationKey: null,
+        actionError: null,
+        lastOutcome: outcome.reconciled ? 'reconciled' : 'confirmed',
       });
       return outcome;
     } catch (error) {
       if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+        const partialFallback = params.getContextChangeFallback?.(ctx);
+        if (partialFallback) {
+          return partialFallback;
+        }
         return {
           ok: false,
           error: 'Active property changed while saving payment changes.',
@@ -1429,19 +1932,26 @@ export function createPaymentController(
 
       const mapped = classifyAndMapFinancialError(error, params.operation);
 
-      if (mapped.isAmbiguousNetwork && params.reconcileOnAmbiguousNetwork) {
-        emit({
-          ...state,
-          mutation: {
-            ...state.mutation,
-            isMutating: true,
-            isReconciling: true,
-            activeMutationKey: params.mutationKey,
-          },
+      if (
+        (mapped.isAmbiguousNetwork ||
+          (params.operation === 'record_payment' && mapped.category === 'unknown')) &&
+        params.reconcileOnAmbiguousNetwork
+      ) {
+        emitMutationState({
+          isMutating: true,
+          isReconciling: true,
+          activeMutationKey: params.mutationKey,
         });
 
         const reconciled = await params.reconcileOnAmbiguousNetwork(ctx);
         if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+          if (!reconciled.ok && reconciled.outcome === 'partial') {
+            return reconciled;
+          }
+          const partialFallback = params.getContextChangeFallback?.(ctx);
+          if (partialFallback) {
+            return partialFallback;
+          }
           return {
             ok: false,
             error: 'Active property changed while verifying payment state.',
@@ -1452,6 +1962,13 @@ export function createPaymentController(
 
         await refreshLoadedViewsSafe(pre.epoch, pre.propertyId, pre.userId);
         if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+          if (!reconciled.ok && reconciled.outcome === 'partial') {
+            return reconciled;
+          }
+          const partialFallback = params.getContextChangeFallback?.(ctx);
+          if (partialFallback) {
+            return partialFallback;
+          }
           return {
             ok: false,
             error: 'Active property changed while verifying payment state.',
@@ -1464,17 +1981,12 @@ export function createPaymentController(
           ? 'reconciled'
           : reconciled.outcome;
 
-        emit({
-          ...state,
-          mutation: {
-            ...state.mutation,
-            isMutating: false,
-            isReconciling: false,
-            activeMutationKey: null,
-            actionError: reconciled.ok ? null : reconciled.error,
-            lastOutcome: outcomeStatus,
-            unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
-          },
+        emitMutationState({
+          isMutating: false,
+          isReconciling: false,
+          activeMutationKey: null,
+          actionError: reconciled.ok ? null : reconciled.error,
+          lastOutcome: outcomeStatus,
         });
         return reconciled;
       }
@@ -1500,24 +2012,30 @@ export function createPaymentController(
         }
       }
 
-      emit({
-        ...state,
-        mutation: {
-          ...state.mutation,
-          isMutating: false,
-          isReconciling: false,
-          activeMutationKey: null,
-          actionError: mapped.message,
-          lastOutcome: mapped.isAmbiguousNetwork ? 'ambiguous' : 'failed',
-          unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
-        },
+      const keepsUnresolvedAmbiguous =
+        pendingRecordIdempotency?.propertyId === pre.propertyId &&
+        pendingRecordIdempotency.isAmbiguousUnresolved;
+      const effectiveOutcome: Exclude<
+        PaymentMutationOutcome,
+        'confirmed' | 'reconciled'
+      > =
+        mapped.isAmbiguousNetwork || keepsUnresolvedAmbiguous
+          ? 'ambiguous'
+          : 'failed';
+
+      emitMutationState({
+        isMutating: false,
+        isReconciling: false,
+        activeMutationKey: null,
+        actionError: mapped.message,
+        lastOutcome: effectiveOutcome,
       });
 
       return {
         ok: false,
         error: mapped.message,
         category: mapped.category,
-        outcome: mapped.isAmbiguousNetwork ? 'ambiguous' : 'failed',
+        outcome: effectiveOutcome,
       };
     } finally {
       if (activeMutationToken === ownedMutationToken) {
@@ -1544,295 +2062,558 @@ export function createPaymentController(
       };
     }
 
-    const trimmedStayId = input.stayId.trim();
-    const hasAllocations = Boolean(
-      input.allocations && input.allocations.length > 0
-    );
-
-    let methodsByCode: Map<string, PaymentMethodRecord>;
-    let stayRow = null;
-    let periodsById: Map<string, PersistedPaymentBillingPeriod> | undefined;
-    let existingPeriodAllocs: PersistedPaymentAllocation[] | undefined;
+    preparingRecordMutation = true;
+    let delegatedToRunMutation = false;
 
     try {
-      const [loadedMethodsMap, stayRes, stayPeriodsRes, stayAllocsRes] =
-        await Promise.all([
-          ensureMethodsMap(pre.client, pre.epoch, pre.propertyId, pre.userId),
-          pre.client.getStayById(pre.propertyId, trimmedStayId),
-          hasAllocations
-            ? pre.client.listBillingPeriodsForStay(pre.propertyId, trimmedStayId)
-            : Promise.resolve({ data: null, error: null }),
-          hasAllocations
-            ? pre.client.listAllocationsForStay(pre.propertyId, trimmedStayId)
-            : Promise.resolve({ data: null, error: null }),
-        ]);
-
-      if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+      const hydrationCheck = await ensureHydratedForCurrentContext(
+        pre.epoch,
+        pre.userId,
+        pre.propertyId
+      );
+      if (!hydrationCheck.ok) {
+        emitMutationState({ actionError: hydrationCheck.error });
         return {
           ok: false,
-          error: 'Active property changed while preparing payment.',
+          error: hydrationCheck.error,
           category: 'unknown',
-          outcome: 'failed',
+          outcome:
+            pendingRecordIdempotency?.propertyId === pre.propertyId &&
+            pendingRecordIdempotency.isAmbiguousUnresolved
+              ? 'ambiguous'
+              : 'failed',
         };
       }
 
-      if (stayRes.error) {
-        throw stayRes.error;
-      }
-      if (stayPeriodsRes.error) {
-        throw stayPeriodsRes.error;
-      }
-      if (stayAllocsRes.error) {
-        throw stayAllocsRes.error;
-      }
+      const trimmedStayId = input.stayId.trim();
+      const hasAllocations = Boolean(
+        input.allocations && input.allocations.length > 0
+      );
 
-      methodsByCode = loadedMethodsMap;
-      stayRow =
-        stayRes.data && stayRes.data.property_id === pre.propertyId
-          ? stayRes.data
-          : null;
+      let methodsByCode: Map<string, PaymentMethodRecord>;
+      let stayRow = null;
+      let periodsById: Map<string, PersistedPaymentBillingPeriod> | undefined;
+      let existingPeriodAllocs: PersistedPaymentAllocation[] | undefined;
 
-      if (hasAllocations) {
-        periodsById = new Map<string, PersistedPaymentBillingPeriod>();
-        for (const row of stayPeriodsRes.data ?? []) {
-          if (row.property_id === pre.propertyId) {
-            periodsById.set(row.id, mapPaymentBillingPeriodRecord(row));
-          }
-        }
-        existingPeriodAllocs = (stayAllocsRes.data ?? [])
-          .filter((a) => a.property_id === pre.propertyId)
-          .map(mapPaymentAllocationRecord);
-      }
-    } catch (error) {
-      const mapped = classifyAndMapFinancialError(error, 'record_payment');
-      return {
-        ok: false,
-        error: mapped.message,
-        category: mapped.category,
-        outcome: 'failed',
-      };
-    }
+      try {
+        const [loadedMethodsMap, stayRes, stayPeriodsRes, stayAllocsRes] =
+          await Promise.all([
+            ensureMethodsMap(pre.client, pre.epoch, pre.propertyId, pre.userId),
+            pre.client.getStayById(pre.propertyId, trimmedStayId),
+            hasAllocations
+              ? pre.client.listBillingPeriodsForStay(pre.propertyId, trimmedStayId)
+              : Promise.resolve({ data: null, error: null }),
+            hasAllocations
+              ? pre.client.listAllocationsForStay(pre.propertyId, trimmedStayId)
+              : Promise.resolve({ data: null, error: null }),
+          ]);
 
-    const todayIst = (options.getTodayIst ?? getTodayIndianIsoDate)();
-    const validation = validateRecordRentPaymentInput(input, {
-      propertyId: pre.propertyId,
-      stay: stayRow,
-      methodsByCode,
-      periodsById,
-      existingPeriodAllocations: existingPeriodAllocs,
-      todayIst,
-    });
-
-    if (!validation.isValid) {
-      return {
-        ok: false,
-        error: validation.summaryError,
-        category: 'validation',
-        outcome: 'failed',
-      };
-    }
-
-    const validated = validation.value;
-    const signature = createCanonicalPaymentPayloadSignature({
-      stayId: validated.stayId,
-      paymentDate: validated.paymentDate,
-      amountPaise: validated.amountPaise,
-      paymentMethodCode: validated.paymentMethodCode,
-      reference: validated.reference,
-      notes: validated.notes,
-      allocations: validated.allocations,
-    });
-
-    if (
-      recordOptions?.blockEditedPayloadWhenAmbiguous &&
-      pendingRecordIdempotency &&
-      pendingRecordIdempotency.isAmbiguousUnresolved &&
-      pendingRecordIdempotency.propertyId === pre.propertyId &&
-      pendingRecordIdempotency.signature !== signature
-    ) {
-      const msg =
-        'A previous payment submission still has an unconfirmed status. Verify its status, retry the original details, or discard the pending lock before submitting edited details.';
-      emit({
-        ...state,
-        mutation: {
-          ...state.mutation,
-          actionError: msg,
-          unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
-        },
-      });
-      return {
-        ok: false,
-        error: msg,
-        category: 'idempotency_conflict',
-        outcome: 'failed',
-      };
-    }
-
-    const isRetryingUnresolvedAmbiguousSamePayload = Boolean(
-      pendingRecordIdempotency &&
-        pendingRecordIdempotency.isAmbiguousUnresolved &&
-        pendingRecordIdempotency.propertyId === pre.propertyId &&
-        pendingRecordIdempotency.signature === signature
-    );
-
-    if (
-      !pendingRecordIdempotency ||
-      pendingRecordIdempotency.propertyId !== pre.propertyId ||
-      pendingRecordIdempotency.signature !== signature
-    ) {
-      pendingRecordIdempotency = {
-        propertyId: pre.propertyId,
-        stayId: validated.stayId,
-        signature,
-        key: (options.generateIdempotencyKey ?? generatePaymentIdempotencyKey)(),
-        isAmbiguousUnresolved: false,
-        payload: {
-          stayId: validated.stayId,
-          paymentDate: validated.paymentDate,
-          amountPaise: validated.amountPaise,
-          paymentMethodCode: validated.paymentMethodCode,
-          reference: validated.reference,
-          notes: validated.notes,
-          allocations: validated.allocations,
-        },
-      };
-    }
-
-    const activeIdempotencyKey = pendingRecordIdempotency.key;
-
-    return runPaymentMutation<RecordPaymentMutationResult>({
-      mutationKey: `record-payment:${validated.stayId}`,
-      operation: 'record_payment',
-      preClient: pre.client,
-      execute: async ({ propertyId, client }) => {
-        if (isRetryingUnresolvedAmbiguousSamePayload) {
-          const preCheck = await reconcileRecordedPaymentByIdempotencyKey(
-            client,
-            propertyId,
-            {
-              idempotencyKey: activeIdempotencyKey,
-              stayId: validated.stayId,
-              paymentDate: validated.paymentDate,
-              amountPaise: validated.amountPaise,
-              paymentMethodCode: validated.paymentMethodCode,
-              reference: validated.reference,
-              notes: validated.notes,
-              allocations: validated.allocations,
-            }
-          );
-          if (preCheck.status === 'matched') {
-            pendingRecordIdempotency = null;
-            const detail = await fetchPaymentDetailBundle(
-              client,
-              propertyId,
-              preCheck.paymentId,
-              {
-                canViewAuditLogs: activeRole === 'owner',
-                methodsByCode,
-              }
-            );
-            return {
-              ok: true,
-              data: {
-                paymentId: preCheck.paymentId,
-                detail,
-              },
-              reconciled: true,
-            };
-          }
-          if (preCheck.status === 'payload_mismatch') {
-            pendingRecordIdempotency = null;
-            return {
-              ok: false,
-              error:
-                'This submission key already matched a different saved payment. Refreshing records — review before submitting again.',
-              category: 'idempotency_conflict',
-              outcome: 'failed',
-            };
-          }
-        }
-
-        const rpcRes = await client.recordRentPayment({
-          stayId: validated.stayId,
-          paymentDate: validated.paymentDate,
-          amountPaise: validated.amountPaise,
-          paymentMethodCode: validated.paymentMethodCode,
-          reference: validated.reference,
-          notes: validated.notes,
-          allocations: validated.allocations,
-          idempotencyKey: activeIdempotencyKey,
-        });
-
-        if (rpcRes.error) {
-          const mapped = classifyAndMapFinancialError(
-            rpcRes.error,
-            'record_payment'
-          );
-          if (!mapped.isAmbiguousNetwork) {
-            // Rotate idempotency key if server rejected payload or key collided.
-            pendingRecordIdempotency = null;
-          }
-          throw rpcRes.error;
-        }
-
-        if (!rpcRes.data || !isValidUuid(rpcRes.data)) {
+        if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
           return {
             ok: false,
-            error:
-              'Payment recording did not return a valid payment identifier.',
+            error: 'Active property changed while preparing payment.',
             category: 'unknown',
             outcome: 'failed',
           };
         }
 
-        pendingRecordIdempotency = null;
-        const paymentId = rpcRes.data.trim();
-        const detail = await fetchPaymentDetailBundle(
-          client,
-          propertyId,
-          paymentId,
-          {
-            canViewAuditLogs: activeRole === 'owner',
-            methodsByCode,
-          }
-        );
+        if (stayRes.error) {
+          throw stayRes.error;
+        }
+        if (stayPeriodsRes.error) {
+          throw stayPeriodsRes.error;
+        }
+        if (stayAllocsRes.error) {
+          throw stayAllocsRes.error;
+        }
 
+        methodsByCode = loadedMethodsMap;
+        stayRow =
+          stayRes.data && stayRes.data.property_id === pre.propertyId
+            ? stayRes.data
+            : null;
+
+        if (hasAllocations) {
+          periodsById = new Map<string, PersistedPaymentBillingPeriod>();
+          for (const row of stayPeriodsRes.data ?? []) {
+            if (row.property_id === pre.propertyId) {
+              periodsById.set(row.id, mapPaymentBillingPeriodRecord(row));
+            }
+          }
+          existingPeriodAllocs = (stayAllocsRes.data ?? [])
+            .filter((a) => a.property_id === pre.propertyId)
+            .map(mapPaymentAllocationRecord);
+        }
+      } catch (error) {
+        const mapped = classifyAndMapFinancialError(error, 'record_payment');
         return {
-          ok: true,
-          data: {
-            paymentId,
-            detail,
+          ok: false,
+          error: mapped.message,
+          category: mapped.category,
+          outcome: 'failed',
+        };
+      }
+
+      const todayIst = (options.getTodayIst ?? getTodayIndianIsoDate)();
+      const validation = validateRecordRentPaymentInput(input, {
+        propertyId: pre.propertyId,
+        stay: stayRow,
+        methodsByCode,
+        periodsById,
+        existingPeriodAllocations: existingPeriodAllocs,
+        todayIst,
+      });
+
+      if (!validation.isValid) {
+        return {
+          ok: false,
+          error: validation.summaryError,
+          category: 'validation',
+          outcome: 'failed',
+        };
+      }
+
+      const validated = validation.value;
+      const signature = createCanonicalPaymentPayloadSignature({
+        stayId: validated.stayId,
+        paymentDate: validated.paymentDate,
+        amountPaise: validated.amountPaise,
+        paymentMethodCode: validated.paymentMethodCode,
+        reference: validated.reference,
+        notes: validated.notes,
+        allocations: validated.allocations,
+      });
+
+      if (
+        pendingRecordIdempotency &&
+        pendingRecordIdempotency.isAmbiguousUnresolved &&
+        pendingRecordIdempotency.propertyId === pre.propertyId &&
+        pendingRecordIdempotency.userId === pre.userId &&
+        pendingRecordIdempotency.signature !== signature
+      ) {
+        const msg =
+          'A previous payment submission still has an unconfirmed status. Verify its status or retry the exact original details before starting another payment.';
+        emitMutationState({ actionError: msg });
+        return {
+          ok: false,
+          error: msg,
+          category: 'idempotency_conflict',
+          outcome: 'failed',
+        };
+      }
+
+      const isRetryingUnresolvedAmbiguousSamePayload = Boolean(
+        pendingRecordIdempotency &&
+          pendingRecordIdempotency.isAmbiguousUnresolved &&
+          pendingRecordIdempotency.propertyId === pre.propertyId &&
+          pendingRecordIdempotency.userId === pre.userId &&
+          pendingRecordIdempotency.signature === signature
+      );
+
+      if (
+        !pendingRecordIdempotency ||
+        pendingRecordIdempotency.propertyId !== pre.propertyId ||
+        pendingRecordIdempotency.userId !== pre.userId ||
+        pendingRecordIdempotency.signature !== signature
+      ) {
+        const nowIso = getNowIso();
+        pendingRecordIdempotency = {
+          userId: pre.userId,
+          propertyId: pre.propertyId,
+          tenantId: stayRow?.tenant_id ?? '',
+          stayId: validated.stayId,
+          signature,
+          key: (options.generateIdempotencyKey ?? generatePaymentIdempotencyKey)(),
+          isAmbiguousUnresolved: false,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          ambiguousAt: null,
+          payload: {
+            stayId: validated.stayId,
+            paymentDate: validated.paymentDate,
+            amountPaise: validated.amountPaise,
+            paymentMethodCode: validated.paymentMethodCode,
+            reference: validated.reference,
+            notes: validated.notes,
+            allocations: validated.allocations,
           },
         };
-      },
-      reconcileOnAmbiguousNetwork: async ({ propertyId, client }) => {
-        try {
+      }
+
+      if (pendingStorage) {
+        const writeRes = await writePendingRentPayment(
+          pendingStorage,
+          buildPersistedRecordFromPending(
+            pendingRecordIdempotency,
+            isRetryingUnresolvedAmbiguousSamePayload ? 'ambiguous' : 'in_flight'
+          )
+        );
+        if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+          return {
+            ok: false,
+            error: 'Active property changed while securing payment lock.',
+            category: 'unknown',
+            outcome: 'failed',
+          };
+        }
+        if (!writeRes.ok) {
+          if (!isRetryingUnresolvedAmbiguousSamePayload) {
+            pendingRecordIdempotency = null;
+          }
+          persistenceError = writeRes.error;
+          emitMutationState({ actionError: writeRes.error });
+          return {
+            ok: false,
+            error: writeRes.error,
+            category: 'unknown',
+            outcome: isRetryingUnresolvedAmbiguousSamePayload
+              ? 'ambiguous'
+              : 'failed',
+          };
+        }
+        persistenceError = null;
+      }
+
+      const activeIdempotencyKey = pendingRecordIdempotency.key;
+      void recordOptions;
+
+      delegatedToRunMutation = true;
+      preparingRecordMutation = false;
+      const mutationPromise = runPaymentMutation<RecordPaymentMutationResult>({
+        mutationKey: `record-payment:${validated.stayId}`,
+        operation: 'record_payment',
+        preClient: pre.client,
+        execute: async ({ propertyId, userId, epoch, client }) => {
+          if (isRetryingUnresolvedAmbiguousSamePayload) {
+            const preCheck = await reconcileRecordedPaymentByIdempotencyKey(
+              client,
+              propertyId,
+              {
+                idempotencyKey: activeIdempotencyKey,
+                stayId: validated.stayId,
+                paymentDate: validated.paymentDate,
+                amountPaise: validated.amountPaise,
+                paymentMethodCode: validated.paymentMethodCode,
+                reference: validated.reference,
+                notes: validated.notes,
+                allocations: validated.allocations,
+              }
+            );
+            if (preCheck.status === 'matched') {
+              activeIdempotencyConflict = null;
+              await clearPendingAfterResolution(
+                propertyId,
+                userId,
+                activeIdempotencyKey
+              );
+              const detail = await fetchPaymentDetailSafe({
+                client,
+                propertyId,
+                paymentId: preCheck.paymentId,
+                epoch,
+                userId,
+                methodsByCode,
+              });
+              return {
+                ok: true,
+                data: {
+                  paymentId: preCheck.paymentId,
+                  detail,
+                },
+                reconciled: true,
+              };
+            }
+            if (preCheck.status === 'payload_mismatch') {
+              const msg =
+                'This submission key already matched a different saved payment. Records have been refreshed — inspect the existing payment and acknowledge before submitting a new payment.';
+              activeIdempotencyConflict = buildIdempotencyConflictInfo({
+                propertyId,
+                stayId: validated.stayId,
+                consumedIdempotencyKey: activeIdempotencyKey,
+                existingPaymentId: preCheck.existingPaymentId,
+                existingPayment: preCheck.existingPayment,
+                message: msg,
+              });
+              await clearPendingAfterResolution(
+                propertyId,
+                userId,
+                activeIdempotencyKey
+              );
+              return {
+                ok: false,
+                error: msg,
+                category: 'idempotency_conflict',
+                outcome: 'failed',
+              };
+            }
+          }
+
+          const rpcRes = await client.recordRentPayment({
+            stayId: validated.stayId,
+            paymentDate: validated.paymentDate,
+            amountPaise: validated.amountPaise,
+            paymentMethodCode: validated.paymentMethodCode,
+            reference: validated.reference,
+            notes: validated.notes,
+            allocations: validated.allocations,
+            idempotencyKey: activeIdempotencyKey,
+          });
+
+          if (rpcRes.error) {
+            const mapped = classifyAndMapFinancialError(
+              rpcRes.error,
+              'record_payment'
+            );
+            if (mapped.isAmbiguousNetwork || mapped.category === 'unknown') {
+              await markPendingAsAmbiguousAndPersist(
+                propertyId,
+                userId,
+                activeIdempotencyKey
+              );
+            } else {
+              // Rotate idempotency key only when the server explicitly rejected the payload before commit.
+              await clearPendingAfterResolution(
+                propertyId,
+                userId,
+                activeIdempotencyKey
+              );
+            }
+            throw rpcRes.error;
+          }
+
+          if (!rpcRes.data || !isValidUuid(rpcRes.data)) {
+            await markPendingAsAmbiguousAndPersist(
+              propertyId,
+              userId,
+              activeIdempotencyKey
+            );
+            return {
+              ok: false,
+              error:
+                'Payment recording did not return a valid payment identifier. Verify status before submitting another payment.',
+              category: 'unknown',
+              outcome: 'ambiguous',
+            };
+          }
+
+          activeIdempotencyConflict = null;
+          await clearPendingAfterResolution(
+            propertyId,
+            userId,
+            activeIdempotencyKey
+          );
+          const paymentId = rpcRes.data.trim();
+          const detail = await fetchPaymentDetailSafe({
+            client,
+            propertyId,
+            paymentId,
+            epoch,
+            userId,
+            methodsByCode,
+          });
+
+          return {
+            ok: true,
+            data: {
+              paymentId,
+              detail,
+            },
+          };
+        },
+        reconcileOnAmbiguousNetwork: async ({
+          propertyId,
+          userId,
+          epoch,
+          client,
+        }) => {
+          try {
+            const check = await reconcileRecordedPaymentByIdempotencyKey(
+              client,
+              propertyId,
+              {
+                idempotencyKey: activeIdempotencyKey,
+                stayId: validated.stayId,
+                paymentDate: validated.paymentDate,
+                amountPaise: validated.amountPaise,
+                paymentMethodCode: validated.paymentMethodCode,
+                reference: validated.reference,
+                notes: validated.notes,
+                allocations: validated.allocations,
+              }
+            );
+
+            if (check.status === 'matched') {
+              activeIdempotencyConflict = null;
+              await clearPendingAfterResolution(
+                propertyId,
+                userId,
+                activeIdempotencyKey
+              );
+              const detail = await fetchPaymentDetailSafe({
+                client,
+                propertyId,
+                paymentId: check.paymentId,
+                epoch,
+                userId,
+                methodsByCode,
+              });
+              return {
+                ok: true,
+                data: {
+                  paymentId: check.paymentId,
+                  detail,
+                },
+                reconciled: true,
+              };
+            }
+
+            if (check.status === 'payload_mismatch') {
+              const msg =
+                'This submission key already matched a different saved payment. Records have been refreshed — inspect the existing payment and acknowledge before submitting a new payment.';
+              activeIdempotencyConflict = buildIdempotencyConflictInfo({
+                propertyId,
+                stayId: validated.stayId,
+                consumedIdempotencyKey: activeIdempotencyKey,
+                existingPaymentId: check.existingPaymentId,
+                existingPayment: check.existingPayment,
+                message: msg,
+              });
+              await clearPendingAfterResolution(
+                propertyId,
+                userId,
+                activeIdempotencyKey
+              );
+              return {
+                ok: false,
+                error: msg,
+                category: 'idempotency_conflict',
+                outcome: 'failed',
+              };
+            }
+
+            await markPendingAsAmbiguousAndPersist(
+              propertyId,
+              userId,
+              activeIdempotencyKey
+            );
+
+            return {
+              ok: false,
+              error:
+                'Connection was interrupted before confirmation was received. Keep this lock active and verify status or retry with the exact same details.',
+              category: 'network',
+              outcome: 'ambiguous',
+            };
+          } catch {
+            await markPendingAsAmbiguousAndPersist(
+              propertyId,
+              userId,
+              activeIdempotencyKey
+            );
+
+            return {
+              ok: false,
+              error:
+                'Connection was interrupted and the payment status could not be confirmed. Verify status or refresh payment records before retrying.',
+              category: 'network',
+              outcome: 'ambiguous',
+            };
+          }
+        },
+      });
+      return await mutationPromise;
+    } finally {
+      if (!delegatedToRunMutation) {
+        preparingRecordMutation = false;
+      }
+    }
+  }
+
+  async function verifyPendingRentPayment(): Promise<
+    PaymentActionResult<RecordPaymentMutationResult>
+  > {
+    const pre = checkOwnerMutationPreconditions('record_payment');
+    if (!pre.ok) {
+      return pre.result;
+    }
+
+    preparingRecordMutation = true;
+    let delegatedToRunMutation = false;
+
+    try {
+      if (pendingStorage && !pendingRecordIdempotency?.isAmbiguousUnresolved) {
+        const hydrationCheck = await ensureHydratedForCurrentContext(
+          pre.epoch,
+          pre.userId,
+          pre.propertyId
+        );
+        if (!hydrationCheck.ok) {
+          emitMutationState({ actionError: hydrationCheck.error });
+          return {
+            ok: false,
+            error: hydrationCheck.error,
+            category: 'unknown',
+            outcome: 'failed',
+          };
+        }
+      } else if (
+        pendingStorage &&
+        hydrationStatus === 'hydrating' &&
+        activeHydrationPromise
+      ) {
+        await activeHydrationPromise;
+        if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+          return {
+            ok: false,
+            error: 'Active property changed while verifying pending payment.',
+            category: 'unknown',
+            outcome: 'failed',
+          };
+        }
+      }
+
+      const pending = pendingRecordIdempotency;
+      if (
+        !pending ||
+        !pending.isAmbiguousUnresolved ||
+        pending.propertyId !== pre.propertyId ||
+        pending.userId !== pre.userId
+      ) {
+        return {
+          ok: false,
+          error: 'No unconfirmed payment submission is pending verification.',
+          category: 'validation',
+          outcome: 'failed',
+        };
+      }
+
+      delegatedToRunMutation = true;
+      preparingRecordMutation = false;
+      const mutationPromise = runPaymentMutation<RecordPaymentMutationResult>({
+        mutationKey: `verify-payment:${pending.stayId}`,
+        operation: 'record_payment',
+        preClient: pre.client,
+        initialIsReconciling: true,
+        execute: async ({ propertyId, userId, epoch, client }) => {
           const check = await reconcileRecordedPaymentByIdempotencyKey(
             client,
             propertyId,
             {
-              idempotencyKey: activeIdempotencyKey,
-              stayId: validated.stayId,
-              paymentDate: validated.paymentDate,
-              amountPaise: validated.amountPaise,
-              paymentMethodCode: validated.paymentMethodCode,
-              reference: validated.reference,
-              notes: validated.notes,
-              allocations: validated.allocations,
+              idempotencyKey: pending.key,
+              ...pending.payload,
             }
           );
 
           if (check.status === 'matched') {
-            pendingRecordIdempotency = null;
-            const detail = await fetchPaymentDetailBundle(
+            activeIdempotencyConflict = null;
+            await clearPendingAfterResolution(propertyId, userId, pending.key);
+            const detail = await fetchPaymentDetailSafe({
               client,
               propertyId,
-              check.paymentId,
-              {
-                canViewAuditLogs: activeRole === 'owner',
-                methodsByCode,
-              }
-            );
+              paymentId: check.paymentId,
+              epoch,
+              userId,
+            });
             return {
               ok: true,
               data: {
@@ -1844,160 +2625,110 @@ export function createPaymentController(
           }
 
           if (check.status === 'payload_mismatch') {
-            pendingRecordIdempotency = null;
+            const msg =
+              'This submission key already matched a different saved payment. Records have been refreshed — inspect the existing payment and acknowledge before submitting a new payment.';
+            activeIdempotencyConflict = buildIdempotencyConflictInfo({
+              propertyId,
+              stayId: pending.stayId,
+              consumedIdempotencyKey: pending.key,
+              existingPaymentId: check.existingPaymentId,
+              existingPayment: check.existingPayment,
+              message: msg,
+            });
+            await clearPendingAfterResolution(propertyId, userId, pending.key);
             return {
               ok: false,
-              error:
-                'This submission key already matched a different saved payment. Refreshing records — review before submitting again.',
+              error: msg,
               category: 'idempotency_conflict',
               outcome: 'failed',
             };
           }
 
-          if (
-            pendingRecordIdempotency &&
-            pendingRecordIdempotency.key === activeIdempotencyKey
-          ) {
-            pendingRecordIdempotency = {
-              ...pendingRecordIdempotency,
-              isAmbiguousUnresolved: true,
-            };
-          }
-
+          await refreshLoadedViewsSafe(epoch, propertyId, userId);
           return {
             ok: false,
             error:
-              'Connection was interrupted before confirmation was received. Refreshing records — verify status or retry with the same details before editing.',
+              'Checked server ledger: no matching payment was found yet. The original submission may still complete, so keep this lock active and verify status again or retry with the exact same details.',
             category: 'network',
             outcome: 'ambiguous',
           };
-        } catch {
-          if (
-            pendingRecordIdempotency &&
-            pendingRecordIdempotency.key === activeIdempotencyKey
-          ) {
-            pendingRecordIdempotency = {
-              ...pendingRecordIdempotency,
-              isAmbiguousUnresolved: true,
-            };
-          }
-
-          return {
-            ok: false,
-            error:
-              'Connection was interrupted and the payment status could not be confirmed. Verify status or refresh payment records before retrying.',
-            category: 'network',
-            outcome: 'ambiguous',
-          };
-        }
-      },
-    });
-  }
-
-  async function verifyPendingRentPayment(): Promise<
-    PaymentActionResult<RecordPaymentMutationResult>
-  > {
-    const pre = checkOwnerMutationPreconditions('record_payment');
-    if (!pre.ok) {
-      return pre.result;
+        },
+      });
+      return await mutationPromise;
+    } finally {
+      if (!delegatedToRunMutation) {
+        preparingRecordMutation = false;
+      }
     }
-
-    const pending = pendingRecordIdempotency;
-    if (
-      !pending ||
-      !pending.isAmbiguousUnresolved ||
-      pending.propertyId !== pre.propertyId
-    ) {
-      return {
-        ok: false,
-        error: 'No unconfirmed payment submission is pending verification.',
-        category: 'validation',
-        outcome: 'failed',
-      };
-    }
-
-    return runPaymentMutation<RecordPaymentMutationResult>({
-      mutationKey: `verify-payment:${pending.stayId}`,
-      operation: 'record_payment',
-      preClient: pre.client,
-      execute: async ({ propertyId, client }) => {
-        const methodsByCode = await ensureMethodsMap(
-          client,
-          pre.epoch,
-          propertyId,
-          pre.userId
-        );
-
-        const check = await reconcileRecordedPaymentByIdempotencyKey(
-          client,
-          propertyId,
-          {
-            idempotencyKey: pending.key,
-            ...pending.payload,
-          }
-        );
-
-        if (check.status === 'matched') {
-          pendingRecordIdempotency = null;
-          const detail = await fetchPaymentDetailBundle(
-            client,
-            propertyId,
-            check.paymentId,
-            {
-              canViewAuditLogs: activeRole === 'owner',
-              methodsByCode,
-            }
-          );
-          return {
-            ok: true,
-            data: {
-              paymentId: check.paymentId,
-              detail,
-            },
-            reconciled: true,
-          };
-        }
-
-        if (check.status === 'payload_mismatch') {
-          pendingRecordIdempotency = null;
-          return {
-            ok: false,
-            error:
-              'This submission key already matched a different saved payment. Refreshing records — review before submitting again.',
-            category: 'idempotency_conflict',
-            outcome: 'failed',
-          };
-        }
-
-        await refreshLoadedViewsSafe(pre.epoch, propertyId, pre.userId);
-        return {
-          ok: false,
-          error:
-            'Checked server ledger: no matching payment was found yet. You may safely retry the same details or discard the lock to enter a new payment.',
-          category: 'network',
-          outcome: 'ambiguous',
-        };
-      },
-    });
   }
 
   function clearPendingAmbiguousPayment(): void {
     if (disposed) {
       return;
     }
+    // Never discard an unresolved ambiguous payment lock on the client.
+    if (pendingRecordIdempotency?.isAmbiguousUnresolved) {
+      return;
+    }
     pendingRecordIdempotency = null;
-    emit({
-      ...state,
-      mutation: {
-        ...state.mutation,
-        actionError: null,
-        lastOutcome:
-          state.mutation.lastOutcome === 'ambiguous'
-            ? null
-            : state.mutation.lastOutcome,
-        unresolvedAmbiguousPayment: null,
-      },
+    emitMutationState({
+      actionError: null,
+      lastOutcome:
+        state.mutation.lastOutcome === 'ambiguous'
+          ? null
+          : state.mutation.lastOutcome,
     });
+  }
+
+  function dismissIdempotencyConflict(): void {
+    if (disposed) {
+      return;
+    }
+    activeIdempotencyConflict = null;
+    emitMutationState({
+      actionError: null,
+    });
+  }
+
+  async function retryPendingPaymentStorage(): Promise<
+    PaymentActionResult<UnresolvedAmbiguousPaymentInfo | null>
+  > {
+    if (disposed) {
+      return {
+        ok: false,
+        error: 'Payment manager is no longer active.',
+        category: 'unknown',
+        outcome: 'failed',
+      };
+    }
+    if (!activeUserId || !activePropertyId) {
+      return {
+        ok: false,
+        error: 'Active property context is required before checking recovery storage.',
+        category: 'validation',
+        outcome: 'failed',
+      };
+    }
+
+    const res = await ensureHydratedForCurrentContext(
+      accessEpoch,
+      activeUserId,
+      activePropertyId
+    );
+    if (!res.ok) {
+      emitMutationState({ actionError: res.error });
+      return {
+        ok: false,
+        error: res.error,
+        category: 'unknown',
+        outcome: 'failed',
+      };
+    }
+    emitMutationState({ actionError: null });
+    return {
+      ok: true,
+      data: getUnresolvedAmbiguousSnapshot(),
+    };
   }
 
   async function allocatePaymentToPeriod(
@@ -2103,7 +2834,7 @@ export function createPaymentController(
       mutationKey: `allocate:${validated.paymentId}:${validated.billingPeriodId}`,
       operation: 'allocate_payment',
       preClient: pre.client,
-      execute: async ({ propertyId, client }) => {
+      execute: async ({ propertyId, userId, epoch, client }) => {
         const rpcRes = await client.allocatePaymentToPeriod({
           paymentId: validated.paymentId,
           billingPeriodId: validated.billingPeriodId,
@@ -2124,15 +2855,14 @@ export function createPaymentController(
           };
         }
 
-        const detail = await fetchPaymentDetailBundle(
+        const detail = await fetchPaymentDetailSafe({
           client,
           propertyId,
-          validated.paymentId,
-          {
-            canViewAuditLogs: activeRole === 'owner',
-            methodsByCode,
-          }
-        );
+          paymentId: validated.paymentId,
+          epoch,
+          userId,
+          methodsByCode,
+        });
 
         return {
           ok: true,
@@ -2142,7 +2872,12 @@ export function createPaymentController(
           },
         };
       },
-      reconcileOnAmbiguousNetwork: async ({ propertyId, client }) => {
+      reconcileOnAmbiguousNetwork: async ({
+        propertyId,
+        userId,
+        epoch,
+        client,
+      }) => {
         try {
           const check = await reconcileActivePairAllocation(
             client,
@@ -2155,15 +2890,14 @@ export function createPaymentController(
           );
 
           if (check.status === 'matched') {
-            const detail = await fetchPaymentDetailBundle(
+            const detail = await fetchPaymentDetailSafe({
               client,
               propertyId,
-              validated.paymentId,
-              {
-                canViewAuditLogs: activeRole === 'owner',
-                methodsByCode,
-              }
-            );
+              paymentId: validated.paymentId,
+              epoch,
+              userId,
+              methodsByCode,
+            });
             return {
               ok: true,
               data: {
@@ -2279,7 +3013,7 @@ export function createPaymentController(
       mutationKey: `reverse-allocation:${validated.allocationId}`,
       operation: 'reverse_allocation',
       preClient: pre.client,
-      execute: async ({ propertyId, client }) => {
+      execute: async ({ propertyId, userId, epoch, client }) => {
         const rpcRes = await client.reversePaymentAllocation({
           allocationId: validated.allocationId,
           reversalReason: validated.reversalReason,
@@ -2290,15 +3024,14 @@ export function createPaymentController(
         }
 
         const detail = parentPaymentId
-          ? await fetchPaymentDetailBundle(
+          ? await fetchPaymentDetailSafe({
               client,
               propertyId,
-              parentPaymentId,
-              {
-                canViewAuditLogs: activeRole === 'owner',
-                methodsByCode,
-              }
-            )
+              paymentId: parentPaymentId,
+              epoch,
+              userId,
+              methodsByCode,
+            })
           : null;
 
         return {
@@ -2309,7 +3042,12 @@ export function createPaymentController(
           },
         };
       },
-      reconcileOnAmbiguousNetwork: async ({ propertyId, client }) => {
+      reconcileOnAmbiguousNetwork: async ({
+        propertyId,
+        userId,
+        epoch,
+        client,
+      }) => {
         try {
           const check = await reconcileAllocationReversal(
             client,
@@ -2319,15 +3057,14 @@ export function createPaymentController(
 
           if (check.status === 'reversed') {
             const detail = parentPaymentId
-              ? await fetchPaymentDetailBundle(
+              ? await fetchPaymentDetailSafe({
                   client,
                   propertyId,
-                  parentPaymentId,
-                  {
-                    canViewAuditLogs: activeRole === 'owner',
-                    methodsByCode,
-                  }
-                )
+                  paymentId: parentPaymentId,
+                  epoch,
+                  userId,
+                  methodsByCode,
+                })
               : null;
             return {
               ok: true,
@@ -2439,20 +3176,91 @@ export function createPaymentController(
     }
 
     const validated = validation.value;
+    const totalActiveCount = validated.activeAllocationIds.length;
     let reversedAllocCount = 0;
+    let paymentCommitConfirmed = false;
+
+    const buildContextChangePartialError = () =>
+      `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocation(s) for payment ${validated.paymentId}, then stopped because the active property or account context changed. Switch back to verify and complete the remaining reversal.`;
 
     return runPaymentMutation<ReversePaymentMutationResult>({
       mutationKey: `reverse-payment:${validated.paymentId}`,
       operation: 'reverse_payment',
       preClient: pre.client,
+      getContextChangeFallback: () => {
+        if (!paymentCommitConfirmed && reversedAllocCount > 0) {
+          return {
+            ok: false,
+            error: buildContextChangePartialError(),
+            category: 'unknown',
+            outcome: 'partial',
+          };
+        }
+        return null;
+      },
       execute: async ({ propertyId, userId, epoch, client }) => {
         for (const allocId of validated.activeAllocationIds) {
+          if (!isContextCurrent(epoch, propertyId, userId)) {
+            if (reversedAllocCount > 0) {
+              return {
+                ok: false,
+                error: buildContextChangePartialError(),
+                category: 'unknown',
+                outcome: 'partial',
+              };
+            }
+            return {
+              ok: false,
+              error: 'Active property changed while reversing active allocations.',
+              category: 'unknown',
+              outcome: 'failed',
+            };
+          }
+
           try {
             const allocRevRes = await client.reversePaymentAllocation({
               allocationId: allocId,
               reversalReason: validated.reversalReason,
             });
+            if (allocRevRes.error) {
+              if (!isContextCurrent(epoch, propertyId, userId)) {
+                if (reversedAllocCount > 0) {
+                  return {
+                    ok: false,
+                    error: buildContextChangePartialError(),
+                    category: 'unknown',
+                    outcome: 'partial',
+                  };
+                }
+                return {
+                  ok: false,
+                  error:
+                    'Active property changed while reversing active allocations.',
+                  category: 'unknown',
+                  outcome: 'failed',
+                };
+              }
+              throw allocRevRes.error;
+            }
+            reversedAllocCount += 1;
             if (!isContextCurrent(epoch, propertyId, userId)) {
+              return {
+                ok: false,
+                error: buildContextChangePartialError(),
+                category: 'unknown',
+                outcome: 'partial',
+              };
+            }
+          } catch (allocErr) {
+            if (!isContextCurrent(epoch, propertyId, userId)) {
+              if (reversedAllocCount > 0) {
+                return {
+                  ok: false,
+                  error: buildContextChangePartialError(),
+                  category: 'unknown',
+                  outcome: 'partial',
+                };
+              }
               return {
                 ok: false,
                 error:
@@ -2461,11 +3269,7 @@ export function createPaymentController(
                 outcome: 'failed',
               };
             }
-            if (allocRevRes.error) {
-              throw allocRevRes.error;
-            }
-            reversedAllocCount += 1;
-          } catch (allocErr) {
+
             const mappedAllocErr = classifyAndMapFinancialError(
               allocErr,
               'reverse_allocation'
@@ -2480,17 +3284,56 @@ export function createPaymentController(
                 );
                 if (checkAlloc.status === 'reversed') {
                   reversedAllocCount += 1;
+                  if (!isContextCurrent(epoch, propertyId, userId)) {
+                    return {
+                      ok: false,
+                      error: buildContextChangePartialError(),
+                      category: 'unknown',
+                      outcome: 'partial',
+                    };
+                  }
                   continue;
                 }
               } catch {
-                // Fall through to reporting partial/ambiguous outcome cleanly.
+                if (!isContextCurrent(epoch, propertyId, userId)) {
+                  if (reversedAllocCount > 0) {
+                    return {
+                      ok: false,
+                      error: buildContextChangePartialError(),
+                      category: 'unknown',
+                      outcome: 'partial',
+                    };
+                  }
+                  return {
+                    ok: false,
+                    error:
+                      'Active property changed while verifying allocation reversal.',
+                    category: 'unknown',
+                    outcome: 'failed',
+                  };
+                }
+                if (reversedAllocCount > 0) {
+                  return {
+                    ok: false,
+                    error: `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocations for payment ${validated.paymentId}, and verification of the next allocation failed due to a connection issue. The payment remains posted — review refreshed details before retrying.`,
+                    category: 'network',
+                    outcome: 'partial',
+                  };
+                }
+                return {
+                  ok: false,
+                  error:
+                    'Connection dropped and allocation reversal could not be confirmed before reversing the payment. Refresh payment details before retrying.',
+                  category: 'network',
+                  outcome: 'ambiguous',
+                };
               }
             }
 
             if (reversedAllocCount > 0) {
               return {
                 ok: false,
-                error: `Reversed ${reversedAllocCount} of ${validated.activeAllocationIds.length} active allocations, then stopped before reversing the payment itself: ${mappedAllocErr.message}`,
+                error: `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocations for payment ${validated.paymentId}, then stopped before reversing the payment itself: ${mappedAllocErr.message}`,
                 category: mappedAllocErr.category,
                 outcome: 'partial',
               };
@@ -2507,24 +3350,107 @@ export function createPaymentController(
           }
         }
 
-        const payRevRes = await client.reverseRentPayment({
-          paymentId: validated.paymentId,
-          reversalReason: validated.reversalReason,
-        });
-
-        if (payRevRes.error) {
-          throw payRevRes.error;
+        if (!isContextCurrent(epoch, propertyId, userId)) {
+          if (reversedAllocCount > 0) {
+            return {
+              ok: false,
+              error: buildContextChangePartialError(),
+              category: 'unknown',
+              outcome: 'partial',
+            };
+          }
+          return {
+            ok: false,
+            error: 'Active property changed before reversing the payment.',
+            category: 'unknown',
+            outcome: 'failed',
+          };
         }
 
-        const detail = await fetchPaymentDetailBundle(
+        try {
+          const payRevRes = await client.reverseRentPayment({
+            paymentId: validated.paymentId,
+            reversalReason: validated.reversalReason,
+          });
+
+          if (payRevRes.error) {
+            throw payRevRes.error;
+          }
+
+          paymentCommitConfirmed = true;
+        } catch (payRevErr) {
+          if (!isContextCurrent(epoch, propertyId, userId)) {
+            if (reversedAllocCount > 0) {
+              return {
+                ok: false,
+                error: buildContextChangePartialError(),
+                category: 'unknown',
+                outcome: 'partial',
+              };
+            }
+            return {
+              ok: false,
+              error: 'Active property changed while reversing the payment.',
+              category: 'unknown',
+              outcome: 'failed',
+            };
+          }
+
+          const mappedPayErr = classifyAndMapFinancialError(
+            payRevErr,
+            'reverse_payment'
+          );
+
+          if (mappedPayErr.isAmbiguousNetwork) {
+            throw payRevErr;
+          }
+
+          if (reversedAllocCount > 0) {
+            let remainingDetail = `Payment ${validated.paymentId} remains posted — review refreshed details and complete the remaining reversal.`;
+            if (
+              mappedPayErr.category !== 'auth' &&
+              mappedPayErr.category !== 'permission'
+            ) {
+              try {
+                const check = await reconcilePaymentReversal(
+                  client,
+                  propertyId,
+                  validated.paymentId
+                );
+                if (check.status === 'posted_with_active_allocations') {
+                  remainingDetail = `${check.remainingActiveAllocationCount} active allocation(s) remain on posted payment ${validated.paymentId}. Review refreshed details and complete the remaining reversal.`;
+                } else if (check.status === 'posted_no_active_allocations') {
+                  remainingDetail = `0 active allocations remain, and payment ${validated.paymentId} is still posted. Retry payment reversal without repeating already-reversed allocations.`;
+                }
+              } catch {
+                remainingDetail = `Could not confirm remaining state for payment ${validated.paymentId} after verification read failed — refresh details before retrying.`;
+              }
+            }
+
+            return {
+              ok: false,
+              error: `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocation(s) for payment ${validated.paymentId}, but reversing the payment failed: ${mappedPayErr.message} ${remainingDetail}`,
+              category: mappedPayErr.category,
+              outcome: 'partial',
+            };
+          }
+
+          return {
+            ok: false,
+            error: mappedPayErr.message,
+            category: mappedPayErr.category,
+            outcome: 'failed',
+          };
+        }
+
+        const detail = await fetchPaymentDetailSafe({
           client,
           propertyId,
-          validated.paymentId,
-          {
-            canViewAuditLogs: activeRole === 'owner',
-            methodsByCode,
-          }
-        );
+          paymentId: validated.paymentId,
+          epoch,
+          userId,
+          methodsByCode,
+        });
 
         return {
           ok: true,
@@ -2535,7 +3461,12 @@ export function createPaymentController(
           },
         };
       },
-      reconcileOnAmbiguousNetwork: async ({ propertyId, client }) => {
+      reconcileOnAmbiguousNetwork: async ({
+        propertyId,
+        userId,
+        epoch,
+        client,
+      }) => {
         try {
           const check = await reconcilePaymentReversal(
             client,
@@ -2544,15 +3475,15 @@ export function createPaymentController(
           );
 
           if (check.status === 'reversed') {
-            const detail = await fetchPaymentDetailBundle(
+            paymentCommitConfirmed = true;
+            const detail = await fetchPaymentDetailSafe({
               client,
               propertyId,
-              validated.paymentId,
-              {
-                canViewAuditLogs: activeRole === 'owner',
-                methodsByCode,
-              }
-            );
+              paymentId: validated.paymentId,
+              epoch,
+              userId,
+              methodsByCode,
+            });
             return {
               ok: true,
               data: {
@@ -2564,10 +3495,30 @@ export function createPaymentController(
             };
           }
 
+          if (check.status === 'posted_with_active_allocations') {
+            if (reversedAllocCount > 0) {
+              return {
+                ok: false,
+                error: `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocation(s) for payment ${validated.paymentId}, and ${check.remainingActiveAllocationCount} active allocation(s) remain on the still-posted payment after connection drop. Review refreshed details and complete the remaining reversal.`,
+                category: 'network',
+                outcome: 'partial',
+              };
+            }
+            return {
+              ok: false,
+              error: `Connection dropped while reversing payment ${validated.paymentId}. The payment is still posted with ${check.remainingActiveAllocationCount} active allocation(s) — financial records have been refreshed.`,
+              category: 'network',
+              outcome: 'ambiguous',
+            };
+          }
+
           if (reversedAllocCount > 0) {
             return {
               ok: false,
-              error: `Reversed ${reversedAllocCount} active allocation(s), but connection dropped before payment reversal confirmation. The payment is still posted — retry Reversal or inspect payment details.`,
+              error:
+                check.status === 'posted_no_active_allocations'
+                  ? `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocation(s) for payment ${validated.paymentId}, but the payment itself is still posted after connection drop. Complete the remaining payment reversal without repeating already-reversed allocations.`
+                  : `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocation(s) for payment ${validated.paymentId}, but payment status could not be confirmed after connection drop.`,
               category: 'network',
               outcome: 'partial',
             };
@@ -2585,7 +3536,7 @@ export function createPaymentController(
             ok: false,
             error:
               reversedAllocCount > 0
-                ? `Reversed ${reversedAllocCount} active allocation(s), but payment reversal status could not be confirmed.`
+                ? `Reversed ${reversedAllocCount} of ${totalActiveCount} active allocation(s) for payment ${validated.paymentId}, but payment reversal status could not be confirmed after a verification read error.`
                 : 'Connection dropped and payment reversal could not be confirmed. Refresh payment records before retrying.',
             category: 'network',
             outcome: reversedAllocCount > 0 ? 'partial' : 'ambiguous',
@@ -2737,7 +3688,7 @@ export function createPaymentController(
       mutationKey: `replace-payment:${validated.supersedesPaymentId}`,
       operation: 'replace_payment',
       preClient: pre.client,
-      execute: async ({ propertyId, client }) => {
+      execute: async ({ propertyId, userId, epoch, client }) => {
         const rpcRes = await client.recordReplacementPayment({
           supersedesPaymentId: validated.supersedesPaymentId,
           paymentDate: validated.paymentDate,
@@ -2763,15 +3714,14 @@ export function createPaymentController(
         }
 
         const newPaymentId = rpcRes.data.trim();
-        const detail = await fetchPaymentDetailBundle(
+        const detail = await fetchPaymentDetailSafe({
           client,
           propertyId,
-          newPaymentId,
-          {
-            canViewAuditLogs: activeRole === 'owner',
-            methodsByCode,
-          }
-        );
+          paymentId: newPaymentId,
+          epoch,
+          userId,
+          methodsByCode,
+        });
 
         return {
           ok: true,
@@ -2782,7 +3732,12 @@ export function createPaymentController(
           },
         };
       },
-      reconcileOnAmbiguousNetwork: async ({ propertyId, client }) => {
+      reconcileOnAmbiguousNetwork: async ({
+        propertyId,
+        userId,
+        epoch,
+        client,
+      }) => {
         try {
           const check = await reconcileReplacementPayment(client, propertyId, {
             supersedesPaymentId: validated.supersedesPaymentId,
@@ -2795,15 +3750,14 @@ export function createPaymentController(
           });
 
           if (check.status === 'matched') {
-            const detail = await fetchPaymentDetailBundle(
+            const detail = await fetchPaymentDetailSafe({
               client,
               propertyId,
-              check.paymentId,
-              {
-                canViewAuditLogs: activeRole === 'owner',
-                methodsByCode,
-              }
-            );
+              paymentId: check.paymentId,
+              epoch,
+              userId,
+              methodsByCode,
+            });
             return {
               ok: true,
               data: {
@@ -2861,7 +3815,11 @@ export function createPaymentController(
   function dispose(): void {
     disposed = true;
     activeMutationToken = null;
+    preparingRecordMutation = false;
+    activeHydrationPromise = null;
+    activeHydrationTag = null;
     pendingRecordIdempotency = null;
+    activeIdempotencyConflict = null;
     listeners.clear();
   }
 
@@ -2890,6 +3848,8 @@ export function createPaymentController(
     recordRentPayment,
     verifyPendingRentPayment,
     clearPendingAmbiguousPayment,
+    dismissIdempotencyConflict,
+    retryPendingPaymentStorage,
     allocatePaymentToPeriod,
     reversePaymentAllocation,
     reverseRentPayment,

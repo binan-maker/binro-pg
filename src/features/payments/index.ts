@@ -21,6 +21,8 @@ export {
   type PaymentDateFieldProps,
   PaymentSummaryCard,
   type PaymentSummaryCardProps,
+  ReversalReasonDialog,
+  type ReversalReasonDialogProps,
   StayPaymentsSection,
   type StayPaymentsSectionProps,
 } from './components';
@@ -57,6 +59,13 @@ export {
   reconcileReplacementPayment,
   sortPaymentsDescending,
 } from './repository';
+export type {
+  ReconcileAllocatePairResult,
+  ReconcileAllocationReversalResult,
+  ReconcilePaymentReversalResult,
+  ReconcileRecordedPaymentResult,
+  ReconcileReplacementPaymentResult,
+} from './repository';
 export {
   AUDIT_LOG_COLUMNS,
   createPaymentDbClientFromSupabase,
@@ -67,6 +76,7 @@ export {
 export type {
   AllocatePaymentToPeriodInput,
   FinancialAuditLogDbRow,
+  IdempotencyConflictInfo,
   NormalizedPaymentAllocationItem,
   PaymentActionResult,
   PaymentAllocationDbRow,
@@ -145,3 +155,15 @@ export {
   evaluateStayPaymentsSync,
   type StayPaymentsLoadCursor,
 } from './focus-recovery';
+export {
+  buildPendingRentPaymentStorageKey,
+  clearPendingRentPayment,
+  parsePersistedPendingRentPayment,
+  readPendingRentPayment,
+  writePendingRentPayment,
+  type ClearPendingRentPaymentResult,
+  type PendingRentPaymentPhase,
+  type PersistedPendingRentPaymentRecord,
+  type ReadPendingRentPaymentResult,
+  type WritePendingRentPaymentResult,
+} from './pending-payment-storage';

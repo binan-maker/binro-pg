@@ -18,7 +18,11 @@ import {
 } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { useAccess, usePermissions } from '@/features/access';
-import { formatPaiseInr } from '@/features/financial';
+import {
+  addPaiseSafe,
+  formatPaiseForInput,
+  formatPaiseInr,
+} from '@/features/financial';
 import {
   PAYMENT_NOTES_MAX_LENGTH,
   PAYMENT_REFERENCE_MAX_LENGTH,
@@ -28,12 +32,12 @@ import {
   type PaymentMethodRecord,
   type PersistedPaymentAllocation,
   type PersistedPaymentBillingPeriod,
+  type RecordRentPaymentInput,
   applyFifoSuggestionInputs,
   buildBedLocationLabelMap,
   buildEligiblePeriodRows,
   computeDraftPaymentAllocationTotals,
   computeFillPeriodInput,
-  createCanonicalPaymentPayloadSignature,
   formatBillingPeriodRangeLabel,
   formatStayDescriptor,
   getStayBadgeConfigForPayment,
@@ -102,7 +106,8 @@ export default function RecordPaymentScreen() {
     refreshStayPayments,
     recordRentPayment,
     verifyPendingRentPayment,
-    clearPendingAmbiguousPayment,
+    retryPendingPaymentStorage,
+    dismissIdempotencyConflict,
     clearActionError,
   } = usePayments();
 
@@ -152,7 +157,19 @@ export default function RecordPaymentScreen() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isAmbiguousError, setIsAmbiguousError] = useState(false);
   const [confirmVisible, setConfirmVisible] = useState(false);
+  const [pendingConfirmSubmission, setPendingConfirmSubmission] = useState<{
+    tenantId: string | null;
+    tenantName: string;
+    paymentDate: string;
+    amountPaise: number;
+    methodLabel: string;
+    allocatedPaise: number;
+    selectedPeriodCount: number;
+    remainingUnallocatedPaise: number;
+    input: RecordRentPaymentInput;
+  } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRetryingStorage, setIsRetryingStorage] = useState(false);
   const [isRefreshingAll, setIsRefreshingAll] = useState(false);
 
   const [recordedResult, setRecordedResult] = useState<{
@@ -160,6 +177,14 @@ export default function RecordPaymentScreen() {
     paymentId: string;
     detail: PaymentDetailBundle | null;
     reconciled: boolean;
+    fallbackSummary: {
+      tenantId: string | null;
+      tenantName: string | null;
+      paymentDate: string;
+      amountPaise: number;
+      methodLabel: string;
+      allocatedPaise: number;
+    } | null;
   } | null>(null);
 
   const hasAccess = Boolean(activeProperty && permissions.hasPropertyAccess);
@@ -171,6 +196,14 @@ export default function RecordPaymentScreen() {
       ? mutation.unresolvedAmbiguousPayment
       : null;
   const hasUnresolvedAmbiguous = Boolean(unresolvedPending) || isAmbiguousError;
+  const isPendingHydrating = mutation.isHydratingPendingPayment;
+  const isPersistenceBlocked = Boolean(mutation.persistenceError);
+  const activeIdempotencyConflict =
+    mutation.idempotencyConflict &&
+    activePropertyId &&
+    mutation.idempotencyConflict.propertyId === activePropertyId
+      ? mutation.idempotencyConflict
+      : null;
 
   useEffect(() => {
     activePropertyIdRef.current = activePropertyId;
@@ -179,6 +212,7 @@ export default function RecordPaymentScreen() {
       setSubmitError(null);
       setIsAmbiguousError(false);
       setConfirmVisible(false);
+      setPendingConfirmSubmission(null);
       setDraftAllocationsByPeriodId({});
       clearActionError();
     };
@@ -322,6 +356,51 @@ export default function RecordPaymentScreen() {
     hasAccess,
     tenantSearch,
     loadSelectableTenants,
+  ]);
+
+  // Auto-restore resident & stay context if returning to /payments/record with an unresolved pending payment
+  useEffect(() => {
+    if (
+      !hasAccess ||
+      !activePropertyId ||
+      !canManage ||
+      !unresolvedPending ||
+      selectedTenant ||
+      !isValidUuid(unresolvedPending.tenantId)
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const pendingTenantId = unresolvedPending.tenantId;
+    const pendingStayId = unresolvedPending.stayId;
+
+    void loadTenantSummary(pendingTenantId).then((summaryRes) => {
+      if (cancelled || activePropertyIdRef.current !== activePropertyId) {
+        return;
+      }
+      if (summaryRes.ok && summaryRes.data.tenant) {
+        setPreselectedError(null);
+        setSelectedTenant({
+          id: summaryRes.data.tenant.id,
+          fullName: summaryRes.data.tenant.full_name,
+          phoneE164: summaryRes.data.tenant.phone_e164,
+          status: summaryRes.data.tenant.status,
+        });
+        setSelectedStayId(pendingStayId);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    hasAccess,
+    activePropertyId,
+    canManage,
+    unresolvedPending,
+    selectedTenant,
+    loadTenantSummary,
   ]);
 
   // Load stays, periods & allocations for the chosen tenant/stay
@@ -476,7 +555,15 @@ export default function RecordPaymentScreen() {
   };
 
   const handleSelectTenant = (tenant: TenantRecord) => {
-    if (hasUnresolvedAmbiguous || selectedTenant?.id === tenant.id) return;
+    if (
+      hasUnresolvedAmbiguous ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked ||
+      selectedTenant?.id === tenant.id
+    ) {
+      return;
+    }
     setSelectedTenant({
       id: tenant.id,
       fullName: tenant.fullName,
@@ -491,7 +578,15 @@ export default function RecordPaymentScreen() {
   };
 
   const handleSelectStay = (nextStayId: string) => {
-    if (hasUnresolvedAmbiguous || nextStayId === effectiveStayId) return;
+    if (
+      hasUnresolvedAmbiguous ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked ||
+      nextStayId === effectiveStayId
+    ) {
+      return;
+    }
     setSelectedStayId(nextStayId);
     setDraftAllocationsByPeriodId({});
     setFieldErrors({});
@@ -500,7 +595,14 @@ export default function RecordPaymentScreen() {
   };
 
   const handleChangePeriodInput = (periodId: string, nextValue: string) => {
-    if (hasUnresolvedAmbiguous) return;
+    if (
+      hasUnresolvedAmbiguous ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked
+    ) {
+      return;
+    }
     setDraftAllocationsByPeriodId((prev) => ({
       ...prev,
       [periodId]: nextValue,
@@ -510,7 +612,14 @@ export default function RecordPaymentScreen() {
   };
 
   const handleFillPeriod = (periodId: string) => {
-    if (hasUnresolvedAmbiguous) return;
+    if (
+      hasUnresolvedAmbiguous ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked
+    ) {
+      return;
+    }
     const nextValue = computeFillPeriodInput({
       paymentAmountPaise: draftTotals.paymentAmountPaise,
       targetPeriodId: periodId,
@@ -522,6 +631,9 @@ export default function RecordPaymentScreen() {
   const handleAutoFillFifo = () => {
     if (
       hasUnresolvedAmbiguous ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked ||
       !activePropertyId ||
       !selectedStay ||
       draftTotals.paymentAmountPaise === null ||
@@ -542,18 +654,104 @@ export default function RecordPaymentScreen() {
   };
 
   const handleClearAllocations = () => {
-    if (hasUnresolvedAmbiguous) return;
+    if (
+      hasUnresolvedAmbiguous ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked
+    ) {
+      return;
+    }
     setDraftAllocationsByPeriodId({});
     setFieldErrors((prev) => ({ ...prev, allocations: undefined }));
     setSubmitError(null);
   };
 
-  const handleReviewBeforeSubmit = () => {
+  const handleStageRetryOriginal = () => {
+    if (
+      !unresolvedPending ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked
+    ) {
+      return;
+    }
     setFieldErrors({});
     setSubmitError(null);
-    if (!unresolvedPending) {
-      setIsAmbiguousError(false);
+    clearActionError();
+
+    const allocatedPaise =
+      unresolvedPending.allocations && unresolvedPending.allocations.length > 0
+        ? addPaiseSafe(
+            unresolvedPending.allocations.map((item) => item.amount_paise)
+          )
+        : 0;
+    const methodLabel =
+      methodsByCode.get(unresolvedPending.paymentMethodCode)?.label ??
+      unresolvedPending.paymentMethodCode;
+
+    setPendingConfirmSubmission({
+      tenantId:
+        unresolvedPending.tenantId ||
+        (selectedTenant ? selectedTenant.id : null),
+      tenantName:
+        selectedTenant && selectedTenant.id === unresolvedPending.tenantId
+          ? selectedTenant.fullName
+          : 'Pending Resident',
+      paymentDate: unresolvedPending.paymentDate,
+      amountPaise: unresolvedPending.amountPaise,
+      methodLabel,
+      allocatedPaise,
+      selectedPeriodCount: unresolvedPending.allocations?.length ?? 0,
+      remainingUnallocatedPaise: Math.max(
+        0,
+        unresolvedPending.amountPaise - allocatedPaise
+      ),
+      input: {
+        stayId: unresolvedPending.stayId,
+        paymentDate: unresolvedPending.paymentDate,
+        amountRupeesInput: formatPaiseForInput(unresolvedPending.amountPaise),
+        paymentMethodCode: unresolvedPending.paymentMethodCode,
+        reference: unresolvedPending.reference,
+        notes: unresolvedPending.notes,
+        allocations: unresolvedPending.allocations?.map((item) => ({
+          billingPeriodId: item.billing_period_id,
+          amountPaise: item.amount_paise,
+        })),
+      },
+    });
+    setConfirmVisible(true);
+  };
+
+  const handleReviewBeforeSubmit = () => {
+    if (isPendingHydrating) {
+      setSubmitError(
+        'Checking secure recovery storage before allowing payment submission.'
+      );
+      return;
     }
+
+    if (isPersistenceBlocked) {
+      setSubmitError(
+        mutation.persistenceError ??
+          'Payment recovery storage could not be verified. Retry the storage check before submitting.'
+      );
+      return;
+    }
+
+    if (activeIdempotencyConflict) {
+      setSubmitError(activeIdempotencyConflict.message);
+      return;
+    }
+
+    if (unresolvedPending) {
+      handleStageRetryOriginal();
+      return;
+    }
+
+    setFieldErrors({});
+    setSubmitError(null);
+    setIsAmbiguousError(false);
     clearActionError();
 
     if (!activePropertyId) {
@@ -621,25 +819,25 @@ export default function RecordPaymentScreen() {
       return;
     }
 
-    if (unresolvedPending) {
-      const draftSignature = createCanonicalPaymentPayloadSignature({
-        stayId: validation.value.stayId,
+    setPendingConfirmSubmission({
+      tenantId: selectedTenant.id,
+      tenantName: selectedTenant.fullName,
+      paymentDate: validation.value.paymentDate,
+      amountPaise: validation.value.amountPaise,
+      methodLabel: selectedMethod?.label ?? effectiveMethodCode,
+      allocatedPaise: draftTotals.totalAllocatedPaise,
+      selectedPeriodCount: draftTotals.selectedPeriodCount,
+      remainingUnallocatedPaise: draftTotals.remainingUnallocatedPaise ?? 0,
+      input: {
+        stayId: selectedStay.id,
         paymentDate: validation.value.paymentDate,
-        amountPaise: validation.value.amountPaise,
-        paymentMethodCode: validation.value.paymentMethodCode,
-        reference: validation.value.reference,
-        notes: validation.value.notes,
-        allocations: validation.value.allocations,
-      });
-      if (draftSignature !== unresolvedPending.signature) {
-        setIsAmbiguousError(true);
-        setSubmitError(
-          'An unconfirmed payment submission is still pending verification. Verify its status, retry the original details, or discard the pending lock before submitting modified details.'
-        );
-        return;
-      }
-    }
-
+        amountRupeesInput: amountInput,
+        paymentMethodCode: effectiveMethodCode,
+        reference: referenceInput,
+        notes: notesInput,
+        allocations: draftTotals.allocationRequests,
+      },
+    });
     setConfirmVisible(true);
   };
 
@@ -649,12 +847,13 @@ export default function RecordPaymentScreen() {
       mutation.isMutating ||
       mutation.isReconciling ||
       submitGuardRef.current ||
-      !selectedStay ||
+      !pendingConfirmSubmission ||
       !activePropertyId
     ) {
       return;
     }
 
+    const staged = pendingConfirmSubmission;
     setConfirmVisible(false);
     submitGuardRef.current = true;
     setIsSubmitting(true);
@@ -664,18 +863,9 @@ export default function RecordPaymentScreen() {
     }
 
     try {
-      const result = await recordRentPayment(
-        {
-          stayId: selectedStay.id,
-          paymentDate: paymentDate.trim(),
-          amountRupeesInput: amountInput,
-          paymentMethodCode: effectiveMethodCode,
-          reference: referenceInput,
-          notes: notesInput,
-          allocations: draftTotals.allocationRequests,
-        },
-        { blockEditedPayloadWhenAmbiguous: true }
-      );
+      const result = await recordRentPayment(staged.input, {
+        blockEditedPayloadWhenAmbiguous: true,
+      });
 
       if (!result.ok) {
         setSubmitError(result.error);
@@ -687,12 +877,21 @@ export default function RecordPaymentScreen() {
       }
 
       setIsAmbiguousError(false);
+      setPendingConfirmSubmission(null);
       if (activePropertyIdRef.current === activePropertyId) {
         setRecordedResult({
           propertyId: activePropertyId,
           paymentId: result.data.paymentId,
           detail: result.data.detail,
           reconciled: Boolean(result.reconciled),
+          fallbackSummary: {
+            tenantId: staged.tenantId,
+            tenantName: staged.tenantName,
+            paymentDate: staged.paymentDate,
+            amountPaise: staged.amountPaise,
+            methodLabel: staged.methodLabel,
+            allocatedPaise: staged.allocatedPaise,
+          },
         });
       }
     } finally {
@@ -712,6 +911,7 @@ export default function RecordPaymentScreen() {
       return;
     }
 
+    const pendingSnapshot = unresolvedPending;
     submitGuardRef.current = true;
     setIsSubmitting(true);
     setSubmitError(null);
@@ -725,12 +925,37 @@ export default function RecordPaymentScreen() {
       }
 
       setIsAmbiguousError(false);
+      setPendingConfirmSubmission(null);
       if (activePropertyIdRef.current === activePropertyId) {
+        const allocatedPaise =
+          pendingSnapshot?.allocations && pendingSnapshot.allocations.length > 0
+            ? addPaiseSafe(
+                pendingSnapshot.allocations.map((item) => item.amount_paise)
+              )
+            : 0;
         setRecordedResult({
           propertyId: activePropertyId,
           paymentId: result.data.paymentId,
           detail: result.data.detail,
           reconciled: Boolean(result.reconciled),
+          fallbackSummary: pendingSnapshot
+            ? {
+                tenantId:
+                  pendingSnapshot.tenantId ||
+                  (selectedTenant ? selectedTenant.id : null),
+                tenantName:
+                  selectedTenant &&
+                  selectedTenant.id === pendingSnapshot.tenantId
+                    ? selectedTenant.fullName
+                    : null,
+                paymentDate: pendingSnapshot.paymentDate,
+                amountPaise: pendingSnapshot.amountPaise,
+                methodLabel:
+                  methodsByCode.get(pendingSnapshot.paymentMethodCode)?.label ??
+                  pendingSnapshot.paymentMethodCode,
+                allocatedPaise,
+              }
+            : null,
         });
       }
     } finally {
@@ -739,18 +964,51 @@ export default function RecordPaymentScreen() {
     }
   };
 
-  const handleDiscardAmbiguousLock = () => {
+  const handleRetryPendingStorage = async () => {
+    if (
+      isRetryingStorage ||
+      isSubmitting ||
+      mutation.isMutating ||
+      mutation.isReconciling
+    ) {
+      return;
+    }
+    setIsRetryingStorage(true);
+    setSubmitError(null);
+    try {
+      const res = await retryPendingPaymentStorage();
+      if (!res.ok) {
+        setSubmitError(res.error);
+      }
+    } finally {
+      setIsRetryingStorage(false);
+    }
+  };
+
+  const handleAcknowledgeConflict = () => {
     if (isSubmitting || mutation.isMutating || mutation.isReconciling) {
       return;
     }
-    clearPendingAmbiguousPayment();
+    dismissIdempotencyConflict();
     setIsAmbiguousError(false);
     setSubmitError(null);
+    setPendingConfirmSubmission(null);
+    if (selectedTenant && effectiveStayId) {
+      void loadStayPayments(selectedTenant.id, effectiveStayId);
+    }
   };
 
   const handleResetForAnother = () => {
-    clearPendingAmbiguousPayment();
+    if (
+      hasUnresolvedAmbiguous ||
+      activeIdempotencyConflict ||
+      isPendingHydrating ||
+      isPersistenceBlocked
+    ) {
+      return;
+    }
     setRecordedResult(null);
+    setPendingConfirmSubmission(null);
     setAmountInput('');
     setReferenceInput('');
     setNotesInput('');
@@ -833,6 +1091,10 @@ export default function RecordPaymentScreen() {
   if (activeRecordedResult) {
     const detail = activeRecordedResult.detail;
     const summary = detail?.allocationSummary ?? null;
+    const fallback = activeRecordedResult.fallbackSummary;
+    const resolvedTenantId =
+      selectedTenant?.id ?? detail?.payment.tenantId ?? fallback?.tenantId ?? null;
+
     return (
       <ScreenContainer
         header={
@@ -862,7 +1124,9 @@ export default function RecordPaymentScreen() {
               <AppText variant="caption" color="textSecondary">
                 {detail
                   ? `${detail.tenantName} · ${formatIsoDateToIndian(detail.payment.paymentDate)}`
-                  : 'Saved to property rent ledger.'}
+                  : fallback?.paymentDate
+                    ? `${fallback.tenantName ? `${fallback.tenantName} · ` : ''}${formatIsoDateToIndian(fallback.paymentDate)} · Confirmed on server`
+                    : 'Confirmed on server rent ledger.'}
               </AppText>
             </View>
           </View>
@@ -939,7 +1203,38 @@ export default function RecordPaymentScreen() {
                 </View>
               ) : null}
             </View>
-          ) : null}
+          ) : (
+            <View
+              style={[
+                styles.successSummaryBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.border,
+                },
+              ]}>
+              {fallback ? (
+                <View style={styles.summarySplitRow}>
+                  <View style={styles.flex}>
+                    <AppText variant="caption" color="textSecondary">
+                      Confirmed Amount
+                    </AppText>
+                    <AppText variant="title" color="primary">
+                      {formatPaiseInr(fallback.amountPaise)}
+                    </AppText>
+                  </View>
+                  <StatusBadge label={fallback.methodLabel} tone="info" />
+                </View>
+              ) : null}
+              <AppText variant="caption" color="textSecondary">
+                Confirmed Payment ID: {activeRecordedResult.paymentId}
+              </AppText>
+              <AppText variant="caption" color="textSecondary">
+                The payment is saved on the server. Full ledger breakdown could
+                not be fetched immediately and can be viewed on the Payment
+                Details screen.
+              </AppText>
+            </View>
+          )}
 
           <View style={styles.successActions}>
             <AppButton
@@ -958,13 +1253,13 @@ export default function RecordPaymentScreen() {
               fullWidth
               onPress={handleResetForAnother}
             />
-            {selectedTenant ? (
+            {resolvedTenantId ? (
               <AppButton
                 label="View Resident Profile"
                 variant="ghost"
                 fullWidth
                 onPress={() =>
-                  router.replace(buildTenantDetailRoute(selectedTenant.id))
+                  router.replace(buildTenantDetailRoute(resolvedTenantId))
                 }
               />
             ) : null}
@@ -975,6 +1270,10 @@ export default function RecordPaymentScreen() {
   }
 
   const busy = isSubmitting || mutation.isMutating || mutation.isReconciling;
+  const unresolvedAllocatedPaise =
+    unresolvedPending?.allocations && unresolvedPending.allocations.length > 0
+      ? addPaiseSafe(unresolvedPending.allocations.map((item) => item.amount_paise))
+      : 0;
 
   return (
     <ScreenContainer
@@ -995,6 +1294,222 @@ export default function RecordPaymentScreen() {
           rightAction={<StatusBadge label="INR Only" tone="info" />}
         />
       }>
+      {isPendingHydrating ? (
+        <SurfaceCard
+          style={{
+            ...styles.errorBanner,
+            backgroundColor: colors.infoSurface,
+            borderColor: colors.infoBorder,
+          }}>
+          <AppIcon name="info" size="sm" color={colors.info} />
+          <View style={[styles.flex, styles.errorBannerBody]}>
+            <AppText variant="bodyMedium" color="info">
+              Checking Saved Payment Recovery Lock
+            </AppText>
+            <AppText variant="caption" color="textSecondary">
+              Verifying secure device storage for any interrupted payment before
+              enabling new payment submissions.
+            </AppText>
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      {isPersistenceBlocked ? (
+        <SurfaceCard
+          style={{
+            ...styles.errorBanner,
+            backgroundColor: colors.errorSurface,
+            borderColor: colors.errorBorder,
+          }}>
+          <AppIcon name="error" size="sm" color={colors.error} />
+          <View style={[styles.flex, styles.errorBannerBody]}>
+            <AppText variant="bodyMedium" color="error">
+              Recovery Storage Check Failed
+            </AppText>
+            <AppText variant="caption" color="error">
+              {mutation.persistenceError}
+            </AppText>
+            <AppText variant="caption" color="textSecondary">
+              New payment submissions remain locked until secure recovery storage
+              can be verified cleanly.
+            </AppText>
+            <View style={styles.ambiguousActions}>
+              <AppButton
+                label="Retry Storage Check"
+                variant="outline"
+                size="sm"
+                loading={isRetryingStorage || isPendingHydrating}
+                disabled={busy || isRetryingStorage || isPendingHydrating}
+                onPress={() => void handleRetryPendingStorage()}
+              />
+            </View>
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      {activeIdempotencyConflict ? (
+        <SurfaceCard
+          style={{
+            ...styles.errorBanner,
+            backgroundColor: colors.errorSurface,
+            borderColor: colors.errorBorder,
+          }}>
+          <AppIcon name="error" size="sm" color={colors.error} />
+          <View style={[styles.flex, styles.errorBannerBody]}>
+            <AppText variant="bodyMedium" color="error">
+              Submission Key Conflict Detected
+            </AppText>
+            <AppText variant="caption" color="error">
+              {activeIdempotencyConflict.message}
+            </AppText>
+            <AppText variant="caption" color="textSecondary">
+              {activeIdempotencyConflict.identifiedBy}
+            </AppText>
+            {activeIdempotencyConflict.existingPayment ? (
+              <View
+                style={[
+                  styles.recoveryContextBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <AppText variant="label" color="textPrimary">
+                  Existing Saved Payment ({activeIdempotencyConflict.existingPaymentId})
+                </AppText>
+                <AppText variant="caption" color="textSecondary">
+                  Amount:{' '}
+                  {formatPaiseInr(
+                    activeIdempotencyConflict.existingPayment.amountPaise
+                  )}{' '}
+                  · Date:{' '}
+                  {formatIsoDateToIndian(
+                    activeIdempotencyConflict.existingPayment.paymentDate
+                  )}{' '}
+                  · Method:{' '}
+                  {methodsByCode.get(
+                    activeIdempotencyConflict.existingPayment.paymentMethodCode
+                  )?.label ??
+                    activeIdempotencyConflict.existingPayment.paymentMethodCode}{' '}
+                  · Status: {activeIdempotencyConflict.existingPayment.status}
+                </AppText>
+                {activeIdempotencyConflict.existingPayment.reference ? (
+                  <AppText variant="caption" color="textSecondary">
+                    Reference: {activeIdempotencyConflict.existingPayment.reference}
+                  </AppText>
+                ) : null}
+              </View>
+            ) : null}
+            <View style={styles.ambiguousActions}>
+              <AppButton
+                label="Inspect Existing Payment"
+                variant="primary"
+                size="sm"
+                disabled={busy}
+                onPress={() =>
+                  router.push(
+                    buildPaymentDetailRoute(
+                      activeIdempotencyConflict.existingPaymentId
+                    )
+                  )
+                }
+              />
+              <AppButton
+                label="Acknowledge & Start Fresh"
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onPress={handleAcknowledgeConflict}
+              />
+            </View>
+          </View>
+        </SurfaceCard>
+      ) : hasUnresolvedAmbiguous ? (
+        <SurfaceCard
+          style={{
+            ...styles.errorBanner,
+            backgroundColor: colors.warningSurface,
+            borderColor: colors.warningBorder,
+          }}>
+          <AppIcon name="warning" size="sm" color={colors.warning} />
+          <View style={[styles.flex, styles.errorBannerBody]}>
+            <AppText variant="bodyMedium" color="warning">
+              Unconfirmed Payment Pending Verification
+            </AppText>
+            <AppText variant="caption" color="warning">
+              {submitError ??
+                mutation.actionError ??
+                'An unconfirmed payment submission is pending verification against the server ledger.'}
+            </AppText>
+            <AppText variant="caption" color="textSecondary">
+              Editing and new submissions are locked until verification confirms
+              whether this pending submission committed or failed. Navigating away
+              preserves this recovery lock safely.
+            </AppText>
+            {unresolvedPending ? (
+              <View
+                style={[
+                  styles.recoveryContextBox,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <AppText variant="label" color="textPrimary">
+                  Pending Payment Details
+                </AppText>
+                <AppText variant="caption" color="textSecondary">
+                  Amount: {formatPaiseInr(unresolvedPending.amountPaise)} · Date:{' '}
+                  {formatIsoDateToIndian(unresolvedPending.paymentDate)} (IST) ·
+                  Method:{' '}
+                  {methodsByCode.get(unresolvedPending.paymentMethodCode)
+                    ?.label ?? unresolvedPending.paymentMethodCode}
+                </AppText>
+                <AppText variant="caption" color="textSecondary">
+                  Allocations:{' '}
+                  {unresolvedPending.allocations &&
+                  unresolvedPending.allocations.length > 0
+                    ? `${unresolvedPending.allocations.length} period(s) totalling ${formatPaiseInr(unresolvedAllocatedPaise)}`
+                    : 'Unallocated (advance)'}
+                </AppText>
+                {unresolvedPending.reference ? (
+                  <AppText variant="caption" color="textSecondary">
+                    Reference: {unresolvedPending.reference}
+                  </AppText>
+                ) : null}
+                {unresolvedPending.notes ? (
+                  <AppText variant="caption" color="textSecondary">
+                    Notes: {unresolvedPending.notes}
+                  </AppText>
+                ) : null}
+                <AppText variant="caption" color="textSecondary">
+                  Submission Key: {unresolvedPending.idempotencyKey}
+                </AppText>
+              </View>
+            ) : null}
+            <View style={styles.ambiguousActions}>
+              <AppButton
+                label="Verify Payment Status"
+                variant="primary"
+                size="sm"
+                loading={mutation.isReconciling}
+                disabled={busy}
+                onPress={() => void handleVerifyPendingPayment()}
+              />
+              {unresolvedPending ? (
+                <AppButton
+                  label="Retry Original Details"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || isPendingHydrating || isPersistenceBlocked}
+                  onPress={handleStageRetryOriginal}
+                />
+              ) : null}
+            </View>
+          </View>
+        </SurfaceCard>
+      ) : null}
+
       {preselectedError ? (
         <ErrorState
           title="Could Not Load Resident"
@@ -1042,7 +1557,13 @@ export default function RecordPaymentScreen() {
                 label="Search Resident"
                 value={tenantSearch}
                 onChangeText={setTenantSearch}
-                editable={!busy && !hasUnresolvedAmbiguous}
+                editable={
+                  !busy &&
+                  !hasUnresolvedAmbiguous &&
+                  !activeIdempotencyConflict &&
+                  !isPendingHydrating &&
+                  !isPersistenceBlocked
+                }
                 placeholder="Search by resident name or mobile..."
               />
 
@@ -1070,7 +1591,13 @@ export default function RecordPaymentScreen() {
                     return (
                       <Pressable
                         key={item.id}
-                        disabled={busy || hasUnresolvedAmbiguous}
+                        disabled={
+                          busy ||
+                          hasUnresolvedAmbiguous ||
+                          Boolean(activeIdempotencyConflict) ||
+                          isPendingHydrating ||
+                          isPersistenceBlocked
+                        }
                         accessibilityRole="button"
                         onPress={() => handleSelectTenant(item)}
                         style={[
@@ -1149,7 +1676,13 @@ export default function RecordPaymentScreen() {
                     return (
                       <Pressable
                         key={stay.id}
-                        disabled={busy || hasUnresolvedAmbiguous}
+                        disabled={
+                          busy ||
+                          hasUnresolvedAmbiguous ||
+                          Boolean(activeIdempotencyConflict) ||
+                          isPendingHydrating ||
+                          isPersistenceBlocked
+                        }
                         accessibilityRole="button"
                         onPress={() => handleSelectStay(stay.id)}
                         style={[
@@ -1271,7 +1804,13 @@ export default function RecordPaymentScreen() {
                     }));
                     setSubmitError(null);
                   }}
-                  editable={!busy && !hasUnresolvedAmbiguous}
+                  editable={
+                    !busy &&
+                    !hasUnresolvedAmbiguous &&
+                    !activeIdempotencyConflict &&
+                    !isPendingHydrating &&
+                    !isPersistenceBlocked
+                  }
                   keyboardType="decimal-pad"
                   placeholder="8500"
                   errorText={
@@ -1298,7 +1837,13 @@ export default function RecordPaymentScreen() {
                     }));
                     setSubmitError(null);
                   }}
-                  editable={!busy && !hasUnresolvedAmbiguous}
+                  editable={
+                    !busy &&
+                    !hasUnresolvedAmbiguous &&
+                    !activeIdempotencyConflict &&
+                    !isPendingHydrating &&
+                    !isPersistenceBlocked
+                  }
                   errorText={fieldErrors.paymentDate}
                 />
 
@@ -1334,7 +1879,13 @@ export default function RecordPaymentScreen() {
                         return (
                           <Pressable
                             key={method.code}
-                            disabled={busy || hasUnresolvedAmbiguous}
+                            disabled={
+                              busy ||
+                              hasUnresolvedAmbiguous ||
+                              Boolean(activeIdempotencyConflict) ||
+                              isPendingHydrating ||
+                              isPersistenceBlocked
+                            }
                             accessibilityRole="button"
                             onPress={() => {
                               setSelectedMethodCode(method.code);
@@ -1395,7 +1946,13 @@ export default function RecordPaymentScreen() {
                     }));
                     setSubmitError(null);
                   }}
-                  editable={!busy && !hasUnresolvedAmbiguous}
+                  editable={
+                    !busy &&
+                    !hasUnresolvedAmbiguous &&
+                    !activeIdempotencyConflict &&
+                    !isPendingHydrating &&
+                    !isPersistenceBlocked
+                  }
                   maxLength={PAYMENT_REFERENCE_MAX_LENGTH}
                   placeholder={
                     selectedMethod?.requiresReference
@@ -1413,7 +1970,13 @@ export default function RecordPaymentScreen() {
                     setFieldErrors((prev) => ({ ...prev, notes: undefined }));
                     setSubmitError(null);
                   }}
-                  editable={!busy && !hasUnresolvedAmbiguous}
+                  editable={
+                    !busy &&
+                    !hasUnresolvedAmbiguous &&
+                    !activeIdempotencyConflict &&
+                    !isPendingHydrating &&
+                    !isPersistenceBlocked
+                  }
                   multiline
                   maxLength={PAYMENT_NOTES_MAX_LENGTH}
                   placeholder="Optional payment note or receipt remarks"
@@ -1439,64 +2002,31 @@ export default function RecordPaymentScreen() {
                 supersededPeriodCount={eligibility.supersededPeriodCount}
                 summary={draftTotals}
                 inlineError={fieldErrors.allocations}
-                disabled={busy || hasUnresolvedAmbiguous}
+                disabled={
+                  busy ||
+                  hasUnresolvedAmbiguous ||
+                  Boolean(activeIdempotencyConflict) ||
+                  isPendingHydrating ||
+                  isPersistenceBlocked
+                }
                 onChangePeriodInput={handleChangePeriodInput}
                 onFillPeriod={handleFillPeriod}
                 onAutoFillFifo={handleAutoFillFifo}
                 onClearAll={handleClearAllocations}
               />
 
-              {submitError || mutation.actionError || hasUnresolvedAmbiguous ? (
+              {submitError && !hasUnresolvedAmbiguous && !activeIdempotencyConflict ? (
                 <SurfaceCard
                   style={{
                     ...styles.errorBanner,
-                    backgroundColor: hasUnresolvedAmbiguous
-                      ? colors.warningSurface
-                      : colors.errorSurface,
-                    borderColor: hasUnresolvedAmbiguous
-                      ? colors.warningBorder
-                      : colors.errorBorder,
+                    backgroundColor: colors.errorSurface,
+                    borderColor: colors.errorBorder,
                   }}>
-                  <AppIcon
-                    name={hasUnresolvedAmbiguous ? 'warning' : 'error'}
-                    size="sm"
-                    color={hasUnresolvedAmbiguous ? colors.warning : colors.error}
-                  />
+                  <AppIcon name="error" size="sm" color={colors.error} />
                   <View style={[styles.flex, styles.errorBannerBody]}>
-                    <AppText
-                      variant="caption"
-                      color={hasUnresolvedAmbiguous ? 'warning' : 'error'}>
-                      {submitError ??
-                        mutation.actionError ??
-                        'An unconfirmed payment submission is pending verification.'}
+                    <AppText variant="caption" color="error">
+                      {submitError}
                     </AppText>
-                    {hasUnresolvedAmbiguous ? (
-                      <>
-                        <AppText variant="caption" color="textSecondary">
-                          Editing is locked so modified details cannot create a
-                          duplicate payment while status is unconfirmed. Verify
-                          status against the server ledger or discard the lock
-                          after confirming no debit occurred.
-                        </AppText>
-                        <View style={styles.ambiguousActions}>
-                          <AppButton
-                            label="Verify Payment Status"
-                            variant="primary"
-                            size="sm"
-                            loading={mutation.isReconciling}
-                            disabled={busy}
-                            onPress={() => void handleVerifyPendingPayment()}
-                          />
-                          <AppButton
-                            label="Discard Lock & Edit"
-                            variant="outline"
-                            size="sm"
-                            disabled={busy}
-                            onPress={handleDiscardAmbiguousLock}
-                          />
-                        </View>
-                      </>
-                    ) : null}
                   </View>
                 </SurfaceCard>
               ) : null}
@@ -1523,11 +2053,11 @@ export default function RecordPaymentScreen() {
                   loading={busy}
                   disabled={
                     busy ||
+                    Boolean(activeIdempotencyConflict) ||
+                    isPendingHydrating ||
+                    isPersistenceBlocked ||
                     methods.activeMethods.length === 0 ||
-                    Boolean(
-                      unresolvedPending &&
-                        unresolvedPending.stayId !== selectedStay.id
-                    )
+                    (hasUnresolvedAmbiguous && !unresolvedPending)
                   }
                   onPress={handleReviewBeforeSubmit}
                   style={styles.submitBtn}
@@ -1539,18 +2069,19 @@ export default function RecordPaymentScreen() {
       )}
 
       <ConfirmDialog
-        visible={confirmVisible && selectedStay !== null && selectedTenant !== null}
+        visible={confirmVisible && pendingConfirmSubmission !== null}
         icon="rupee"
         title="Confirm Rent Payment?"
         message={
-          selectedTenant &&
-          selectedStay &&
-          draftTotals.paymentAmountPaise !== null
-            ? `Resident: ${selectedTenant.fullName}\nPayment Amount: ${formatPaiseInr(draftTotals.paymentAmountPaise)}\nDate: ${formatIsoDateToIndian(paymentDate.trim())} (IST)\nMethod: ${selectedMethod?.label ?? effectiveMethodCode}${referenceInput.trim() ? ` (Ref: ${referenceInput.trim()})` : ''}\nAllocated to ${draftTotals.selectedPeriodCount} period(s): ${formatPaiseInr(draftTotals.totalAllocatedPaise)}\nRemaining Unallocated (Advance): ${formatPaiseInr(draftTotals.remainingUnallocatedPaise ?? 0)}`
+          pendingConfirmSubmission
+            ? `Resident: ${pendingConfirmSubmission.tenantName}\nPayment Amount: ${formatPaiseInr(pendingConfirmSubmission.amountPaise)}\nDate: ${formatIsoDateToIndian(pendingConfirmSubmission.paymentDate)} (IST)\nMethod: ${pendingConfirmSubmission.methodLabel}${pendingConfirmSubmission.input.reference?.trim() ? ` (Ref: ${pendingConfirmSubmission.input.reference.trim()})` : ''}\nAllocated to ${pendingConfirmSubmission.selectedPeriodCount} period(s): ${formatPaiseInr(pendingConfirmSubmission.allocatedPaise)}\nRemaining Unallocated (Advance): ${formatPaiseInr(pendingConfirmSubmission.remainingUnallocatedPaise)}`
             : ''
         }
         confirmLabel="Confirm & Record"
-        onCancel={() => setConfirmVisible(false)}
+        onCancel={() => {
+          setConfirmVisible(false);
+          setPendingConfirmSubmission(null);
+        }}
         onConfirm={() => {
           void handleConfirmSubmit();
         }}
@@ -1629,6 +2160,12 @@ const styles = StyleSheet.create({
   },
   errorBannerBody: {
     gap: Spacing.xs,
+  },
+  recoveryContextBox: {
+    padding: Spacing.sm,
+    borderRadius: Radii.md,
+    borderWidth: LayoutConstants.borderWidth,
+    gap: Spacing.xxs,
   },
   ambiguousActions: {
     flexDirection: 'row',

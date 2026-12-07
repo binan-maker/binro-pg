@@ -9,7 +9,10 @@ import {
   useState,
 } from 'react';
 
-import type { PaymentStatus } from '@/lib/supabase/types';
+import type {
+  AuthSessionStorageAdapter,
+  PaymentStatus,
+} from '@/lib/supabase/types';
 
 import {
   type AllocatePaymentMutationResult,
@@ -35,6 +38,7 @@ import type {
   ReversePaymentAllocationInput,
   ReverseRentPaymentInput,
   StayPaymentsState,
+  UnresolvedAmbiguousPaymentInfo,
 } from './types';
 
 export interface PaymentContextValue extends PaymentControllerSnapshot {
@@ -72,6 +76,10 @@ export interface PaymentContextValue extends PaymentControllerSnapshot {
     PaymentActionResult<RecordPaymentMutationResult>
   >;
   clearPendingAmbiguousPayment: () => void;
+  dismissIdempotencyConflict: () => void;
+  retryPendingPaymentStorage: () => Promise<
+    PaymentActionResult<UnresolvedAmbiguousPaymentInfo | null>
+  >;
   allocatePaymentToPeriod: (
     input: AllocatePaymentToPeriodInput
   ) => Promise<PaymentActionResult<AllocatePaymentMutationResult>>;
@@ -95,7 +103,9 @@ export interface PaymentProviderBaseProps {
   resolveClient: () => PaymentClientResolverResult;
   onPaymentsChanged?: () => Promise<void>;
   getTodayIst?: () => string;
+  getNowIso?: () => string;
   generateIdempotencyKey?: () => string;
+  pendingPaymentStorage?: AuthSessionStorageAdapter;
   pageSize?: number;
 }
 
@@ -104,10 +114,13 @@ const INITIAL_SNAPSHOT: PaymentControllerSnapshot = {
     propertyId: null,
     isMutating: false,
     isReconciling: false,
+    isHydratingPendingPayment: false,
+    persistenceError: null,
     activeMutationKey: null,
     actionError: null,
     lastOutcome: null,
     unresolvedAmbiguousPayment: null,
+    idempotencyConflict: null,
   },
   methods: {
     loadStatus: 'idle',
@@ -171,7 +184,9 @@ export function PaymentProviderBase({
   resolveClient,
   onPaymentsChanged,
   getTodayIst,
+  getNowIso,
   generateIdempotencyKey,
+  pendingPaymentStorage,
   pageSize,
 }: PaymentProviderBaseProps) {
   const controllerRef = useRef<PaymentController | null>(null);
@@ -193,7 +208,9 @@ export function PaymentProviderBase({
         }
       },
       getTodayIst,
+      getNowIso,
       generateIdempotencyKey,
+      pendingPaymentStorage,
       pageSize,
     });
     controllerRef.current = controller;
@@ -209,7 +226,14 @@ export function PaymentProviderBase({
         controllerRef.current = null;
       }
     };
-  }, [resolveClient, getTodayIst, generateIdempotencyKey, pageSize]);
+  }, [
+    resolveClient,
+    getTodayIst,
+    getNowIso,
+    generateIdempotencyKey,
+    pendingPaymentStorage,
+    pageSize,
+  ]);
 
   useEffect(() => {
     controllerRef.current?.syncAccess({
@@ -227,7 +251,9 @@ export function PaymentProviderBase({
     access.isAccessResolving,
     resolveClient,
     getTodayIst,
+    getNowIso,
     generateIdempotencyKey,
+    pendingPaymentStorage,
     pageSize,
   ]);
 
@@ -308,6 +334,15 @@ export function PaymentProviderBase({
     controllerRef.current?.clearPendingAmbiguousPayment();
   }, []);
 
+  const dismissIdempotencyConflict = useCallback(() => {
+    controllerRef.current?.dismissIdempotencyConflict();
+  }, []);
+
+  const retryPendingPaymentStorage = useCallback(async () => {
+    if (!controllerRef.current) return NOT_READY_ERROR;
+    return controllerRef.current.retryPendingPaymentStorage();
+  }, []);
+
   const allocatePaymentToPeriod = useCallback(
     async (input: AllocatePaymentToPeriodInput) => {
       if (!controllerRef.current) return NOT_READY_ERROR;
@@ -360,6 +395,8 @@ export function PaymentProviderBase({
       recordRentPayment,
       verifyPendingRentPayment,
       clearPendingAmbiguousPayment,
+      dismissIdempotencyConflict,
+      retryPendingPaymentStorage,
       allocatePaymentToPeriod,
       reversePaymentAllocation,
       reverseRentPayment,
@@ -381,6 +418,8 @@ export function PaymentProviderBase({
       recordRentPayment,
       verifyPendingRentPayment,
       clearPendingAmbiguousPayment,
+      dismissIdempotencyConflict,
+      retryPendingPaymentStorage,
       allocatePaymentToPeriod,
       reversePaymentAllocation,
       reverseRentPayment,

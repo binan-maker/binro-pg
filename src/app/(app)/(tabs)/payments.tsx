@@ -27,7 +27,11 @@ import {
   useAgreements,
 } from '@/features/agreements';
 import { formatPaiseInr } from '@/features/financial';
-import { PaymentSummaryCard, usePayments } from '@/features/payments';
+import {
+  PaymentSummaryCard,
+  isValidUuid,
+  usePayments,
+} from '@/features/payments';
 import { useTheme } from '@/hooks/use-theme';
 import type { PaymentStatus } from '@/lib/supabase/types';
 import type { SemanticTone } from '@/types/common';
@@ -71,6 +75,7 @@ export default function PaymentsScreen() {
     generateBillingPeriods,
   } = useAgreements();
   const {
+    mutation,
     ledger,
     loadPropertyLedger,
     refreshPropertyLedger,
@@ -170,6 +175,15 @@ export default function PaymentsScreen() {
   const isRefreshingActive =
     activeSection === 'payments' ? ledger.isRefreshing : hub.isRefreshing;
 
+  const unresolvedPending =
+    permissions.canManagePayments &&
+    mutation.unresolvedAmbiguousPayment &&
+    mutation.unresolvedAmbiguousPayment.propertyId === activeProperty.id
+      ? mutation.unresolvedAmbiguousPayment
+      : null;
+  const persistenceBlocked =
+    permissions.canManagePayments && Boolean(mutation.persistenceError);
+
   return (
     <ScreenContainer
       hasBottomTabBar
@@ -208,6 +222,78 @@ export default function PaymentsScreen() {
             : 'Read-only financial access: inspect recorded rent payments, advances, agreements, and calculated billing periods. Financial mutations are restricted to the active property owner.'
         }
       />
+
+      {persistenceBlocked ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryBanner,
+            backgroundColor: colors.errorSurface,
+            borderColor: colors.errorBorder,
+          }}>
+          <View style={styles.ledgerErrorRow}>
+            <AppIcon name="error" size="sm" color={colors.error} />
+            <View style={[styles.flex, styles.recoveryBannerBody]}>
+              <AppText variant="bodyMedium" color="error">
+                Payment Recovery Storage Check Needed
+              </AppText>
+              <AppText variant="caption" color="error">
+                {mutation.persistenceError}
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.ledgerErrorActions}>
+            <AppButton
+              label="Open Recovery Screen"
+              size="sm"
+              variant="outline"
+              onPress={() => router.push(buildRecordPaymentRoute())}
+            />
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      {unresolvedPending ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryBanner,
+            backgroundColor: colors.warningSurface,
+            borderColor: colors.warningBorder,
+          }}>
+          <View style={styles.ledgerErrorRow}>
+            <AppIcon name="warning" size="sm" color={colors.warning} />
+            <View style={[styles.flex, styles.recoveryBannerBody]}>
+              <AppText variant="bodyMedium" color="warning">
+                Unconfirmed Payment Pending Verification
+              </AppText>
+              <AppText variant="caption" color="textSecondary">
+                {formatPaiseInr(unresolvedPending.amountPaise)} on{' '}
+                {formatIsoDateToIndian(unresolvedPending.paymentDate)} (IST) is
+                awaiting server verification. Verify status or retry the exact
+                original details before recording another payment.
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.ledgerErrorActions}>
+            <AppButton
+              label="Verify Pending Payment"
+              size="sm"
+              variant="primary"
+              onPress={() =>
+                router.push(
+                  buildRecordPaymentRoute({
+                    tenantId: isValidUuid(unresolvedPending.tenantId)
+                      ? unresolvedPending.tenantId
+                      : undefined,
+                    stayId: isValidUuid(unresolvedPending.stayId)
+                      ? unresolvedPending.stayId
+                      : undefined,
+                  })
+                )
+              }
+            />
+          </View>
+        </SurfaceCard>
+      ) : null}
 
       <View style={styles.sectionToggleRow}>
         <AppButton
@@ -834,5 +920,12 @@ const styles = StyleSheet.create({
   ledgerErrorActions: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
+  },
+  recoveryBanner: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+  },
+  recoveryBannerBody: {
+    gap: Spacing.xxs,
   },
 });

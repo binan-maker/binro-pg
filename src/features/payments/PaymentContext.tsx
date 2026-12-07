@@ -1,10 +1,11 @@
-import { type ReactNode, useCallback } from 'react';
+import { type ReactNode, useCallback, useMemo } from 'react';
 
 import { useAccess } from '@/features/access';
 import { useAgreements } from '@/features/agreements';
 import { useAuth } from '@/features/auth';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
 import {
+  getSharedAuthSessionStorage,
   initializeSupabaseClient,
   SupabaseConfigurationError,
 } from '@/lib/supabase';
@@ -46,6 +47,11 @@ export function PaymentProvider({ children }: PaymentProviderProps) {
     refreshPropertyHub,
   } = useAgreements();
 
+  const pendingPaymentStorage = useMemo(
+    () => getSharedAuthSessionStorage(),
+    []
+  );
+
   const activeRole =
     activeProperty?.role === 'owner' || activeProperty?.role === 'warden'
       ? activeProperty.role
@@ -80,7 +86,8 @@ export function PaymentProvider({ children }: PaymentProviderProps) {
       }}
       resolveClient={resolveSingletonPaymentClient}
       onPaymentsChanged={handlePaymentsChanged}
-      getTodayIst={getTodayIndianIsoDate}>
+      getTodayIst={getTodayIndianIsoDate}
+      pendingPaymentStorage={pendingPaymentStorage}>
       {children}
     </PaymentProviderBase>
   );

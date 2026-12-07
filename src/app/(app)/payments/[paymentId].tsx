@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
@@ -19,6 +19,8 @@ import { useAccess, usePermissions } from '@/features/access';
 import { formatPaiseInr } from '@/features/financial';
 import {
   AdvanceAllocationCard,
+  type PaymentAllocationDetail,
+  ReversalReasonDialog,
   buildBedLocationLabelMap,
   formatBillingPeriodRangeLabel,
   formatStayDescriptor,
@@ -36,6 +38,45 @@ import {
   buildTenantDetailRoute,
 } from '@/types/navigation';
 import { formatIndianDate, formatIsoDateToIndian } from '@/utils/format';
+
+type ReversalDialogTarget =
+  | {
+      kind: 'allocation';
+      allocation: PaymentAllocationDetail;
+      periodLabel: string;
+    }
+  | {
+      kind: 'payment';
+      initialReason?: string;
+    };
+
+interface PartialReversalUiState {
+  propertyId: string;
+  paymentId: string;
+  reversedInRunCount: number;
+  totalActiveBeforeRun: number;
+  reasonUsed: string;
+  errorMessage: string;
+}
+
+function parseReversedCountFromPartialError(
+  errorMessage: string,
+  fallbackReversed: number,
+  fallbackTotal: number
+): { reversedCount: number; totalCount: number } {
+  const match = /^Reversed\s+(\d+)\s+of\s+(\d+)\s+active\s+allocation/i.exec(
+    errorMessage.trim()
+  );
+  if (!match) {
+    return { reversedCount: fallbackReversed, totalCount: fallbackTotal };
+  }
+  const reversed = Number.parseInt(match[1] ?? '', 10);
+  const total = Number.parseInt(match[2] ?? '', 10);
+  if (Number.isSafeInteger(reversed) && Number.isSafeInteger(total)) {
+    return { reversedCount: reversed, totalCount: total };
+  }
+  return { reversedCount: fallbackReversed, totalCount: fallbackTotal };
+}
 
 export default function PaymentDetailScreen() {
   const { colors } = useTheme();
@@ -56,10 +97,20 @@ export default function PaymentDetailScreen() {
     refreshPaymentDetail,
     clearPaymentDetail,
     allocatePaymentToPeriod,
+    reversePaymentAllocation,
+    reverseRentPayment,
     clearActionError,
   } = usePayments();
 
   const [notice, setNotice] = useState<string | null>(null);
+  const [dialogTarget, setDialogTarget] = useState<ReversalDialogTarget | null>(
+    null
+  );
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const [isSubmittingReversal, setIsSubmittingReversal] = useState(false);
+  const [partialReversal, setPartialReversal] =
+    useState<PartialReversalUiState | null>(null);
+  const submitGuardRef = useRef(false);
 
   const activePropertyId = activeProperty?.id ?? null;
   const hasAccess = Boolean(activeProperty && permissions.hasPropertyAccess);
@@ -70,7 +121,12 @@ export default function PaymentDetailScreen() {
     }
     void loadPaymentDetail(paymentId);
     return () => {
+      submitGuardRef.current = false;
       setNotice(null);
+      setDialogTarget(null);
+      setDialogError(null);
+      setIsSubmittingReversal(false);
+      setPartialReversal(null);
       clearActionError();
       clearPaymentDetail();
     };
@@ -94,6 +150,15 @@ export default function PaymentDetailScreen() {
         beds,
       }),
     [activePropertyId, buildings, floors, rooms, beds]
+  );
+
+  const bundle = detail.bundle;
+  const activeAllocations = useMemo(
+    () =>
+      bundle
+        ? bundle.allocations.filter((alloc) => alloc.status === 'active')
+        : [],
+    [bundle]
   );
 
   const handleBack = () => {
@@ -148,7 +213,145 @@ export default function PaymentDetailScreen() {
     detail.loadStatus === 'idle' ||
     detail.loadStatus === 'loading' ||
     detail.paymentId !== paymentId;
-  const bundle = detail.bundle;
+  const activeAllocatedPaise = bundle
+    ? bundle.allocationSummary.activeAllocatedPaise
+    : 0;
+  const remainingActiveCount = activeAllocations.length;
+  const reversalBusy =
+    isSubmittingReversal || mutation.isMutating || mutation.isReconciling;
+  const activePartialReversal =
+    permissions.canManagePayments &&
+    partialReversal &&
+    activePropertyId &&
+    partialReversal.propertyId === activePropertyId &&
+    partialReversal.paymentId === paymentId
+      ? partialReversal
+      : null;
+
+  const openAllocationReversalDialog = (
+    allocation: PaymentAllocationDetail,
+    periodLabel: string
+  ) => {
+    if (!permissions.canManagePayments || reversalBusy) {
+      return;
+    }
+    setNotice(null);
+    setDialogError(null);
+    clearActionError();
+    setDialogTarget({
+      kind: 'allocation',
+      allocation,
+      periodLabel,
+    });
+  };
+
+  const openPaymentReversalDialog = (initialReason?: string) => {
+    if (!permissions.canManagePayments || reversalBusy || !bundle) {
+      return;
+    }
+    setNotice(null);
+    setDialogError(null);
+    clearActionError();
+    setDialogTarget({
+      kind: 'payment',
+      initialReason,
+    });
+  };
+
+  const closeReversalDialog = () => {
+    if (isSubmittingReversal) {
+      return;
+    }
+    setDialogTarget(null);
+    setDialogError(null);
+  };
+
+  const handleConfirmReversal = async (trimmedReason: string) => {
+    if (
+      !permissions.canManagePayments ||
+      !bundle ||
+      !dialogTarget ||
+      submitGuardRef.current ||
+      reversalBusy
+    ) {
+      return;
+    }
+
+    submitGuardRef.current = true;
+    setIsSubmittingReversal(true);
+    setDialogError(null);
+
+    try {
+      if (dialogTarget.kind === 'allocation') {
+        const targetAlloc = dialogTarget.allocation;
+        const targetPeriodLabel = dialogTarget.periodLabel;
+        const res = await reversePaymentAllocation({
+          allocationId: targetAlloc.id,
+          reversalReason: trimmedReason,
+        });
+
+        if (!res.ok) {
+          setDialogError(res.error);
+          return;
+        }
+
+        setDialogTarget(null);
+        setDialogError(null);
+        setNotice(
+          res.reconciled
+            ? `Allocation reversal confirmed after connection recovery (${formatPaiseInr(targetAlloc.amountPaise)} returned from ${targetPeriodLabel}).`
+            : `Reversed ${formatPaiseInr(targetAlloc.amountPaise)} allocation from ${targetPeriodLabel}.`
+        );
+        return;
+      }
+
+      const activeBeforeRun = activeAllocations.length;
+      const res = await reverseRentPayment({
+        paymentId: bundle.payment.id,
+        reversalReason: trimmedReason,
+        reverseActiveAllocationsFirst: activeBeforeRun > 0,
+      });
+
+      if (!res.ok) {
+        if (res.outcome === 'partial') {
+          const parsed = parseReversedCountFromPartialError(
+            res.error,
+            0,
+            activeBeforeRun
+          );
+          setDialogTarget(null);
+          setDialogError(null);
+          setNotice(null);
+          setPartialReversal({
+            propertyId: activeProperty.id,
+            paymentId: bundle.payment.id,
+            reversedInRunCount: parsed.reversedCount,
+            totalActiveBeforeRun: parsed.totalCount,
+            reasonUsed: trimmedReason,
+            errorMessage: res.error,
+          });
+          return;
+        }
+
+        setDialogError(res.error);
+        return;
+      }
+
+      setPartialReversal(null);
+      setDialogTarget(null);
+      setDialogError(null);
+      setNotice(
+        res.reconciled
+          ? `Payment reversal confirmed after connection recovery for ${formatPaiseInr(bundle.payment.amountPaise)}.`
+          : res.data.reversedAllocationCount > 0
+            ? `Reversed ${res.data.reversedAllocationCount} active allocation${res.data.reversedAllocationCount === 1 ? '' : 's'} and reversed the ${formatPaiseInr(bundle.payment.amountPaise)} rent payment.`
+            : `Reversed the ${formatPaiseInr(bundle.payment.amountPaise)} rent payment.`
+      );
+    } finally {
+      submitGuardRef.current = false;
+      setIsSubmittingReversal(false);
+    }
+  };
 
   return (
     <ScreenContainer
@@ -205,6 +408,90 @@ export default function PaymentDetailScreen() {
           <AppText variant="caption" color="success" style={styles.flex}>
             {notice}
           </AppText>
+        </SurfaceCard>
+      ) : null}
+
+      {activePartialReversal && bundle ? (
+        <SurfaceCard
+          style={{
+            ...styles.recoveryCard,
+            backgroundColor:
+              bundle.payment.status === 'posted'
+                ? colors.warningSurface
+                : colors.successSurface,
+            borderColor:
+              bundle.payment.status === 'posted'
+                ? colors.warningBorder
+                : colors.successBorder,
+          }}>
+          <View style={styles.recoveryHeader}>
+            <AppIcon
+              name={bundle.payment.status === 'posted' ? 'warning' : 'check'}
+              size="sm"
+              color={
+                bundle.payment.status === 'posted'
+                  ? colors.warning
+                  : colors.success
+              }
+            />
+            <View style={styles.flex}>
+              <AppText
+                variant="label"
+                color={
+                  bundle.payment.status === 'posted' ? 'warning' : 'success'
+                }>
+                {bundle.payment.status === 'posted'
+                  ? 'Partial Reversal Recovery Needed'
+                  : 'Payment Reversal Reconciled'}
+              </AppText>
+              <AppText variant="caption" color="textPrimary">
+                {bundle.payment.status === 'posted'
+                  ? `Reversed ${activePartialReversal.reversedInRunCount} of ${activePartialReversal.totalActiveBeforeRun} allocation${activePartialReversal.totalActiveBeforeRun === 1 ? '' : 's'} in the previous step · ${remainingActiveCount} active allocation${remainingActiveCount === 1 ? '' : 's'} (${formatPaiseInr(activeAllocatedPaise)}) remaining · Payment is still posted.`
+                  : 'This rent payment is now marked reversed on the ledger.'}
+              </AppText>
+            </View>
+          </View>
+
+          {bundle.payment.status === 'posted' ? (
+            <>
+              <AppText variant="caption" color="textSecondary">
+                {activePartialReversal.errorMessage}
+              </AppText>
+              <AppText variant="caption" color="textMuted">
+                Already-reversed allocations will not be reversed again.
+                Continuing reversal processes only the remaining active
+                allocation(s) before reversing the payment.
+              </AppText>
+              <View style={styles.recoveryActions}>
+                <AppButton
+                  label="Complete Remaining Reversal"
+                  variant="danger"
+                  size="sm"
+                  disabled={reversalBusy}
+                  onPress={() =>
+                    openPaymentReversalDialog(activePartialReversal.reasonUsed)
+                  }
+                  style={styles.flex}
+                />
+                <AppButton
+                  label="Dismiss"
+                  variant="outline"
+                  size="sm"
+                  disabled={isSubmittingReversal}
+                  onPress={() => setPartialReversal(null)}
+                />
+              </View>
+            </>
+          ) : (
+            <View style={styles.recoveryActions}>
+              <AppButton
+                label="Dismiss"
+                variant="outline"
+                size="sm"
+                onPress={() => setPartialReversal(null)}
+              />
+            </View>
+          )}
         </SurfaceCard>
       ) : null}
 
@@ -401,6 +688,32 @@ export default function PaymentDetailScreen() {
                 </View>
               </View>
             ) : null}
+
+            {permissions.canManagePayments &&
+            bundle.payment.status === 'posted' ? (
+              <>
+                <View
+                  style={[styles.divider, { borderTopColor: colors.divider }]}
+                />
+                <View style={styles.ownerActionFooter}>
+                  <AppText
+                    variant="caption"
+                    color="textSecondary"
+                    style={styles.flex}>
+                    {remainingActiveCount > 0
+                      ? `${remainingActiveCount} active allocation${remainingActiveCount === 1 ? '' : 's'} (${formatPaiseInr(activeAllocatedPaise)}) will be reversed before reversing this payment.`
+                      : 'No active period allocations remain on this payment.'}
+                  </AppText>
+                  <AppButton
+                    label="Reverse Payment"
+                    variant="danger"
+                    size="sm"
+                    disabled={reversalBusy}
+                    onPress={() => openPaymentReversalDialog()}
+                  />
+                </View>
+              </>
+            ) : null}
           </SurfaceCard>
 
           <SectionHeader
@@ -484,17 +797,19 @@ export default function PaymentDetailScreen() {
             <View style={styles.cardStack}>
               {bundle.allocations.map((alloc) => {
                 const allocBadge = getAllocationStatusBadge(alloc.status);
+                const periodLabel =
+                  alloc.periodStart && alloc.periodEndExclusive
+                    ? formatBillingPeriodRangeLabel(
+                        alloc.periodStart,
+                        alloc.periodEndExclusive
+                      )
+                    : 'Billing Period';
                 return (
                   <SurfaceCard key={alloc.id} style={styles.allocCard}>
                     <View style={styles.rowBetween}>
                       <View style={styles.flex}>
                         <AppText variant="subheading" color="textPrimary">
-                          {alloc.periodStart && alloc.periodEndExclusive
-                            ? formatBillingPeriodRangeLabel(
-                                alloc.periodStart,
-                                alloc.periodEndExclusive
-                              )
-                            : 'Billing Period'}
+                          {periodLabel}
                         </AppText>
                         <AppText variant="caption" color="textSecondary">
                           {alloc.dueDate
@@ -534,6 +849,22 @@ export default function PaymentDetailScreen() {
                       <AppText variant="caption" color="warning">
                         Reversal reason: {alloc.reversalReason}
                       </AppText>
+                    ) : null}
+
+                    {permissions.canManagePayments &&
+                    alloc.status === 'active' &&
+                    bundle.payment.status === 'posted' ? (
+                      <View style={styles.allocActionRow}>
+                        <AppButton
+                          label="Reverse Allocation"
+                          variant="outline"
+                          size="sm"
+                          disabled={reversalBusy}
+                          onPress={() =>
+                            openAllocationReversalDialog(alloc, periodLabel)
+                          }
+                        />
+                      </View>
                     ) : null}
                   </SurfaceCard>
                 );
@@ -617,6 +948,50 @@ export default function PaymentDetailScreen() {
           ) : null}
         </>
       )}
+
+      {permissions.canManagePayments && bundle ? (
+        <ReversalReasonDialog
+          visible={dialogTarget !== null}
+          title={
+            dialogTarget?.kind === 'allocation'
+              ? 'Reverse Period Allocation'
+              : activePartialReversal && bundle.payment.status === 'posted'
+                ? 'Complete Remaining Payment Reversal'
+                : 'Reverse Rent Payment'
+          }
+          description={
+            dialogTarget?.kind === 'allocation'
+              ? `Reverse ${formatPaiseInr(dialogTarget.allocation.amountPaise)} allocated to ${dialogTarget.periodLabel}?`
+              : `Reverse ${formatPaiseInr(bundle.payment.amountPaise)} rent payment recorded on ${formatIsoDateToIndian(bundle.payment.paymentDate)}? This action cannot be undone.`
+          }
+          impactSummary={
+            dialogTarget?.kind === 'allocation'
+              ? `Reversing this allocation reopens ${formatPaiseInr(dialogTarget.allocation.amountPaise)} due on ${dialogTarget.periodLabel}. While this payment remains posted, ${formatPaiseInr(dialogTarget.allocation.amountPaise)} returns to this payment's unallocated advance balance on this stay.`
+              : remainingActiveCount > 0
+                ? activePartialReversal && bundle.payment.status === 'posted'
+                  ? `${remainingActiveCount} active allocation${remainingActiveCount === 1 ? '' : 's'} totaling ${formatPaiseInr(activeAllocatedPaise)} still remain on this posted payment. Continuing reverses only those remaining active allocation(s) sequentially first, then reverses the payment itself.`
+                  : `This payment has ${remainingActiveCount} active allocation${remainingActiveCount === 1 ? '' : 's'} totaling ${formatPaiseInr(activeAllocatedPaise)}. All ${remainingActiveCount} active allocation${remainingActiveCount === 1 ? '' : 's'} will be reversed sequentially first before the payment itself can be reversed, reopening those billing period balances.`
+                : `This payment has no remaining active billing period allocations (${formatPaiseInr(bundle.allocationSummary.unallocatedPaise)} unallocated advance). Reversing it cancels this posted payment and removes its unallocated advance from this stay.`
+          }
+          confirmLabel={
+            dialogTarget?.kind === 'allocation'
+              ? 'Reverse Allocation'
+              : remainingActiveCount > 0
+                ? 'Reverse Allocations & Payment'
+                : 'Reverse Payment'
+          }
+          destructive
+          isSubmitting={reversalBusy}
+          submitError={dialogError}
+          initialReason={
+            dialogTarget?.kind === 'payment'
+              ? dialogTarget.initialReason ?? ''
+              : ''
+          }
+          onCancel={closeReversalDialog}
+          onConfirm={handleConfirmReversal}
+        />
+      ) : null}
     </ScreenContainer>
   );
 }
@@ -696,5 +1071,31 @@ const styles = StyleSheet.create({
   },
   auditCard: {
     gap: Spacing.xxs,
+  },
+  ownerActionFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
+  allocActionRow: {
+    marginTop: Spacing.xs,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  recoveryCard: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+  },
+  recoveryHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  recoveryActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    marginTop: Spacing.xs,
   },
 });

@@ -823,7 +823,11 @@ function allocationsEqualCanonical(
 
 export type ReconcileRecordedPaymentResult =
   | { status: 'matched'; paymentId: string; payment: PersistedPayment }
-  | { status: 'payload_mismatch'; existingPaymentId: string }
+  | {
+      status: 'payload_mismatch';
+      existingPaymentId: string;
+      existingPayment: PersistedPayment;
+    }
   | { status: 'not_found' };
 
 /**
@@ -886,6 +890,7 @@ export async function reconcileRecordedPaymentByIdempotencyKey(
   return {
     status: 'payload_mismatch',
     existingPaymentId: payment.id,
+    existingPayment: payment,
   };
 }
 
