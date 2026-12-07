@@ -203,6 +203,8 @@ export type AppRouteIdentifier =
   | '/rooms'
   | '/tenants'
   | '/payments'
+  | '/payments/record'
+  | '/payments/[paymentId]'
   | '/reports'
   | '/staff'
   | '/settings'
@@ -258,6 +260,7 @@ export function evaluateRouteNavigation(
         redirectTo: null,
       };
     case '/staff':
+    case '/payments/record':
       if (!guards.canAccessApp) {
         return { allowed: false, redirectTo: guards.appRedirectTo };
       }
@@ -275,6 +278,7 @@ export function evaluateRouteNavigation(
     case '/stays/allocate':
     case '/stays/transfer':
     case '/payments':
+    case '/payments/[paymentId]':
       if (!guards.canAccessApp) {
         return { allowed: false, redirectTo: guards.appRedirectTo };
       }

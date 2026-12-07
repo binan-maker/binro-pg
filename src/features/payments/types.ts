@@ -216,6 +216,7 @@ export interface PropertyPaymentLedgerState {
   isRefreshing: boolean;
   isLoadingMore: boolean;
   loadError: string | null;
+  loadErrorSource: 'load' | 'refresh' | 'load_more' | null;
   statusFilter: PaymentStatus | 'all';
   items: PaymentSummaryCardItem[];
   hasMore: boolean;
@@ -272,6 +273,13 @@ export type PaymentActionResult<T> =
       outcome: Exclude<PaymentMutationOutcome, 'confirmed' | 'reconciled'>;
     };
 
+export interface UnresolvedAmbiguousPaymentInfo {
+  propertyId: string;
+  stayId: string;
+  signature: string;
+  idempotencyKey: string;
+}
+
 export interface PaymentMutationSnapshot {
   propertyId: string | null;
   isMutating: boolean;
@@ -279,6 +287,7 @@ export interface PaymentMutationSnapshot {
   activeMutationKey: string | null;
   actionError: string | null;
   lastOutcome: PaymentMutationOutcome | null;
+  unresolvedAmbiguousPayment: UnresolvedAmbiguousPaymentInfo | null;
 }
 
 export interface PaymentAllocationRequestInput {
@@ -295,6 +304,10 @@ export interface RecordRentPaymentInput {
   reference?: string | null;
   notes?: string | null;
   allocations?: readonly PaymentAllocationRequestInput[];
+}
+
+export interface RecordRentPaymentOptions {
+  blockEditedPayloadWhenAmbiguous?: boolean;
 }
 
 export interface AllocatePaymentToPeriodInput {

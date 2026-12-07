@@ -50,3 +50,22 @@ export function buildAllocateStayRoute(params?: {
 export function buildTransferStayRoute(stayId: string): Href {
   return `/stays/transfer?stayId=${encodeURIComponent(stayId)}` as Href;
 }
+
+export function buildRecordPaymentRoute(params?: {
+  tenantId?: string;
+  stayId?: string;
+}): Href {
+  const queryParts: string[] = [];
+  if (params?.tenantId) {
+    queryParts.push(`tenantId=${encodeURIComponent(params.tenantId)}`);
+  }
+  if (params?.stayId) {
+    queryParts.push(`stayId=${encodeURIComponent(params.stayId)}`);
+  }
+  const suffix = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
+  return `/payments/record${suffix}` as Href;
+}
+
+export function buildPaymentDetailRoute(paymentId: string): Href {
+  return `/payments/${encodeURIComponent(paymentId)}` as Href;
+}

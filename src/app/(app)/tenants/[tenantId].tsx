@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, StyleSheet, View } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 
 import { ScreenContainer, ScreenHeader } from '@/components/layout';
 import {
@@ -21,6 +21,11 @@ import {
   StayRentAgreementSection,
   useAgreements,
 } from '@/features/agreements';
+import {
+  StayPaymentsSection,
+  advanceFocusRecoveryOnFocus,
+  usePayments,
+} from '@/features/payments';
 import {
   StayCheckoutModal,
   StayNotesModal,
@@ -78,6 +83,7 @@ export default function TenantDetailScreen() {
     refreshTenantAgreements,
     clearTenantAgreements,
   } = useAgreements();
+  const { refreshStayPayments, clearStayPayments } = usePayments();
 
   const [formConfig, setFormConfig] = useState<TenantFormModalConfig | null>(
     null
@@ -88,6 +94,9 @@ export default function TenantDetailScreen() {
   const [isNotesModalVisible, setIsNotesModalVisible] = useState(false);
   const [isCheckoutModalVisible, setIsCheckoutModalVisible] = useState(false);
   const [stayNotice, setStayNotice] = useState<string | null>(null);
+  const [paymentFocusNonce, setPaymentFocusNonce] = useState(0);
+  const selectedPaymentStayIdRef = useRef<string | null>(null);
+  const wasBlurredRef = useRef(false);
 
   const activePropertyId = activeProperty?.id ?? null;
   const hasAccess = Boolean(activeProperty && permissions.hasPropertyAccess);
@@ -96,6 +105,7 @@ export default function TenantDetailScreen() {
     if (!hasAccess || !activePropertyId) {
       return;
     }
+    wasBlurredRef.current = false;
     void loadTenantDetail(tenantId);
     void loadTenantAgreements(tenantId);
     return () => {
@@ -104,6 +114,7 @@ export default function TenantDetailScreen() {
       setStayNotice(null);
       clearTenantDetail();
       clearTenantAgreements();
+      clearStayPayments();
     };
   }, [
     hasAccess,
@@ -113,7 +124,22 @@ export default function TenantDetailScreen() {
     clearTenantDetail,
     loadTenantAgreements,
     clearTenantAgreements,
+    clearStayPayments,
   ]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (wasBlurredRef.current) {
+        wasBlurredRef.current = false;
+        setPaymentFocusNonce(
+          (prev) => advanceFocusRecoveryOnFocus(true, prev).nextNonce
+        );
+      }
+      return () => {
+        wasBlurredRef.current = true;
+      };
+    }, [])
+  );
 
   const staySyncSignature =
     detail.stayStatus === 'ready'
@@ -137,6 +163,38 @@ export default function TenantDetailScreen() {
     staySyncSignature,
     tenantId,
     loadTenantAgreements,
+  ]);
+
+  const handleSelectedPaymentStayChange = useCallback(
+    (stayId: string | null) => {
+      selectedPaymentStayIdRef.current = stayId;
+    },
+    []
+  );
+
+  const handleRefreshAll = useCallback(() => {
+    const fallbackStayId =
+      selectedPaymentStayIdRef.current ??
+      detail.activeStay?.id ??
+      detail.stays[0]?.id ??
+      null;
+    void refreshTenantDetail();
+    void refreshTenantAgreements();
+    if (tenantId) {
+      void refreshStayPayments({
+        tenantId,
+        stayId: fallbackStayId,
+      });
+    } else {
+      void refreshStayPayments();
+    }
+  }, [
+    detail.activeStay?.id,
+    detail.stays,
+    tenantId,
+    refreshTenantDetail,
+    refreshTenantAgreements,
+    refreshStayPayments,
   ]);
 
   const handleBack = () => {
@@ -193,10 +251,7 @@ export default function TenantDetailScreen() {
       refreshControl={
         <RefreshControl
           refreshing={detail.isRefreshing}
-          onRefresh={() => {
-            void refreshTenantDetail();
-            void refreshTenantAgreements();
-          }}
+          onRefresh={handleRefreshAll}
           tintColor={colors.primary}
           colors={[colors.primary]}
         />
@@ -594,7 +649,20 @@ export default function TenantDetailScreen() {
             activeStay={detail.activeStay}
             stayStatus={detail.stayStatus}
             canManageRentAgreements={permissions.canManageRentAgreements}
-            onRefresh={() => {
+            onRefresh={handleRefreshAll}
+          />
+
+          <StayPaymentsSection
+            tenantId={tenant.id}
+            tenantName={tenant.fullName}
+            stays={detail.stays}
+            activeStay={detail.activeStay}
+            stayStatus={detail.stayStatus}
+            canViewPayments={permissions.canViewPayments}
+            canManagePayments={permissions.canManagePayments}
+            focusNonce={paymentFocusNonce}
+            onSelectedStayChange={handleSelectedPaymentStayChange}
+            onRefreshParent={() => {
               void refreshTenantDetail();
               void refreshTenantAgreements();
             }}

@@ -30,6 +30,7 @@ import type {
   PaymentMethodRecord,
   PropertyPaymentLedgerState,
   RecordRentPaymentInput,
+  RecordRentPaymentOptions,
   RecordReplacementPaymentInput,
   ReversePaymentAllocationInput,
   ReverseRentPaymentInput,
@@ -51,7 +52,10 @@ export interface PaymentContextValue extends PaymentControllerSnapshot {
     tenantId: string,
     stayId?: string | null
   ) => Promise<PaymentActionResult<StayPaymentsState>>;
-  refreshStayPayments: () => Promise<PaymentActionResult<StayPaymentsState>>;
+  refreshStayPayments: (fallback?: {
+    tenantId: string;
+    stayId?: string | null;
+  }) => Promise<PaymentActionResult<StayPaymentsState>>;
   clearStayPayments: () => void;
   loadPaymentDetail: (
     paymentId: string
@@ -61,8 +65,13 @@ export interface PaymentContextValue extends PaymentControllerSnapshot {
   >;
   clearPaymentDetail: () => void;
   recordRentPayment: (
-    input: RecordRentPaymentInput
+    input: RecordRentPaymentInput,
+    recordOptions?: RecordRentPaymentOptions
   ) => Promise<PaymentActionResult<RecordPaymentMutationResult>>;
+  verifyPendingRentPayment: () => Promise<
+    PaymentActionResult<RecordPaymentMutationResult>
+  >;
+  clearPendingAmbiguousPayment: () => void;
   allocatePaymentToPeriod: (
     input: AllocatePaymentToPeriodInput
   ) => Promise<PaymentActionResult<AllocatePaymentMutationResult>>;
@@ -98,6 +107,7 @@ const INITIAL_SNAPSHOT: PaymentControllerSnapshot = {
     activeMutationKey: null,
     actionError: null,
     lastOutcome: null,
+    unresolvedAmbiguousPayment: null,
   },
   methods: {
     loadStatus: 'idle',
@@ -111,6 +121,7 @@ const INITIAL_SNAPSHOT: PaymentControllerSnapshot = {
     isRefreshing: false,
     isLoadingMore: false,
     loadError: null,
+    loadErrorSource: null,
     statusFilter: 'all',
     items: [],
     hasMore: false,
@@ -251,10 +262,13 @@ export function PaymentProviderBase({
     []
   );
 
-  const refreshStayPayments = useCallback(async () => {
-    if (!controllerRef.current) return NOT_READY_ERROR;
-    return controllerRef.current.refreshStayPayments();
-  }, []);
+  const refreshStayPayments = useCallback(
+    async (fallback?: { tenantId: string; stayId?: string | null }) => {
+      if (!controllerRef.current) return NOT_READY_ERROR;
+      return controllerRef.current.refreshStayPayments(fallback);
+    },
+    []
+  );
 
   const clearStayPayments = useCallback(() => {
     controllerRef.current?.clearStayPayments();
@@ -275,12 +289,24 @@ export function PaymentProviderBase({
   }, []);
 
   const recordRentPayment = useCallback(
-    async (input: RecordRentPaymentInput) => {
+    async (
+      input: RecordRentPaymentInput,
+      recordOptions?: RecordRentPaymentOptions
+    ) => {
       if (!controllerRef.current) return NOT_READY_ERROR;
-      return controllerRef.current.recordRentPayment(input);
+      return controllerRef.current.recordRentPayment(input, recordOptions);
     },
     []
   );
+
+  const verifyPendingRentPayment = useCallback(async () => {
+    if (!controllerRef.current) return NOT_READY_ERROR;
+    return controllerRef.current.verifyPendingRentPayment();
+  }, []);
+
+  const clearPendingAmbiguousPayment = useCallback(() => {
+    controllerRef.current?.clearPendingAmbiguousPayment();
+  }, []);
 
   const allocatePaymentToPeriod = useCallback(
     async (input: AllocatePaymentToPeriodInput) => {
@@ -332,6 +358,8 @@ export function PaymentProviderBase({
       refreshPaymentDetail,
       clearPaymentDetail,
       recordRentPayment,
+      verifyPendingRentPayment,
+      clearPendingAmbiguousPayment,
       allocatePaymentToPeriod,
       reversePaymentAllocation,
       reverseRentPayment,
@@ -351,6 +379,8 @@ export function PaymentProviderBase({
       refreshPaymentDetail,
       clearPaymentDetail,
       recordRentPayment,
+      verifyPendingRentPayment,
+      clearPendingAmbiguousPayment,
       allocatePaymentToPeriod,
       reversePaymentAllocation,
       reverseRentPayment,

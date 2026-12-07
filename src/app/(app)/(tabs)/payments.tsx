@@ -27,12 +27,21 @@ import {
   useAgreements,
 } from '@/features/agreements';
 import { formatPaiseInr } from '@/features/financial';
+import { PaymentSummaryCard, usePayments } from '@/features/payments';
 import { useTheme } from '@/hooks/use-theme';
+import type { PaymentStatus } from '@/lib/supabase/types';
 import type { SemanticTone } from '@/types/common';
-import { APP_ROUTES, buildTenantDetailRoute } from '@/types/navigation';
+import {
+  APP_ROUTES,
+  buildPaymentDetailRoute,
+  buildRecordPaymentRoute,
+  buildTenantDetailRoute,
+} from '@/types/navigation';
 import { formatIsoDateToIndian } from '@/utils/format';
 
+type PaymentsTabSection = 'payments' | 'agreements';
 type AgreementFilter = 'all' | 'active' | 'draft' | 'ended' | 'cancelled';
+type LedgerStatusFilter = PaymentStatus | 'all';
 
 function statusTone(
   status: PropertyAgreementSummary['agreement']['status']
@@ -61,7 +70,15 @@ export default function PaymentsScreen() {
     previewLocalSchedule,
     generateBillingPeriods,
   } = useAgreements();
+  const {
+    ledger,
+    loadPropertyLedger,
+    refreshPropertyLedger,
+    loadMorePropertyLedger,
+  } = usePayments();
 
+  const [activeSection, setActiveSection] =
+    useState<PaymentsTabSection>('payments');
   const [filter, setFilter] = useState<AgreementFilter>('all');
   const [selectedScheduleAgreementId, setSelectedScheduleAgreementId] =
     useState<string | null>(null);
@@ -75,7 +92,8 @@ export default function PaymentsScreen() {
       return;
     }
     void loadPropertyHub();
-  }, [hasAccess, activePropertyId, loadPropertyHub]);
+    void loadPropertyLedger();
+  }, [hasAccess, activePropertyId, loadPropertyHub, loadPropertyLedger]);
 
   useFocusEffect(
     useCallback(() => {
@@ -85,7 +103,17 @@ export default function PaymentsScreen() {
       if (hub.loadStatus === 'ready') {
         void refreshPropertyHub();
       }
-    }, [hasAccess, activePropertyId, hub.loadStatus, refreshPropertyHub])
+      if (ledger.loadStatus === 'ready') {
+        void refreshPropertyLedger();
+      }
+    }, [
+      hasAccess,
+      activePropertyId,
+      hub.loadStatus,
+      ledger.loadStatus,
+      refreshPropertyHub,
+      refreshPropertyLedger,
+    ])
   );
 
   const filteredAgreements = useMemo(() => {
@@ -123,25 +151,34 @@ export default function PaymentsScreen() {
         }>
         <LoadingState
           title="Verifying access..."
-          description="Confirming active property access for rent agreements and billing."
+          description="Confirming active property access for rent payments and billing."
         />
       </ScreenContainer>
     );
   }
 
-  const isInitialLoading =
+  const isAgreementsLoading =
     hub.loadStatus === 'idle' ||
     hub.loadStatus === 'loading' ||
     hub.propertyId !== activeProperty.id;
+
+  const isLedgerLoading =
+    ledger.loadStatus === 'idle' ||
+    ledger.loadStatus === 'loading' ||
+    ledger.propertyId !== activeProperty.id;
+
+  const isRefreshingActive =
+    activeSection === 'payments' ? ledger.isRefreshing : hub.isRefreshing;
 
   return (
     <ScreenContainer
       hasBottomTabBar
       refreshControl={
         <RefreshControl
-          refreshing={hub.isRefreshing}
+          refreshing={isRefreshingActive}
           onRefresh={() => {
             setHubNotice(null);
+            void refreshPropertyLedger();
             void refreshPropertyHub();
           }}
           tintColor={colors.primary}
@@ -151,26 +188,43 @@ export default function PaymentsScreen() {
       header={
         <ScreenHeader
           title="Payments & Billing"
-          subtitle={`${activeProperty.name} · Rent agreements & billing`}
+          subtitle={`${activeProperty.name} · Rent ledger & agreements`}
           rightAction={
             <StatusBadge
               label={
-                permissions.canManageRentAgreements
+                permissions.canManagePayments
                   ? 'Owner · Manage'
                   : 'Warden · Read-Only'
               }
-              tone={permissions.canManageRentAgreements ? 'success' : 'info'}
+              tone={permissions.canManagePayments ? 'success' : 'info'}
             />
           }
         />
       }>
       <FoundationBanner
         message={
-          permissions.canManageRentAgreements
-            ? 'Showing live rent agreements and persisted billing periods. Totals reflect Calculated Rent only — payment collection & security deposit ledgers follow in the next update.'
-            : 'Read-only access: inspect rent agreements, versioned terms, and calculated billing periods. Creating agreements or generating billing periods is restricted to the active property owner.'
+          permissions.canManagePayments
+            ? 'Record rent payments, allocate funds across billing periods, track unallocated advances, and manage rent agreements.'
+            : 'Read-only financial access: inspect recorded rent payments, advances, agreements, and calculated billing periods. Financial mutations are restricted to the active property owner.'
         }
       />
+
+      <View style={styles.sectionToggleRow}>
+        <AppButton
+          label={`Rent Payments${ledger.summary.totalPaymentCount > 0 ? ` (${ledger.summary.totalPaymentCount})` : ''}`}
+          size="sm"
+          variant={activeSection === 'payments' ? 'primary' : 'outline'}
+          onPress={() => setActiveSection('payments')}
+          style={styles.sectionToggleBtn}
+        />
+        <AppButton
+          label={`Agreements & Billing${hub.agreements.length > 0 ? ` (${hub.agreements.length})` : ''}`}
+          size="sm"
+          variant={activeSection === 'agreements' ? 'primary' : 'outline'}
+          onPress={() => setActiveSection('agreements')}
+          style={styles.sectionToggleBtn}
+        />
+      </View>
 
       {hubNotice ? (
         <SurfaceCard
@@ -186,7 +240,221 @@ export default function PaymentsScreen() {
         </SurfaceCard>
       ) : null}
 
-      {isInitialLoading ? (
+      {activeSection === 'payments' ? (
+        isLedgerLoading ? (
+          <LoadingState
+            title="Loading rent payments..."
+            description="Fetching recorded payments, allocations, and advance balances."
+          />
+        ) : ledger.loadStatus === 'error' ? (
+          <ErrorState
+            title="Could Not Load Rent Payments"
+            message={
+              ledger.loadError ??
+              'Unable to fetch recorded payments for this property right now.'
+            }
+            onRetry={() => {
+              void refreshPropertyLedger();
+            }}
+          />
+        ) : (
+          <>
+            {permissions.canManagePayments ? (
+              <AppButton
+                label="Record Rent Payment"
+                leadingIcon="add"
+                variant="primary"
+                fullWidth
+                onPress={() => router.push(buildRecordPaymentRoute())}
+              />
+            ) : null}
+
+            <SectionHeader
+              title="Property Collections Summary"
+              subtitle="Posted payments, active rent allocations, and unallocated advances"
+            />
+
+            <SurfaceCard style={styles.overviewCard}>
+              <View style={styles.rowBetween}>
+                <View style={styles.flex}>
+                  <AppText variant="label" color="textSecondary">
+                    Posted Collections
+                  </AppText>
+                  <AppText variant="title" color="primary">
+                    {formatPaiseInr(ledger.summary.postedTotalPaise)}
+                  </AppText>
+                </View>
+                <StatusBadge
+                  label={`${ledger.summary.postedCount} Posted`}
+                  tone="success"
+                />
+              </View>
+
+              <View
+                style={[styles.divider, { borderTopColor: colors.divider }]}
+              />
+
+              <View style={styles.statsGrid}>
+                <View style={styles.statCell}>
+                  <AppText variant="heading" color="success">
+                    {formatPaiseInr(ledger.summary.activeAllocatedTotalPaise)}
+                  </AppText>
+                  <AppText variant="caption" color="textSecondary">
+                    Allocated to Rent
+                  </AppText>
+                </View>
+                <View style={styles.statCell}>
+                  <AppText variant="heading" color="info">
+                    {formatPaiseInr(ledger.summary.unallocatedAdvanceTotalPaise)}
+                  </AppText>
+                  <AppText variant="caption" color="textSecondary">
+                    Advances
+                  </AppText>
+                </View>
+              </View>
+
+              {ledger.summary.reversedCount > 0 ? (
+                <AppText variant="caption" color="textMuted">
+                  {ledger.summary.reversedCount} reversed payment
+                  {ledger.summary.reversedCount === 1 ? '' : 's'} (
+                  {formatPaiseInr(ledger.summary.reversedTotalPaise)}) excluded
+                  from posted collections.
+                </AppText>
+              ) : null}
+
+              {ledger.summary.isTruncated ? (
+                <AppText variant="caption" color="textMuted">
+                  Summary capped at the first 10,000 property payment records.
+                </AppText>
+              ) : null}
+            </SurfaceCard>
+
+            <View style={styles.sectionBlock}>
+              <SectionHeader
+                title="Payment History"
+                subtitle={`${ledger.items.length} payment${ledger.items.length === 1 ? '' : 's'} shown`}
+              />
+
+              <View style={styles.filterRow}>
+                {(['all', 'posted', 'reversed'] as readonly LedgerStatusFilter[]).map(
+                  (option) => (
+                    <AppButton
+                      key={option}
+                      label={option[0].toUpperCase() + option.slice(1)}
+                      size="sm"
+                      variant={
+                        ledger.statusFilter === option ? 'primary' : 'outline'
+                      }
+                      onPress={() => {
+                        void loadPropertyLedger({ statusFilter: option });
+                      }}
+                    />
+                  )
+                )}
+              </View>
+
+              {ledger.loadError ? (
+                <SurfaceCard
+                  style={{
+                    ...styles.ledgerErrorBanner,
+                    backgroundColor: colors.errorSurface,
+                    borderColor: colors.errorBorder,
+                  }}>
+                  <View style={styles.ledgerErrorRow}>
+                    <AppIcon name="error" size="sm" color={colors.error} />
+                    <AppText variant="caption" color="error" style={styles.flex}>
+                      {ledger.loadError}
+                    </AppText>
+                  </View>
+                  <View style={styles.ledgerErrorActions}>
+                    <AppButton
+                      label={
+                        ledger.loadErrorSource === 'load_more' && ledger.hasMore
+                          ? 'Retry Load More'
+                          : 'Retry Refresh'
+                      }
+                      size="sm"
+                      variant="outline"
+                      loading={
+                        ledger.loadErrorSource === 'load_more'
+                          ? ledger.isLoadingMore
+                          : ledger.isRefreshing
+                      }
+                      disabled={ledger.isLoadingMore || ledger.isRefreshing}
+                      onPress={() => {
+                        if (
+                          ledger.loadErrorSource === 'load_more' &&
+                          ledger.hasMore
+                        ) {
+                          void loadMorePropertyLedger();
+                        } else {
+                          void refreshPropertyLedger();
+                        }
+                      }}
+                    />
+                  </View>
+                </SurfaceCard>
+              ) : null}
+
+              {ledger.items.length === 0 ? (
+                <EmptyState
+                  icon="payments"
+                  title="No Payments Recorded"
+                  description={
+                    ledger.statusFilter === 'all'
+                      ? permissions.canManagePayments
+                        ? 'Record your first rent payment, partial payment, or advance credit for a resident stay.'
+                        : 'No rent payments have been recorded in this property yet.'
+                      : `No ${ledger.statusFilter} rent payments found in this property.`
+                  }
+                  actionLabel={
+                    ledger.statusFilter === 'all' &&
+                    permissions.canManagePayments
+                      ? 'Record First Payment'
+                      : undefined
+                  }
+                  onActionPress={
+                    ledger.statusFilter === 'all' &&
+                    permissions.canManagePayments
+                      ? () => router.push(buildRecordPaymentRoute())
+                      : undefined
+                  }
+                />
+              ) : (
+                <View style={styles.cardStack}>
+                  {ledger.items.map((item) => (
+                    <PaymentSummaryCard
+                      key={item.payment.id}
+                      item={item}
+                      showTenantName
+                      showStayStatus
+                      onPress={() =>
+                        router.push(buildPaymentDetailRoute(item.payment.id))
+                      }
+                    />
+                  ))}
+
+                  {ledger.hasMore ? (
+                    <AppButton
+                      label={
+                        ledger.isLoadingMore
+                          ? 'Loading More...'
+                          : 'Load More Payments'
+                      }
+                      variant="outline"
+                      loading={ledger.isLoadingMore}
+                      disabled={ledger.isLoadingMore}
+                      onPress={() => {
+                        void loadMorePropertyLedger();
+                      }}
+                    />
+                  ) : null}
+                </View>
+              )}
+            </View>
+          </>
+        )
+      ) : isAgreementsLoading ? (
         <LoadingState
           title="Loading rent agreements & billing..."
           description="Fetching agreements and persisted billing periods for this property."
@@ -496,6 +764,13 @@ export default function PaymentsScreen() {
 }
 
 const styles = StyleSheet.create({
+  sectionToggleRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  sectionToggleBtn: {
+    flex: 1,
+  },
   noticeBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -546,5 +821,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.xs,
+  },
+  ledgerErrorBanner: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+  },
+  ledgerErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  ledgerErrorActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
   },
 });

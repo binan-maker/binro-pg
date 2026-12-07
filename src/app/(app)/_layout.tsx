@@ -27,6 +27,7 @@ export default function AppGroupLayout() {
                   <Stack.Screen name="tenants/[tenantId]" />
                   <Stack.Screen name="stays/allocate" />
                   <Stack.Screen name="stays/transfer" />
+                  <Stack.Screen name="payments/[paymentId]" />
                   <Stack.Screen name="reports/index" />
                   <Stack.Screen name="settings/index" />
                   <Stack.Screen name="rent-preview/index" />
@@ -36,6 +37,7 @@ export default function AppGroupLayout() {
                   guard={guards.canAccessOwnerRoutes}
                   redirectTo={guards.ownerRedirectTo}>
                   <Stack.Screen name="staff/index" />
+                  <Stack.Screen name="payments/record" />
                 </Stack.Protected>
               </Stack>
             </PaymentProvider>

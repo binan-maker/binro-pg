@@ -13,6 +13,18 @@ export type {
   PaymentProviderBaseProps,
 } from './payment-context-core';
 export {
+  AdvanceAllocationCard,
+  type AdvanceAllocationCardProps,
+  PaymentAllocationEditor,
+  type PaymentAllocationEditorProps,
+  PaymentDateField,
+  type PaymentDateFieldProps,
+  PaymentSummaryCard,
+  type PaymentSummaryCardProps,
+  StayPaymentsSection,
+  type StayPaymentsSectionProps,
+} from './components';
+export {
   createPaymentController,
   DEFAULT_PAYMENT_LEDGER_PAGE_SIZE,
 } from './payment-controller';
@@ -85,11 +97,31 @@ export type {
   PropertyPaymentLedgerState,
   PropertyPaymentSummaryTotals,
   RecordRentPaymentInput,
+  RecordRentPaymentOptions,
   RecordReplacementPaymentInput,
   ReversePaymentAllocationInput,
   ReverseRentPaymentInput,
   StayPaymentsState,
+  UnresolvedAmbiguousPaymentInfo,
 } from './types';
+export {
+  applyFifoSuggestionInputs,
+  buildBedLocationLabelMap,
+  buildEligiblePeriodRows,
+  computeDraftPaymentAllocationTotals,
+  computeFillPeriodInput,
+  computeMaxAllocatablePaise,
+  type DraftPaymentAllocationSummary,
+  type EligiblePeriodDraftRow,
+  filterEligibleAdvanceAllocationPeriods,
+  formatBillingPeriodRangeLabel,
+  formatStayDescriptor,
+  getAllocationStatusBadge,
+  getPaymentStatusBadge,
+  getStayBadgeConfigForPayment,
+  type PeriodEligibilityBreakdown,
+  resolveSelectedPaymentMethod,
+} from './recording-helpers';
 export {
   createCanonicalPaymentPayloadSignature,
   generatePaymentIdempotencyKey,
@@ -108,3 +140,8 @@ export {
   validateReverseAllocationInput,
   validateReversePaymentInput,
 } from './validation';
+export {
+  advanceFocusRecoveryOnFocus,
+  evaluateStayPaymentsSync,
+  type StayPaymentsLoadCursor,
+} from './focus-recovery';

@@ -22,6 +22,7 @@ import {
 } from './repository';
 import type {
   AllocatePaymentToPeriodInput,
+  NormalizedPaymentAllocationItem,
   PaymentActionResult,
   PaymentClientResolverResult,
   PaymentDbClientLike,
@@ -36,10 +37,12 @@ import type {
   PropertyPaymentLedgerState,
   PropertyPaymentSummaryTotals,
   RecordRentPaymentInput,
+  RecordRentPaymentOptions,
   RecordReplacementPaymentInput,
   ReversePaymentAllocationInput,
   ReverseRentPaymentInput,
   StayPaymentsState,
+  UnresolvedAmbiguousPaymentInfo,
 } from './types';
 import {
   createCanonicalPaymentPayloadSignature,
@@ -121,7 +124,10 @@ export interface PaymentController {
     tenantId: string,
     stayId?: string | null
   ): Promise<PaymentActionResult<StayPaymentsState>>;
-  refreshStayPayments(): Promise<PaymentActionResult<StayPaymentsState>>;
+  refreshStayPayments(fallback?: {
+    tenantId: string;
+    stayId?: string | null;
+  }): Promise<PaymentActionResult<StayPaymentsState>>;
   clearStayPayments(): void;
   loadPaymentDetail(
     paymentId: string
@@ -131,8 +137,13 @@ export interface PaymentController {
   >;
   clearPaymentDetail(): void;
   recordRentPayment(
-    input: RecordRentPaymentInput
+    input: RecordRentPaymentInput,
+    recordOptions?: RecordRentPaymentOptions
   ): Promise<PaymentActionResult<RecordPaymentMutationResult>>;
+  verifyPendingRentPayment(): Promise<
+    PaymentActionResult<RecordPaymentMutationResult>
+  >;
+  clearPendingAmbiguousPayment(): void;
   allocatePaymentToPeriod(
     input: AllocatePaymentToPeriodInput
   ): Promise<PaymentActionResult<AllocatePaymentMutationResult>>;
@@ -167,6 +178,7 @@ const INITIAL_MUTATION_SNAPSHOT: PaymentMutationSnapshot = {
   activeMutationKey: null,
   actionError: null,
   lastOutcome: null,
+  unresolvedAmbiguousPayment: null,
 };
 
 const INITIAL_METHODS_STATE: PaymentMethodsState = {
@@ -182,6 +194,7 @@ const INITIAL_LEDGER_STATE: PropertyPaymentLedgerState = {
   isRefreshing: false,
   isLoadingMore: false,
   loadError: null,
+  loadErrorSource: null,
   statusFilter: 'all',
   items: [],
   hasMore: false,
@@ -242,9 +255,36 @@ export function createPaymentController(
 
   let pendingRecordIdempotency: {
     propertyId: string;
+    stayId: string;
     signature: string;
     key: string;
+    isAmbiguousUnresolved: boolean;
+    payload: {
+      stayId: string;
+      paymentDate: string;
+      amountPaise: number;
+      paymentMethodCode: string;
+      reference: string | null;
+      notes: string | null;
+      allocations: NormalizedPaymentAllocationItem[] | null;
+    };
   } | null = null;
+
+  function getUnresolvedAmbiguousSnapshot(): UnresolvedAmbiguousPaymentInfo | null {
+    if (
+      !pendingRecordIdempotency ||
+      !pendingRecordIdempotency.isAmbiguousUnresolved ||
+      pendingRecordIdempotency.propertyId !== activePropertyId
+    ) {
+      return null;
+    }
+    return {
+      propertyId: pendingRecordIdempotency.propertyId,
+      stayId: pendingRecordIdempotency.stayId,
+      signature: pendingRecordIdempotency.signature,
+      idempotencyKey: pendingRecordIdempotency.key,
+    };
+  }
 
   function emit(next: PaymentControllerSnapshot): void {
     if (disposed) {
@@ -631,6 +671,7 @@ export function createPaymentController(
         isRefreshing: params.isRefresh,
         isLoadingMore: false,
         loadError: null,
+        loadErrorSource: null,
         items:
           params.isRefresh ||
           (state.ledger.propertyId === pre.propertyId &&
@@ -676,6 +717,7 @@ export function createPaymentController(
         isRefreshing: false,
         isLoadingMore: false,
         loadError: null,
+        loadErrorSource: null,
         statusFilter: params.statusFilter,
         items: pageData.items,
         hasMore: pageData.hasMore,
@@ -716,6 +758,7 @@ export function createPaymentController(
           isRefreshing: false,
           isLoadingMore: false,
           loadError: mapped.message,
+          loadErrorSource: params.isRefresh ? 'refresh' : 'load',
         },
       });
 
@@ -775,6 +818,7 @@ export function createPaymentController(
         ...state.ledger,
         isLoadingMore: true,
         loadError: null,
+        loadErrorSource: null,
       },
     });
 
@@ -817,6 +861,8 @@ export function createPaymentController(
       const nextLedger: PropertyPaymentLedgerState = {
         ...state.ledger,
         isLoadingMore: false,
+        loadError: null,
+        loadErrorSource: null,
         items: appended,
         hasMore: pageData.hasMore,
         nextOffset: pageData.nextOffset,
@@ -848,6 +894,7 @@ export function createPaymentController(
           ...state.ledger,
           isLoadingMore: false,
           loadError: mapped.message,
+          loadErrorSource: 'load_more',
         },
       });
 
@@ -1009,8 +1056,18 @@ export function createPaymentController(
     return fetchAndApplyStayPayments(tenantId, stayId, false);
   }
 
-  async function refreshStayPayments() {
-    const tenantId = state.stayPayments.tenantId;
+  async function refreshStayPayments(fallback?: {
+    tenantId: string;
+    stayId?: string | null;
+  }) {
+    const hasMatchingActiveTenant =
+      Boolean(state.stayPayments.tenantId) &&
+      (!fallback?.tenantId || state.stayPayments.tenantId === fallback.tenantId);
+
+    const tenantId = hasMatchingActiveTenant
+      ? state.stayPayments.tenantId
+      : fallback?.tenantId ?? state.stayPayments.tenantId;
+
     if (!tenantId) {
       return {
         ok: false as const,
@@ -1019,11 +1076,12 @@ export function createPaymentController(
         outcome: 'failed' as const,
       };
     }
-    return fetchAndApplyStayPayments(
-      tenantId,
-      state.stayPayments.stayId,
-      true
-    );
+
+    const stayId = hasMatchingActiveTenant
+      ? state.stayPayments.stayId ?? fallback?.stayId ?? null
+      : fallback?.stayId ?? null;
+
+    return fetchAndApplyStayPayments(tenantId, stayId, true);
   }
 
   function clearStayPayments(): void {
@@ -1330,6 +1388,7 @@ export function createPaymentController(
             activeMutationKey: null,
             actionError: outcome.error,
             lastOutcome: outcome.outcome,
+            unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
           },
         });
         return outcome;
@@ -1354,6 +1413,7 @@ export function createPaymentController(
           activeMutationKey: null,
           actionError: null,
           lastOutcome: outcome.reconciled ? 'reconciled' : 'confirmed',
+          unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
         },
       });
       return outcome;
@@ -1413,6 +1473,7 @@ export function createPaymentController(
             activeMutationKey: null,
             actionError: reconciled.ok ? null : reconciled.error,
             lastOutcome: outcomeStatus,
+            unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
           },
         });
         return reconciled;
@@ -1448,6 +1509,7 @@ export function createPaymentController(
           activeMutationKey: null,
           actionError: mapped.message,
           lastOutcome: mapped.isAmbiguousNetwork ? 'ambiguous' : 'failed',
+          unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
         },
       });
 
@@ -1465,7 +1527,8 @@ export function createPaymentController(
   }
 
   async function recordRentPayment(
-    input: RecordRentPaymentInput
+    input: RecordRentPaymentInput,
+    recordOptions?: RecordRentPaymentOptions
   ): Promise<PaymentActionResult<RecordPaymentMutationResult>> {
     const pre = checkOwnerMutationPreconditions('record_payment');
     if (!pre.ok) {
@@ -1581,14 +1644,57 @@ export function createPaymentController(
     });
 
     if (
+      recordOptions?.blockEditedPayloadWhenAmbiguous &&
+      pendingRecordIdempotency &&
+      pendingRecordIdempotency.isAmbiguousUnresolved &&
+      pendingRecordIdempotency.propertyId === pre.propertyId &&
+      pendingRecordIdempotency.signature !== signature
+    ) {
+      const msg =
+        'A previous payment submission still has an unconfirmed status. Verify its status, retry the original details, or discard the pending lock before submitting edited details.';
+      emit({
+        ...state,
+        mutation: {
+          ...state.mutation,
+          actionError: msg,
+          unresolvedAmbiguousPayment: getUnresolvedAmbiguousSnapshot(),
+        },
+      });
+      return {
+        ok: false,
+        error: msg,
+        category: 'idempotency_conflict',
+        outcome: 'failed',
+      };
+    }
+
+    const isRetryingUnresolvedAmbiguousSamePayload = Boolean(
+      pendingRecordIdempotency &&
+        pendingRecordIdempotency.isAmbiguousUnresolved &&
+        pendingRecordIdempotency.propertyId === pre.propertyId &&
+        pendingRecordIdempotency.signature === signature
+    );
+
+    if (
       !pendingRecordIdempotency ||
       pendingRecordIdempotency.propertyId !== pre.propertyId ||
       pendingRecordIdempotency.signature !== signature
     ) {
       pendingRecordIdempotency = {
         propertyId: pre.propertyId,
+        stayId: validated.stayId,
         signature,
         key: (options.generateIdempotencyKey ?? generatePaymentIdempotencyKey)(),
+        isAmbiguousUnresolved: false,
+        payload: {
+          stayId: validated.stayId,
+          paymentDate: validated.paymentDate,
+          amountPaise: validated.amountPaise,
+          paymentMethodCode: validated.paymentMethodCode,
+          reference: validated.reference,
+          notes: validated.notes,
+          allocations: validated.allocations,
+        },
       };
     }
 
@@ -1599,6 +1705,53 @@ export function createPaymentController(
       operation: 'record_payment',
       preClient: pre.client,
       execute: async ({ propertyId, client }) => {
+        if (isRetryingUnresolvedAmbiguousSamePayload) {
+          const preCheck = await reconcileRecordedPaymentByIdempotencyKey(
+            client,
+            propertyId,
+            {
+              idempotencyKey: activeIdempotencyKey,
+              stayId: validated.stayId,
+              paymentDate: validated.paymentDate,
+              amountPaise: validated.amountPaise,
+              paymentMethodCode: validated.paymentMethodCode,
+              reference: validated.reference,
+              notes: validated.notes,
+              allocations: validated.allocations,
+            }
+          );
+          if (preCheck.status === 'matched') {
+            pendingRecordIdempotency = null;
+            const detail = await fetchPaymentDetailBundle(
+              client,
+              propertyId,
+              preCheck.paymentId,
+              {
+                canViewAuditLogs: activeRole === 'owner',
+                methodsByCode,
+              }
+            );
+            return {
+              ok: true,
+              data: {
+                paymentId: preCheck.paymentId,
+                detail,
+              },
+              reconciled: true,
+            };
+          }
+          if (preCheck.status === 'payload_mismatch') {
+            pendingRecordIdempotency = null;
+            return {
+              ok: false,
+              error:
+                'This submission key already matched a different saved payment. Refreshing records — review before submitting again.',
+              category: 'idempotency_conflict',
+              outcome: 'failed',
+            };
+          }
+        }
+
         const rpcRes = await client.recordRentPayment({
           stayId: validated.stayId,
           paymentDate: validated.paymentDate,
@@ -1701,22 +1854,148 @@ export function createPaymentController(
             };
           }
 
+          if (
+            pendingRecordIdempotency &&
+            pendingRecordIdempotency.key === activeIdempotencyKey
+          ) {
+            pendingRecordIdempotency = {
+              ...pendingRecordIdempotency,
+              isAmbiguousUnresolved: true,
+            };
+          }
+
           return {
             ok: false,
             error:
-              'Connection was interrupted before confirmation was received. Refreshing records — tap Retry with the same details or inspect before submitting again.',
+              'Connection was interrupted before confirmation was received. Refreshing records — verify status or retry with the same details before editing.',
             category: 'network',
             outcome: 'ambiguous',
           };
         } catch {
+          if (
+            pendingRecordIdempotency &&
+            pendingRecordIdempotency.key === activeIdempotencyKey
+          ) {
+            pendingRecordIdempotency = {
+              ...pendingRecordIdempotency,
+              isAmbiguousUnresolved: true,
+            };
+          }
+
           return {
             ok: false,
             error:
-              'Connection was interrupted and the payment status could not be confirmed. Refresh payment records before retrying.',
+              'Connection was interrupted and the payment status could not be confirmed. Verify status or refresh payment records before retrying.',
             category: 'network',
             outcome: 'ambiguous',
           };
         }
+      },
+    });
+  }
+
+  async function verifyPendingRentPayment(): Promise<
+    PaymentActionResult<RecordPaymentMutationResult>
+  > {
+    const pre = checkOwnerMutationPreconditions('record_payment');
+    if (!pre.ok) {
+      return pre.result;
+    }
+
+    const pending = pendingRecordIdempotency;
+    if (
+      !pending ||
+      !pending.isAmbiguousUnresolved ||
+      pending.propertyId !== pre.propertyId
+    ) {
+      return {
+        ok: false,
+        error: 'No unconfirmed payment submission is pending verification.',
+        category: 'validation',
+        outcome: 'failed',
+      };
+    }
+
+    return runPaymentMutation<RecordPaymentMutationResult>({
+      mutationKey: `verify-payment:${pending.stayId}`,
+      operation: 'record_payment',
+      preClient: pre.client,
+      execute: async ({ propertyId, client }) => {
+        const methodsByCode = await ensureMethodsMap(
+          client,
+          pre.epoch,
+          propertyId,
+          pre.userId
+        );
+
+        const check = await reconcileRecordedPaymentByIdempotencyKey(
+          client,
+          propertyId,
+          {
+            idempotencyKey: pending.key,
+            ...pending.payload,
+          }
+        );
+
+        if (check.status === 'matched') {
+          pendingRecordIdempotency = null;
+          const detail = await fetchPaymentDetailBundle(
+            client,
+            propertyId,
+            check.paymentId,
+            {
+              canViewAuditLogs: activeRole === 'owner',
+              methodsByCode,
+            }
+          );
+          return {
+            ok: true,
+            data: {
+              paymentId: check.paymentId,
+              detail,
+            },
+            reconciled: true,
+          };
+        }
+
+        if (check.status === 'payload_mismatch') {
+          pendingRecordIdempotency = null;
+          return {
+            ok: false,
+            error:
+              'This submission key already matched a different saved payment. Refreshing records — review before submitting again.',
+            category: 'idempotency_conflict',
+            outcome: 'failed',
+          };
+        }
+
+        await refreshLoadedViewsSafe(pre.epoch, propertyId, pre.userId);
+        return {
+          ok: false,
+          error:
+            'Checked server ledger: no matching payment was found yet. You may safely retry the same details or discard the lock to enter a new payment.',
+          category: 'network',
+          outcome: 'ambiguous',
+        };
+      },
+    });
+  }
+
+  function clearPendingAmbiguousPayment(): void {
+    if (disposed) {
+      return;
+    }
+    pendingRecordIdempotency = null;
+    emit({
+      ...state,
+      mutation: {
+        ...state.mutation,
+        actionError: null,
+        lastOutcome:
+          state.mutation.lastOutcome === 'ambiguous'
+            ? null
+            : state.mutation.lastOutcome,
+        unresolvedAmbiguousPayment: null,
       },
     });
   }
@@ -2609,6 +2888,8 @@ export function createPaymentController(
     refreshPaymentDetail,
     clearPaymentDetail,
     recordRentPayment,
+    verifyPendingRentPayment,
+    clearPendingAmbiguousPayment,
     allocatePaymentToPeriod,
     reversePaymentAllocation,
     reverseRentPayment,
