@@ -18,6 +18,25 @@ function readNumberField(source: unknown, key: string): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+function buildArchivalBlockedMessage(lower: string): string {
+  const reasons: string[] = [];
+  if (lower.includes('active tenant stays')) {
+    reasons.push('active tenant stays');
+  }
+  if (lower.includes('active rent agreements')) {
+    reasons.push('active rent agreements');
+  }
+  if (lower.includes('open security deposits')) {
+    reasons.push('open security deposits');
+  }
+
+  if (reasons.length === 0) {
+    return 'Cannot archive this property because active tenant stays, active rent agreements, or open security deposits exist. Close or settle those records and try again.';
+  }
+
+  return `Cannot archive this property because ${reasons.join(', ')} exist. Close or settle those records and try again.`;
+}
+
 function isNetworkOrTimeout(lower: string): boolean {
   return (
     lower.includes('network request failed') ||
@@ -101,6 +120,14 @@ export function classifyAndMapSettingsError(
       category: 'permission',
       message:
         'You do not have owner permission to perform this action on that record.',
+      isAmbiguous: false,
+    };
+  }
+
+  if (lower.includes('cannot archive property')) {
+    return {
+      category: 'blocked_by_records',
+      message: buildArchivalBlockedMessage(lower),
       isAmbiguous: false,
     };
   }

@@ -17,6 +17,8 @@
  * - supabase/migrations/20261205050000_stage_07e_2_deterministic_first_property.sql
  * - supabase/migrations/20261205063000_stage_07f_warden_invitations.sql
  * - supabase/migrations/20261208100000_stage_12_phase5_warden_roster_and_lifecycle.sql
+ * - supabase/migrations/20261208120000_stage_13_property_archival_guard.sql
+ * - supabase/migrations/20261208140000_stage_13a_activate_rent_agreement_rpc.sql
  *
  * Security notes:
  * - Unexposed `app_private` tables, triggers, and helpers are intentionally excluded.
@@ -942,6 +944,13 @@ export interface Database {
           p_term_notes?: string | null;
         };
         Returns: string;
+      };
+      activate_rent_agreement: {
+        Args: {
+          p_property_id: string;
+          p_agreement_id: string;
+        };
+        Returns: Database['public']['Tables']['rent_agreements']['Row'][];
       };
       generate_rent_billing_periods: {
         Args: {

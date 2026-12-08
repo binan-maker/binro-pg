@@ -424,22 +424,30 @@ describe('Stage 13: Integration wiring and Android release configuration', () =>
     assert.doesNotMatch(raw, /service_role|sb_secret_|password|keystore|token/i);
   });
 
-  it('preserves all 15 Supabase migrations and 11 pgTAP test files with balanced Phase 5 plan', () => {
+  it('preserves all 15 historical migrations, adds Stage 13 (#16) and Stage 13A (#17) migrations, and balances Phase 5 (62), Stage 13 (30), and Stage 13A (22) pgTAP plans', () => {
     const migrations = fs
       .readdirSync(path.join(REPO_ROOT, 'supabase/migrations'))
       .filter((name) => name.endsWith('.sql'))
       .sort();
-    assert.equal(migrations.length, 15);
+    assert.equal(migrations.length, 17);
+    assert.equal(
+      migrations[14],
+      '20261208100000_stage_12_phase5_warden_roster_and_lifecycle.sql'
+    );
+    assert.equal(
+      migrations[15],
+      '20261208120000_stage_13_property_archival_guard.sql'
+    );
     assert.equal(
       migrations[migrations.length - 1],
-      '20261208100000_stage_12_phase5_warden_roster_and_lifecycle.sql'
+      '20261208140000_stage_13a_activate_rent_agreement_rpc.sql'
     );
 
     const dbTests = fs
       .readdirSync(path.join(REPO_ROOT, 'supabase/tests/database'))
       .filter((name) => name.endsWith('.sql'))
       .sort();
-    assert.equal(dbTests.length, 11);
+    assert.equal(dbTests.length, 13);
 
     const phase5Sql = fs.readFileSync(
       path.join(
@@ -451,5 +459,27 @@ describe('Stage 13: Integration wiring and Android release configuration', () =>
     assert.match(phase5Sql, /SELECT\s+plan\(62\);/);
     assert.match(phase5Sql, /SELECT\s+\*\s+FROM\s+finish\(\);/);
     assert.match(phase5Sql, /ROLLBACK;/);
+
+    const stage13Sql = fs.readFileSync(
+      path.join(
+        REPO_ROOT,
+        'supabase/tests/database/12_property_archival_concurrency.sql'
+      ),
+      'utf8'
+    );
+    assert.match(stage13Sql, /SELECT\s+plan\(30\);/);
+    assert.match(stage13Sql, /SELECT\s+\*\s+FROM\s+finish\(\);/);
+    assert.match(stage13Sql, /ROLLBACK;/);
+
+    const stage13aSql = fs.readFileSync(
+      path.join(
+        REPO_ROOT,
+        'supabase/tests/database/13_agreement_activation_lock_order.sql'
+      ),
+      'utf8'
+    );
+    assert.match(stage13aSql, /SELECT\s+plan\(22\);/);
+    assert.match(stage13aSql, /SELECT\s+\*\s+FROM\s+finish\(\);/);
+    assert.match(stage13aSql, /ROLLBACK;/);
   });
 });

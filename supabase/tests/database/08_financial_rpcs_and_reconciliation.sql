@@ -360,6 +360,14 @@ SELECT lives_ok(
       v_dep_arch := public.create_security_deposit('22600000-0000-0000-0000-000000000005', 500000);
       v_dt_arch := public.record_security_deposit_receipt(v_dep_arch, DATE '2026-01-05', 500000, 'cash');
 
+      -- Close active stay (auto-ending v_ag_arch) and refund/settle deposit before archiving Arch6.
+      UPDATE public.tenant_stays
+      SET status = 'vacated', check_out_date = DATE '2026-02-01'
+      WHERE id = '22600000-0000-0000-0000-000000000005';
+
+      PERFORM public.record_security_deposit_refund(v_dep_arch, DATE '2026-02-01', 500000, 'cash', NULL, 'Pre-archive refund');
+      PERFORM public.settle_security_deposit(v_dep_arch, 'Settled before property archival');
+
       UPDATE public.properties SET status = 'archived' WHERE id = 'bb600000-0000-0000-0000-000000000003';
 
       PERFORM pg_catalog.set_config('binro_test.arch_ag', v_ag_arch::text, true);

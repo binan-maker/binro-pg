@@ -94,6 +94,7 @@ type ExpectedPublicFunctions =
   | 'calculate_rent_period_preview'
   | 'preview_agreement_rent_schedule'
   | 'create_rent_agreement'
+  | 'activate_rent_agreement'
   | 'generate_rent_billing_periods'
   | 'record_rent_payment'
   | 'allocate_payment_to_period'

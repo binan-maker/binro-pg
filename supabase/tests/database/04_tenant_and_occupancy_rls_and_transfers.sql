@@ -952,6 +952,11 @@ SELECT throws_ok(
 -- 10. Archived Property Preserves Reads & Blocks Tenant/Stay Writes
 -- ----------------------------------------------------------------------------
 
+-- Close remaining active stay cleanly before archiving Property A under Stage 13 guard
+UPDATE public.tenant_stays
+SET status = 'vacated', check_out_date = DATE '2026-12-02'
+WHERE id = '88000000-0000-0000-0000-000000000003';
+
 SET LOCAL "request.jwt.claims" = '{"sub":"aa000000-0000-0000-0000-000000000001","role":"authenticated"}';
 UPDATE public.properties SET status = 'archived' WHERE id = 'bb000000-0000-0000-0000-000000000001';
 

@@ -279,6 +279,21 @@ export function createAgreementDbClientFromSupabase(
       expectedCurrentStatus,
       patch
     ) {
+      if (
+        expectedCurrentStatus === 'draft' &&
+        patch.status === 'active' &&
+        patch.end_date === undefined
+      ) {
+        const { data, error } = await supabase
+          .rpc('activate_rent_agreement', {
+            p_property_id: propertyId,
+            p_agreement_id: agreementId,
+          })
+          .single();
+
+        return { data: data ?? null, error };
+      }
+
       const updatePatch: TableUpdate<'rent_agreements'> = {
         status: patch.status,
       };

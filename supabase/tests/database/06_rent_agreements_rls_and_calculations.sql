@@ -154,11 +154,16 @@ SELECT lives_ok(
   'Owner B creates Property B agreement fixture cleanly'
 );
 
--- Seed stay on PG A3 as Owner A while property is active, then archive PG A3 for archived-property negative tests.
+-- Seed stay on PG A3 as Owner A while property is active, close it cleanly,
+-- then archive PG A3 for archived-property negative tests.
 SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
 INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, status, created_by)
 VALUES
   ('88100000-0000-0000-0000-000000000005', 'bb100000-0000-0000-0000-000000000003', '77100000-0000-0000-0000-000000000005', 'ff100000-0000-0000-0000-000000000005', DATE '2026-01-01', 'active', 'aa100000-0000-0000-0000-000000000001');
+
+UPDATE public.tenant_stays
+SET status = 'vacated', check_out_date = DATE '2026-01-15'
+WHERE id = '88100000-0000-0000-0000-000000000005';
 
 UPDATE public.properties
 SET status = 'archived'

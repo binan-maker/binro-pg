@@ -778,6 +778,11 @@ SELECT lives_ok(
   'Archived property historical payment seeded cleanly while property is active'
 );
 
+-- Close active stay cleanly before archiving Property A3 under Stage 13 guard
+UPDATE public.tenant_stays
+SET status = 'vacated', check_out_date = DATE '2026-01-03'
+WHERE id = '22500000-0000-0000-0000-000000000004';
+
 -- Archive Property A3 for archived-property tests
 UPDATE public.properties SET status = 'archived' WHERE id = 'bb500000-0000-0000-0000-000000000003';
 
