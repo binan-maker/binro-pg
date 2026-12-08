@@ -4,13 +4,15 @@ export type PropertyInvalidationDomain =
   | 'stays'
   | 'agreements'
   | 'payments'
+  | 'deposits'
   | 'home';
 
 export type PropertyInvalidationSource =
   | 'structure'
   | 'stays'
   | 'agreements'
-  | 'payments';
+  | 'payments'
+  | 'deposits';
 
 export type PropertyInvalidationReason = 'confirmed' | 'reconciled';
 

@@ -5,7 +5,13 @@ export const APP_ROUTES = {
   ROOMS: '/rooms' as Href,
   TENANTS: '/tenants' as Href,
   PAYMENTS: '/payments' as Href,
+  DEPOSITS: '/deposits' as Href,
   REPORTS: '/reports' as Href,
+  REPORTS_MONTHLY_COLLECTION: '/reports/monthly-collection' as Href,
+  REPORTS_PENDING_RENT: '/reports/pending-rent' as Href,
+  REPORTS_OCCUPANCY: '/reports/occupancy' as Href,
+  REPORTS_ACTIVE_TENANTS: '/reports/active-tenants' as Href,
+  REPORTS_SECURITY_DEPOSITS: '/reports/security-deposits' as Href,
   REPORTS_AUDIT: '/reports/audit' as Href,
   STAFF: '/staff' as Href,
   SETTINGS: '/settings' as Href,
@@ -29,8 +35,17 @@ export function buildRoomRoute(roomId: string): Href {
   return `/structure/room/${encodeURIComponent(roomId)}` as Href;
 }
 
-export function buildTenantDetailRoute(tenantId: string): Href {
-  return `/tenants/${encodeURIComponent(tenantId)}` as Href;
+export function buildTenantDetailRoute(
+  tenantId: string,
+  options?: {
+    openAgreementSetupForStayId?: string;
+  }
+): Href {
+  const base = `/tenants/${encodeURIComponent(tenantId)}`;
+  if (options?.openAgreementSetupForStayId) {
+    return `${base}?openAgreementSetupForStayId=${encodeURIComponent(options.openAgreementSetupForStayId)}` as Href;
+  }
+  return base as Href;
 }
 
 export function buildAllocateStayRoute(params?: {
@@ -73,4 +88,23 @@ export function buildPaymentDetailRoute(paymentId: string): Href {
 
 export function buildReplacePaymentRoute(paymentId: string): Href {
   return `/payments/replace/${encodeURIComponent(paymentId)}` as Href;
+}
+
+export function buildDepositDetailRoute(depositId: string): Href {
+  return `/deposits/${encodeURIComponent(depositId)}` as Href;
+}
+
+export function buildCreateDepositRoute(params?: {
+  tenantId?: string;
+  stayId?: string;
+}): Href {
+  const queryParts: string[] = [];
+  if (params?.tenantId) {
+    queryParts.push(`tenantId=${encodeURIComponent(params.tenantId)}`);
+  }
+  if (params?.stayId) {
+    queryParts.push(`stayId=${encodeURIComponent(params.stayId)}`);
+  }
+  const suffix = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
+  return `/deposits/create${suffix}` as Href;
 }

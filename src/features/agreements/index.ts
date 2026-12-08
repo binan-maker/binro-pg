@@ -98,3 +98,13 @@ export {
   validateUpdateDraftAgreementInput,
   validateUpdateDraftTermInput,
 } from './validation';
+export {
+  resolveActivationBillingGuidance,
+  type ActivationBillingGuidance,
+  type ActivationBillingGuidanceStatus,
+} from './activation-guidance';
+export {
+  resolveActivationBillingGuidance,
+  type ActivationBillingGuidance,
+  type ActivationBillingGuidanceStatus,
+} from './activation-guidance';

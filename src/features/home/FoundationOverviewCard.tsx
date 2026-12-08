@@ -8,11 +8,13 @@ import {
   useAccess,
   usePropertyInvalidation,
 } from '@/features/access';
+import { formatPaiseInr } from '@/features/financial';
 import { PaymentContext } from '@/features/payments/payment-context-core';
 import { StructureContext } from '@/features/structure/structure-context-core';
 import { useTheme } from '@/hooks/use-theme';
-import { formatIndianDate, formatInr } from '@/utils/format';
+import { formatIndianDate, formatIndianDateTimeIst } from '@/utils/format';
 
+import { useOptionalHome } from './home-context-core';
 import { resolveFoundationOverviewMetrics } from './overview-metrics';
 
 export function FoundationOverviewCard() {
@@ -20,6 +22,7 @@ export function FoundationOverviewCard() {
   const { activeProperty, hasMultipleProperties, permissions } = useAccess();
   const structure = useContext(StructureContext);
   const payments = useContext(PaymentContext);
+  const home = useOptionalHome();
 
   usePropertyInvalidation([
     'structure',
@@ -27,6 +30,7 @@ export function FoundationOverviewCard() {
     'tenants',
     'agreements',
     'payments',
+    'deposits',
     'home',
   ]);
 
@@ -38,22 +42,57 @@ export function FoundationOverviewCard() {
         .join(', ')
     : '';
 
-  const {
-    activeRoomsCount,
-    activeBedsCount,
-    occupiedTenantsCount,
-    recordedRentPaise,
-  } = resolveFoundationOverviewMetrics({
+  const fallbackMetrics = resolveFoundationOverviewMetrics({
     activePropertyId: activeProperty?.id ?? null,
     structure,
     payments,
   });
 
+  const isHomeReadyForProperty = Boolean(
+    home &&
+      activeProperty &&
+      home.propertyId === activeProperty.id &&
+      home.loadStatus === 'ready'
+  );
+
+  const roomsCount =
+    isHomeReadyForProperty && home
+      ? home.metrics.activeRoomsCount
+      : fallbackMetrics.activeRoomsCount;
+  const bedsCount =
+    isHomeReadyForProperty && home
+      ? home.metrics.occupiableBedsCount
+      : fallbackMetrics.activeBedsCount;
+  const occupiedCount =
+    isHomeReadyForProperty && home
+      ? home.metrics.occupiedBedsCount
+      : fallbackMetrics.occupiedTenantsCount;
+  const occupancyPercent =
+    isHomeReadyForProperty && home
+      ? home.metrics.occupancyPercent
+      : bedsCount > 0
+        ? Math.min(100, Math.round((occupiedCount * 100) / bedsCount))
+        : 0;
+  const collectedMonthPaise =
+    isHomeReadyForProperty && home
+      ? home.metrics.monthAllocatedCollectedPaise
+      : fallbackMetrics.recordedRentPaise;
+  const collectedLabel =
+    isHomeReadyForProperty && home?.currentMonthLabel
+      ? `Rent (${home.currentMonthLabel})`
+      : 'Recorded Rent';
+
+  const syncCaption =
+    isHomeReadyForProperty && home?.lastLoadedAtIso
+      ? `Synced ${formatIndianDateTimeIst(home.lastLoadedAtIso)}`
+      : `${todayLabel} · Live property overview`;
+
   return (
     <SurfaceCard style={styles.card}>
       <View style={styles.topRow}>
         <View style={styles.propertyRow}>
-          <View style={[styles.iconBox, { backgroundColor: colors.primarySurface }]}>
+          <View
+            style={[styles.iconBox, { backgroundColor: colors.primarySurface }]}>
             <AppIcon name="building" size="md" color={colors.primary} />
           </View>
           <View style={styles.propertyText}>
@@ -82,38 +121,58 @@ export function FoundationOverviewCard() {
       <View style={[styles.divider, { backgroundColor: colors.divider }]} />
 
       <View style={styles.metricsGrid}>
-        <View style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+        <View
+          style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
           <AppText variant="caption" color="textSecondary">
-            Rooms / Beds
+            Occupancy
           </AppText>
-          <AppText variant="title" color="textPrimary">
-            {`${activeRoomsCount} / ${activeBedsCount}`}
+          <AppText variant="title" color="primary">
+            {`${occupancyPercent}%`}
+          </AppText>
+          <AppText variant="caption" color="textMuted">
+            {`${occupiedCount}/${bedsCount} beds · ${roomsCount} rms`}
           </AppText>
         </View>
 
-        <View style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+        <View
+          style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
           <AppText variant="caption" color="textSecondary">
-            Active Tenants
+            Active Residents
           </AppText>
           <AppText variant="title" color="textPrimary">
-            {String(occupiedTenantsCount)}
+            {String(
+              isHomeReadyForProperty && home
+                ? home.metrics.activeResidentsCount
+                : occupiedCount
+            )}
+          </AppText>
+          <AppText variant="caption" color="textMuted">
+            {isHomeReadyForProperty && home
+              ? `${home.metrics.vacantBedsCount} vacant bed${home.metrics.vacantBedsCount === 1 ? '' : 's'}`
+              : 'Active stays'}
           </AppText>
         </View>
 
-        <View style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+        <View
+          style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
           <AppText variant="caption" color="textSecondary">
-            Recorded Rent
+            {collectedLabel}
           </AppText>
           <AppText variant="title" color="textPrimary">
-            {formatInr(recordedRentPaise)}
+            {formatPaiseInr(collectedMonthPaise)}
+          </AppText>
+          <AppText variant="caption" color="textMuted">
+            {isHomeReadyForProperty && home
+              ? `Pending ${formatPaiseInr(home.metrics.pendingRentPaise)}`
+              : 'Allocated rent'}
           </AppText>
         </View>
       </View>
 
       <AppText variant="caption" color="textMuted">
         {permissions.canManageProperty
-          ? `Owner workspace · ${todayLabel} · Live occupancy & financial sync active`
-          : `Warden workspace · ${todayLabel} · Resident operations active, financials read-only`}
+          ? `Owner workspace · ${syncCaption}`
+          : `Warden workspace · ${syncCaption} · Financials read-only`}
       </AppText>
     </SurfaceCard>
   );
@@ -157,6 +216,6 @@ const styles = StyleSheet.create({
     flex: 1,
     borderRadius: Radii.md,
     padding: Spacing.md,
-    gap: Spacing.xs,
+    gap: Spacing.xxs,
   },
 });

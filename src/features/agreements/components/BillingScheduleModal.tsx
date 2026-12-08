@@ -44,6 +44,7 @@ export interface BillingScheduleModalProps {
   bundle: AgreementBundle | null;
   stayCheckOutDate: string | null;
   canManageRentAgreements: boolean;
+  initialTab?: 'saved' | 'preview';
   onClose: () => void;
   onPreviewDatabaseSchedule: (
     agreementId: string,
@@ -74,6 +75,7 @@ interface BillingScheduleModalContentProps {
   bundle: AgreementBundle;
   stayCheckOutDate: string | null;
   canManageRentAgreements: boolean;
+  initialTab?: 'saved' | 'preview';
   onClose: () => void;
   onPreviewDatabaseSchedule: BillingScheduleModalProps['onPreviewDatabaseSchedule'];
   onPreviewLocalSchedule: BillingScheduleModalProps['onPreviewLocalSchedule'];
@@ -85,6 +87,7 @@ function BillingScheduleModalContent({
   bundle,
   stayCheckOutDate,
   canManageRentAgreements,
+  initialTab,
   onClose,
   onPreviewDatabaseSchedule,
   onPreviewLocalSchedule,
@@ -103,7 +106,8 @@ function BillingScheduleModalContent({
     (agreement.status === 'active' || agreement.status === 'ended');
 
   const [activeTab, setActiveTab] = useState<'saved' | 'preview'>(
-    bundle.billingSummary.calculatedPeriodCount > 0 ? 'saved' : 'preview'
+    initialTab ??
+      (bundle.billingSummary.calculatedPeriodCount > 0 ? 'saved' : 'preview')
   );
   const [showSuperseded, setShowSuperseded] = useState(false);
   const [throughDateInput, setThroughDateInput] = useState(() =>
@@ -701,6 +705,7 @@ export function BillingScheduleModal({
   bundle,
   stayCheckOutDate,
   canManageRentAgreements,
+  initialTab,
   onClose,
   onPreviewDatabaseSchedule,
   onPreviewLocalSchedule,
@@ -719,10 +724,11 @@ export function BillingScheduleModal({
       statusBarTranslucent
       onRequestClose={onClose}>
       <BillingScheduleModalContent
-        key={`schedule:${bundle.agreement.id}:${bundle.agreement.updatedAt}:${bundle.terms.length}`}
+        key={`schedule:${bundle.agreement.id}:${bundle.agreement.updatedAt}:${bundle.terms.length}:${initialTab ?? 'auto'}`}
         bundle={bundle}
         stayCheckOutDate={stayCheckOutDate}
         canManageRentAgreements={canManageRentAgreements}
+        initialTab={initialTab}
         onClose={onClose}
         onPreviewDatabaseSchedule={onPreviewDatabaseSchedule}
         onPreviewLocalSchedule={onPreviewLocalSchedule}

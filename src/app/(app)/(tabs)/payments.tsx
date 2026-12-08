@@ -26,17 +26,26 @@ import {
   type PropertyAgreementSummary,
   useAgreements,
 } from '@/features/agreements';
+import {
+  DepositSummaryCard,
+  type DepositStatusFilter,
+  useDeposits,
+} from '@/features/deposits';
 import { formatPaiseInr } from '@/features/financial';
 import {
   PaymentSummaryCard,
+  buildBedLocationLabelMap,
   isValidUuid,
   usePayments,
 } from '@/features/payments';
+import { useStructure } from '@/features/structure';
 import { useTheme } from '@/hooks/use-theme';
 import type { PaymentStatus } from '@/lib/supabase/types';
 import type { SemanticTone } from '@/types/common';
 import {
   APP_ROUTES,
+  buildCreateDepositRoute,
+  buildDepositDetailRoute,
   buildPaymentDetailRoute,
   buildRecordPaymentRoute,
   buildReplacePaymentRoute,
@@ -44,7 +53,7 @@ import {
 } from '@/types/navigation';
 import { formatIsoDateToIndian } from '@/utils/format';
 
-type PaymentsTabSection = 'payments' | 'agreements';
+type PaymentsTabSection = 'payments' | 'agreements' | 'deposits';
 type AgreementFilter = 'all' | 'active' | 'draft' | 'ended' | 'cancelled';
 type LedgerStatusFilter = PaymentStatus | 'all';
 
@@ -67,6 +76,7 @@ export default function PaymentsScreen() {
   const { colors } = useTheme();
   const { activeProperty } = useAccess();
   const permissions = usePermissions();
+  const { buildings, floors, rooms, beds } = useStructure();
   const {
     hub,
     loadPropertyHub,
@@ -84,6 +94,12 @@ export default function PaymentsScreen() {
     retryPendingReplacementStorage,
     dismissReplacementConflict,
   } = usePayments();
+  const {
+    overview: depositOverview,
+    loadPropertyDeposits,
+    refreshPropertyDeposits,
+    loadMorePropertyDeposits,
+  } = useDeposits();
 
   const [activeSection, setActiveSection] =
     useState<PaymentsTabSection>('payments');
@@ -95,13 +111,35 @@ export default function PaymentsScreen() {
   const activePropertyId = activeProperty?.id ?? null;
   const hasAccess = Boolean(activeProperty && permissions.hasPropertyAccess);
 
+  const bedLocationMap = useMemo(
+    () =>
+      buildBedLocationLabelMap({
+        propertyId: activePropertyId,
+        buildings,
+        floors,
+        rooms,
+        beds,
+      }),
+    [activePropertyId, buildings, floors, rooms, beds]
+  );
+
   useEffect(() => {
     if (!hasAccess || !activePropertyId) {
       return;
     }
     void loadPropertyHub();
     void loadPropertyLedger();
-  }, [hasAccess, activePropertyId, loadPropertyHub, loadPropertyLedger]);
+    if (permissions.canViewDeposits) {
+      void loadPropertyDeposits({ statusFilter: 'all' });
+    }
+  }, [
+    hasAccess,
+    activePropertyId,
+    permissions.canViewDeposits,
+    loadPropertyHub,
+    loadPropertyLedger,
+    loadPropertyDeposits,
+  ]);
 
   useFocusEffect(
     useCallback(() => {
@@ -114,13 +152,22 @@ export default function PaymentsScreen() {
       if (ledger.loadStatus === 'ready') {
         void refreshPropertyLedger();
       }
+      if (
+        permissions.canViewDeposits &&
+        depositOverview.loadStatus === 'ready'
+      ) {
+        void refreshPropertyDeposits();
+      }
     }, [
       hasAccess,
       activePropertyId,
       hub.loadStatus,
       ledger.loadStatus,
+      permissions.canViewDeposits,
+      depositOverview.loadStatus,
       refreshPropertyHub,
       refreshPropertyLedger,
+      refreshPropertyDeposits,
     ])
   );
 
@@ -175,8 +222,17 @@ export default function PaymentsScreen() {
     ledger.loadStatus === 'loading' ||
     ledger.propertyId !== activeProperty.id;
 
+  const isDepositsLoading =
+    depositOverview.loadStatus === 'idle' ||
+    depositOverview.loadStatus === 'loading' ||
+    depositOverview.propertyId !== activeProperty.id;
+
   const isRefreshingActive =
-    activeSection === 'payments' ? ledger.isRefreshing : hub.isRefreshing;
+    activeSection === 'payments'
+      ? ledger.isRefreshing
+      : activeSection === 'agreements'
+        ? hub.isRefreshing
+        : depositOverview.isRefreshing;
 
   const unresolvedPending =
     permissions.canManagePayments &&
@@ -212,6 +268,9 @@ export default function PaymentsScreen() {
             setHubNotice(null);
             void refreshPropertyLedger();
             void refreshPropertyHub();
+            if (permissions.canViewDeposits) {
+              void refreshPropertyDeposits();
+            }
           }}
           tintColor={colors.primary}
           colors={[colors.primary]}
@@ -432,10 +491,17 @@ export default function PaymentsScreen() {
           style={styles.sectionToggleBtn}
         />
         <AppButton
-          label={`Agreements & Billing${hub.agreements.length > 0 ? ` (${hub.agreements.length})` : ''}`}
+          label={`Agreements${hub.agreements.length > 0 ? ` (${hub.agreements.length})` : ''}`}
           size="sm"
           variant={activeSection === 'agreements' ? 'primary' : 'outline'}
           onPress={() => setActiveSection('agreements')}
+          style={styles.sectionToggleBtn}
+        />
+        <AppButton
+          label={`Deposits${depositOverview.summary.totalDepositsCount > 0 ? ` (${depositOverview.summary.totalDepositsCount})` : ''}`}
+          size="sm"
+          variant={activeSection === 'deposits' ? 'primary' : 'outline'}
+          onPress={() => setActiveSection('deposits')}
           style={styles.sectionToggleBtn}
         />
       </View>
@@ -668,7 +734,8 @@ export default function PaymentsScreen() {
             </View>
           </>
         )
-      ) : isAgreementsLoading ? (
+      ) : activeSection === 'agreements' ? (
+        isAgreementsLoading ? (
         <LoadingState
           title="Loading rent agreements & billing..."
           description="Fetching agreements and persisted billing periods for this property."
@@ -960,6 +1027,186 @@ export default function PaymentsScreen() {
             />
           </SurfaceCard>
         </>
+        )
+      ) : !permissions.canViewDeposits ? (
+        <EmptyState
+          icon="lock"
+          title="Deposit Access Unavailable"
+          description="Your current membership cannot view security deposits in this property."
+        />
+      ) : isDepositsLoading ? (
+        <LoadingState
+          title="Loading security deposits..."
+          description="Fetching stay-scoped deposit records and held balances."
+        />
+      ) : depositOverview.loadStatus === 'error' &&
+        depositOverview.items.length === 0 ? (
+        <ErrorState
+          title="Could Not Load Security Deposits"
+          message={
+            depositOverview.loadError ??
+            'Unable to fetch security deposits for this property right now.'
+          }
+          onRetry={() => {
+            void refreshPropertyDeposits();
+          }}
+        />
+      ) : (
+        <>
+          <View style={styles.depositTopActions}>
+            {permissions.canManageDeposits ? (
+              <AppButton
+                label="Create Security Deposit"
+                leadingIcon="add"
+                variant="primary"
+                onPress={() => router.push(buildCreateDepositRoute())}
+                style={styles.sectionToggleBtn}
+              />
+            ) : null}
+            <AppButton
+              label="Full Deposits View"
+              variant="outline"
+              onPress={() => router.push(APP_ROUTES.DEPOSITS)}
+              style={styles.sectionToggleBtn}
+            />
+          </View>
+
+          <SectionHeader
+            title="Security Deposits Overview"
+            subtitle="Held deposit balances, deductions, refunds, and settlements"
+          />
+
+          <SurfaceCard style={styles.overviewCard}>
+            <View style={styles.rowBetween}>
+              <View style={styles.flex}>
+                <AppText variant="label" color="textSecondary">
+                  Total Held Deposit Balance
+                </AppText>
+                <AppText variant="title" color="primary">
+                  {formatPaiseInr(depositOverview.summary.totalHeldBalancePaise)}
+                </AppText>
+              </View>
+              <StatusBadge
+                label={`${depositOverview.summary.openCount} Open`}
+                tone={
+                  depositOverview.summary.openCount > 0 ? 'success' : 'neutral'
+                }
+              />
+            </View>
+
+            <View
+              style={[styles.divider, { borderTopColor: colors.divider }]}
+            />
+
+            <View style={styles.statsGrid}>
+              <View style={styles.statCell}>
+                <AppText variant="heading" color="success">
+                  {formatPaiseInr(depositOverview.summary.totalReceiptsPaise)}
+                </AppText>
+                <AppText variant="caption" color="textSecondary">
+                  Received
+                </AppText>
+              </View>
+              <View style={styles.statCell}>
+                <AppText variant="heading" color="textPrimary">
+                  {formatPaiseInr(
+                    depositOverview.summary.totalDeductionsPaise +
+                      depositOverview.summary.totalRefundsPaise
+                  )}
+                </AppText>
+                <AppText variant="caption" color="textSecondary">
+                  Deducted & Refunded
+                </AppText>
+              </View>
+            </View>
+          </SurfaceCard>
+
+          <View style={styles.sectionBlock}>
+            <SectionHeader
+              title="Property Deposits"
+              subtitle={`${depositOverview.items.length} record${depositOverview.items.length === 1 ? '' : 's'} shown`}
+            />
+
+            <View style={styles.filterRow}>
+              {(['all', 'open', 'settled'] as readonly DepositStatusFilter[]).map(
+                (option) => (
+                  <AppButton
+                    key={`dep:${option}`}
+                    label={option[0].toUpperCase() + option.slice(1)}
+                    size="sm"
+                    variant={
+                      depositOverview.statusFilter === option
+                        ? 'primary'
+                        : 'outline'
+                    }
+                    onPress={() => {
+                      void loadPropertyDeposits({ statusFilter: option });
+                    }}
+                  />
+                )
+              )}
+            </View>
+
+            {depositOverview.items.length === 0 ? (
+              <EmptyState
+                icon="shield"
+                title="No Security Deposits Found"
+                description={
+                  depositOverview.statusFilter === 'all'
+                    ? permissions.canManageDeposits
+                      ? 'Create a security deposit for an active resident stay to track receipts, deductions, and refunds.'
+                      : 'No security deposit records exist in this property yet.'
+                    : `No ${depositOverview.statusFilter} security deposits exist in this property.`
+                }
+                actionLabel={
+                  depositOverview.statusFilter === 'all' &&
+                  permissions.canManageDeposits
+                    ? 'Create Security Deposit'
+                    : undefined
+                }
+                onActionPress={
+                  depositOverview.statusFilter === 'all' &&
+                  permissions.canManageDeposits
+                    ? () => router.push(buildCreateDepositRoute())
+                    : undefined
+                }
+              />
+            ) : (
+              <View style={styles.cardStack}>
+                {depositOverview.items.map((item) => (
+                  <DepositSummaryCard
+                    key={item.deposit.id}
+                    item={item}
+                    bedLabel={
+                      item.stay
+                        ? bedLocationMap.get(item.stay.bedId) ?? null
+                        : null
+                    }
+                    onPress={() =>
+                      router.push(buildDepositDetailRoute(item.deposit.id))
+                    }
+                  />
+                ))}
+
+                {depositOverview.hasMore ? (
+                  <AppButton
+                    label={
+                      depositOverview.isLoadingMore
+                        ? 'Loading More...'
+                        : 'Load More Deposits'
+                    }
+                    variant="outline"
+                    loading={depositOverview.isLoadingMore}
+                    disabled={depositOverview.isLoadingMore}
+                    onPress={() => {
+                      void loadMorePropertyDeposits();
+                    }}
+                  />
+                ) : null}
+              </View>
+            )}
+          </View>
+        </>
       )}
 
       <BillingScheduleModal
@@ -980,10 +1227,17 @@ export default function PaymentsScreen() {
 const styles = StyleSheet.create({
   sectionToggleRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.sm,
   },
   sectionToggleBtn: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: '30%',
+  },
+  depositTopActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
   },
   noticeBanner: {
     flexDirection: 'row',

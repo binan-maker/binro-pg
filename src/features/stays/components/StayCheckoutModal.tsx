@@ -38,6 +38,7 @@ export interface StayCheckoutModalProps {
     input: VacateStayInput,
     currentStay: StayRecord | null
   ) => Promise<StayActionResult<StayRecord>>;
+  onInspectDeposit?: (depositId: string) => void;
   onCheckedOut?: (closedStay: StayRecord, reconciled: boolean) => void;
 }
 
@@ -66,6 +67,7 @@ interface StayCheckoutModalContentProps {
   onClose: () => void;
   onLoadPrecheck: StayCheckoutModalProps['onLoadPrecheck'];
   onVacateStay: StayCheckoutModalProps['onVacateStay'];
+  onInspectDeposit?: StayCheckoutModalProps['onInspectDeposit'];
   onCheckedOut?: StayCheckoutModalProps['onCheckedOut'];
 }
 
@@ -76,6 +78,7 @@ function StayCheckoutModalContent({
   onClose,
   onLoadPrecheck,
   onVacateStay,
+  onInspectDeposit,
   onCheckedOut,
 }: StayCheckoutModalContentProps) {
   const { colors } = useTheme();
@@ -418,12 +421,35 @@ function StayCheckoutModalContent({
                   </AppText>
                 )}
                 {precheck.deposit ? (
-                  <AppText variant="caption" color="textSecondary">
-                    • Security deposit record status: {precheck.deposit.status}.
-                    {precheck.deposit.status === 'open'
-                      ? ' It will remain open on this stay for separate owner settlement.'
-                      : ''}
-                  </AppText>
+                  <View style={styles.depositPrecheckWrap}>
+                    <AppText variant="caption" color="textSecondary">
+                      • Security deposit record status: {precheck.deposit.status}.
+                      {precheck.deposit.status === 'open'
+                        ? ' It will remain open on this stay for separate owner settlement (never auto-settled on checkout).'
+                        : ' This deposit is already settled.'}
+                    </AppText>
+                    {onInspectDeposit ? (
+                      <AppButton
+                        label={
+                          canManagePayments &&
+                          precheck.deposit.status === 'open'
+                            ? 'Open Deposit for Review / Settlement'
+                            : 'Inspect Linked Security Deposit'
+                        }
+                        size="sm"
+                        variant="outline"
+                        disabled={isSubmitting}
+                        onPress={() => {
+                          const targetDepositId = precheck.deposit?.id;
+                          if (!targetDepositId || isSubmitting) {
+                            return;
+                          }
+                          onClose();
+                          onInspectDeposit(targetDepositId);
+                        }}
+                      />
+                    ) : null}
+                  </View>
                 ) : (
                   <AppText variant="caption" color="textSecondary">
                     • No security deposit record created for this stay.
@@ -512,6 +538,7 @@ export function StayCheckoutModal({
   onClose,
   onLoadPrecheck,
   onVacateStay,
+  onInspectDeposit,
   onCheckedOut,
 }: StayCheckoutModalProps) {
   if (!visible || !stay) {
@@ -533,6 +560,7 @@ export function StayCheckoutModal({
         onClose={onClose}
         onLoadPrecheck={onLoadPrecheck}
         onVacateStay={onVacateStay}
+        onInspectDeposit={onInspectDeposit}
         onCheckedOut={onCheckedOut}
       />
     </Modal>
@@ -599,6 +627,9 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     borderRadius: Radii.md,
     borderWidth: LayoutConstants.borderWidth,
+    gap: Spacing.xs,
+  },
+  depositPrecheckWrap: {
     gap: Spacing.xs,
   },
   flexText: {

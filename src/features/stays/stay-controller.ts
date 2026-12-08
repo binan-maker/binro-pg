@@ -174,7 +174,15 @@ export function createStayController(
       const domains: readonly PropertyInvalidationDomain[] =
         meta.operation === 'update_notes'
           ? ['tenants', 'stays']
-          : ['structure', 'tenants', 'stays', 'agreements', 'payments', 'home'];
+          : [
+              'structure',
+              'tenants',
+              'stays',
+              'agreements',
+              'payments',
+              'deposits',
+              'home',
+            ];
       options.invalidationBus.publish({
         propertyId,
         userId,

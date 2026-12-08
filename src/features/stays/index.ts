@@ -94,3 +94,13 @@ export {
   StayCheckoutModal,
   type StayCheckoutModalProps,
 } from './components/StayCheckoutModal';
+export {
+  resolvePostTransferAgreementGuidance,
+  type PostTransferAgreementGuidance,
+  type PostTransferAgreementGuidanceStatus,
+} from './post-transfer-guidance';
+export {
+  resolvePostTransferAgreementGuidance,
+  type PostTransferAgreementGuidance,
+  type PostTransferAgreementGuidanceStatus,
+} from './post-transfer-guidance';

@@ -206,7 +206,15 @@ export type AppRouteIdentifier =
   | '/payments/record'
   | '/payments/[paymentId]'
   | '/payments/replace/[paymentId]'
+  | '/deposits'
+  | '/deposits/create'
+  | '/deposits/[depositId]'
   | '/reports'
+  | '/reports/monthly-collection'
+  | '/reports/pending-rent'
+  | '/reports/occupancy'
+  | '/reports/active-tenants'
+  | '/reports/security-deposits'
   | '/reports/audit'
   | '/staff'
   | '/settings'
@@ -264,6 +272,7 @@ export function evaluateRouteNavigation(
     case '/staff':
     case '/payments/record':
     case '/payments/replace/[paymentId]':
+    case '/deposits/create':
     case '/reports/audit':
       if (!guards.canAccessApp) {
         return { allowed: false, redirectTo: guards.appRedirectTo };
@@ -283,6 +292,14 @@ export function evaluateRouteNavigation(
     case '/stays/transfer':
     case '/payments':
     case '/payments/[paymentId]':
+    case '/deposits':
+    case '/deposits/[depositId]':
+    case '/reports':
+    case '/reports/monthly-collection':
+    case '/reports/pending-rent':
+    case '/reports/occupancy':
+    case '/reports/active-tenants':
+    case '/reports/security-deposits':
       if (!guards.canAccessApp) {
         return { allowed: false, redirectTo: guards.appRedirectTo };
       }
@@ -290,7 +307,6 @@ export function evaluateRouteNavigation(
         return { allowed: false, redirectTo: guards.wardenRedirectTo };
       }
       return { allowed: true, redirectTo: null };
-    case '/reports':
     case '/settings':
     case '/rent-preview':
       return {

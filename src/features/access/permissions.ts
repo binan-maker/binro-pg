@@ -16,6 +16,8 @@ export const NO_ACCESS_PERMISSIONS: AccessPermissions = Object.freeze({
   canManageTenants: false,
   canViewPayments: false,
   canManagePayments: false,
+  canViewDeposits: false,
+  canManageDeposits: false,
   canManageRentAgreements: false,
   canViewReports: false,
   canViewAuditReports: false,
@@ -55,6 +57,8 @@ export function resolveAccessPermissions(
       canManageTenants: true,
       canViewPayments: true,
       canManagePayments: true,
+      canViewDeposits: true,
+      canManageDeposits: true,
       canManageRentAgreements: true,
       canViewReports: true,
       canViewAuditReports: true,
@@ -65,7 +69,7 @@ export function resolveAccessPermissions(
   // - Inventory (buildings/floors/rooms/beds), staff/invitations, rent agreements,
   //   financial mutations, and financial_audit_logs remain owner-only.
   // - Wardens have active tenant/stay management and read-only visibility on
-  //   rooms, rent schedules, payments, and operational reports.
+  //   rooms, rent schedules, payments, deposits, and operational reports.
   return {
     role: 'warden',
     hasPropertyAccess: true,
@@ -78,6 +82,8 @@ export function resolveAccessPermissions(
     canManageTenants: true,
     canViewPayments: true,
     canManagePayments: false,
+    canViewDeposits: true,
+    canManageDeposits: false,
     canManageRentAgreements: false,
     canViewReports: true,
     canViewAuditReports: false,

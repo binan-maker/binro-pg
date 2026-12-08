@@ -2,6 +2,8 @@ import Stack from 'expo-router/stack';
 
 import { useRouteGuards } from '@/features/access';
 import { AgreementProvider } from '@/features/agreements';
+import { DepositProvider } from '@/features/deposits';
+import { HomeProvider } from '@/features/home';
 import { PaymentProvider } from '@/features/payments';
 import { StayProvider } from '@/features/stays';
 import { StructureProvider } from '@/features/structure';
@@ -16,32 +18,39 @@ export default function AppGroupLayout() {
         <StayProvider>
           <AgreementProvider>
             <PaymentProvider>
-              <Stack screenOptions={{ headerShown: false }}>
-                <Stack.Protected
-                  guard={guards.canAccessWardenRoutes}
-                  redirectTo={guards.wardenRedirectTo}>
-                  <Stack.Screen name="(tabs)" />
-                  <Stack.Screen name="structure/building/[buildingId]" />
-                  <Stack.Screen name="structure/floor/[floorId]" />
-                  <Stack.Screen name="structure/room/[roomId]" />
-                  <Stack.Screen name="tenants/[tenantId]" />
-                  <Stack.Screen name="stays/allocate" />
-                  <Stack.Screen name="stays/transfer" />
-                  <Stack.Screen name="payments/[paymentId]" />
-                  <Stack.Screen name="reports/index" />
-                  <Stack.Screen name="settings/index" />
-                  <Stack.Screen name="rent-preview/index" />
-                </Stack.Protected>
+              <DepositProvider>
+                <HomeProvider>
+                  <Stack screenOptions={{ headerShown: false }}>
+                  <Stack.Protected
+                    guard={guards.canAccessWardenRoutes}
+                    redirectTo={guards.wardenRedirectTo}>
+                    <Stack.Screen name="(tabs)" />
+                    <Stack.Screen name="structure/building/[buildingId]" />
+                    <Stack.Screen name="structure/floor/[floorId]" />
+                    <Stack.Screen name="structure/room/[roomId]" />
+                    <Stack.Screen name="tenants/[tenantId]" />
+                    <Stack.Screen name="stays/allocate" />
+                    <Stack.Screen name="stays/transfer" />
+                    <Stack.Screen name="payments/[paymentId]" />
+                    <Stack.Screen name="deposits/index" />
+                    <Stack.Screen name="deposits/[depositId]" />
+                    <Stack.Screen name="reports/index" />
+                    <Stack.Screen name="settings/index" />
+                    <Stack.Screen name="rent-preview/index" />
+                  </Stack.Protected>
 
-                <Stack.Protected
-                  guard={guards.canAccessOwnerRoutes}
-                  redirectTo={guards.ownerRedirectTo}>
-                  <Stack.Screen name="staff/index" />
-                  <Stack.Screen name="payments/record" />
-                  <Stack.Screen name="payments/replace/[paymentId]" />
-                  <Stack.Screen name="reports/audit" />
-                </Stack.Protected>
-              </Stack>
+                  <Stack.Protected
+                    guard={guards.canAccessOwnerRoutes}
+                    redirectTo={guards.ownerRedirectTo}>
+                    <Stack.Screen name="staff/index" />
+                    <Stack.Screen name="payments/record" />
+                    <Stack.Screen name="payments/replace/[paymentId]" />
+                    <Stack.Screen name="deposits/create" />
+                    <Stack.Screen name="reports/audit" />
+                  </Stack.Protected>
+                  </Stack>
+                </HomeProvider>
+              </DepositProvider>
             </PaymentProvider>
           </AgreementProvider>
         </StayProvider>

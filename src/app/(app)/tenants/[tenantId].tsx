@@ -21,6 +21,7 @@ import {
   StayRentAgreementSection,
   useAgreements,
 } from '@/features/agreements';
+import { StayDepositSection, useDeposits } from '@/features/deposits';
 import {
   StayPaymentsSection,
   advanceFocusRecoveryOnFocus,
@@ -29,6 +30,7 @@ import {
 import {
   StayCheckoutModal,
   StayNotesModal,
+  normalizeRouteUuidParam,
   useStays,
 } from '@/features/stays';
 import {
@@ -46,16 +48,23 @@ import { useTheme } from '@/hooks/use-theme';
 import {
   APP_ROUTES,
   buildAllocateStayRoute,
+  buildDepositDetailRoute,
   buildTransferStayRoute,
 } from '@/types/navigation';
 import { formatIndianDate, formatIsoDateToIndian } from '@/utils/format';
 
 export default function TenantDetailScreen() {
   const { colors } = useTheme();
-  const params = useLocalSearchParams<{ tenantId?: string | string[] }>();
+  const params = useLocalSearchParams<{
+    tenantId?: string | string[];
+    openAgreementSetupForStayId?: string | string[];
+  }>();
   const tenantId = Array.isArray(params.tenantId)
     ? params.tenantId[0] ?? ''
     : params.tenantId ?? '';
+  const setupStayParam = normalizeRouteUuidParam(
+    params.openAgreementSetupForStayId
+  );
 
   const { activeProperty } = useAccess();
   const permissions = usePermissions();
@@ -84,6 +93,7 @@ export default function TenantDetailScreen() {
     clearTenantAgreements,
   } = useAgreements();
   const { refreshStayPayments, clearStayPayments } = usePayments();
+  const { refreshStayDeposit, clearStayDeposit } = useDeposits();
 
   const [formConfig, setFormConfig] = useState<TenantFormModalConfig | null>(
     null
@@ -95,6 +105,9 @@ export default function TenantDetailScreen() {
   const [isCheckoutModalVisible, setIsCheckoutModalVisible] = useState(false);
   const [stayNotice, setStayNotice] = useState<string | null>(null);
   const [paymentFocusNonce, setPaymentFocusNonce] = useState(0);
+  const [selectedStayIdForSections, setSelectedStayIdForSections] = useState<
+    string | null
+  >(null);
   const selectedPaymentStayIdRef = useRef<string | null>(null);
   const wasBlurredRef = useRef(false);
 
@@ -115,6 +128,7 @@ export default function TenantDetailScreen() {
       clearTenantDetail();
       clearTenantAgreements();
       clearStayPayments();
+      clearStayDeposit();
     };
   }, [
     hasAccess,
@@ -125,6 +139,7 @@ export default function TenantDetailScreen() {
     loadTenantAgreements,
     clearTenantAgreements,
     clearStayPayments,
+    clearStayDeposit,
   ]);
 
   useFocusEffect(
@@ -168,6 +183,7 @@ export default function TenantDetailScreen() {
   const handleSelectedPaymentStayChange = useCallback(
     (stayId: string | null) => {
       selectedPaymentStayIdRef.current = stayId;
+      setSelectedStayIdForSections(stayId);
     },
     []
   );
@@ -188,6 +204,7 @@ export default function TenantDetailScreen() {
     } else {
       void refreshStayPayments();
     }
+    void refreshStayDeposit();
   }, [
     detail.activeStay?.id,
     detail.stays,
@@ -195,6 +212,7 @@ export default function TenantDetailScreen() {
     refreshTenantDetail,
     refreshTenantAgreements,
     refreshStayPayments,
+    refreshStayDeposit,
   ]);
 
   const handleBack = () => {
@@ -649,6 +667,9 @@ export default function TenantDetailScreen() {
             activeStay={detail.activeStay}
             stayStatus={detail.stayStatus}
             canManageRentAgreements={permissions.canManageRentAgreements}
+            initialAgreementSetupStayId={
+              setupStayParam.valid ? setupStayParam.value : null
+            }
             onRefresh={handleRefreshAll}
           />
 
@@ -666,6 +687,18 @@ export default function TenantDetailScreen() {
               void refreshTenantDetail();
               void refreshTenantAgreements();
             }}
+          />
+
+          <StayDepositSection
+            tenantId={tenant.id}
+            tenantName={tenant.fullName}
+            stays={detail.stays}
+            activeStay={detail.activeStay}
+            selectedStayId={selectedStayIdForSections}
+            stayStatus={detail.stayStatus}
+            canViewDeposits={permissions.canViewDeposits}
+            canManageDeposits={permissions.canManageDeposits}
+            focusNonce={paymentFocusNonce}
           />
         </>
       )}
@@ -727,6 +760,9 @@ export default function TenantDetailScreen() {
         onClose={() => setIsCheckoutModalVisible(false)}
         onLoadPrecheck={loadStayFinancialPrecheck}
         onVacateStay={vacateStay}
+        onInspectDeposit={(depositId) =>
+          router.push(buildDepositDetailRoute(depositId))
+        }
         onCheckedOut={(closedStay, reconciled) => {
           setStayNotice(
             reconciled

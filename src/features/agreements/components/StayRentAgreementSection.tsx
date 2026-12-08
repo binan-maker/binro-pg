@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import {
@@ -25,6 +25,7 @@ import { useTheme } from '@/hooks/use-theme';
 import type { SemanticTone } from '@/types/common';
 import { formatIsoDateToIndian } from '@/utils/format';
 
+import { resolveActivationBillingGuidance } from '../activation-guidance';
 import { useAgreements } from '../agreement-context-core';
 import type { AgreementBundle, PersistedRentAgreement } from '../types';
 import {
@@ -61,6 +62,7 @@ export interface StayRentAgreementSectionProps {
   activeStay: TenantStayRecord | null;
   stayStatus: TenantStayAvailabilityStatus;
   canManageRentAgreements: boolean;
+  initialAgreementSetupStayId?: string | null;
   onRefresh: () => void;
 }
 
@@ -71,6 +73,7 @@ export function StayRentAgreementSection({
   activeStay,
   stayStatus,
   canManageRentAgreements,
+  initialAgreementSetupStayId,
   onRefresh,
 }: StayRentAgreementSectionProps) {
   const { colors } = useTheme();
@@ -98,23 +101,36 @@ export function StayRentAgreementSection({
     null
   );
   const [scheduleBundleId, setScheduleBundleId] = useState<string | null>(null);
+  const [scheduleInitialTab, setScheduleInitialTab] = useState<
+    'saved' | 'preview' | undefined
+  >(undefined);
+  const [pendingBillingGuideAgreementId, setPendingBillingGuideAgreementId] =
+    useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
     action: 'activate' | 'cancel';
     bundle: AgreementBundle;
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const consumedSetupStayIdRef = useRef<string | null>(null);
 
   const isCurrentTenantLoaded = tenantAgreements.tenantId === tenantId;
-  const bundles = isCurrentTenantLoaded ? tenantAgreements.bundles : [];
+  const bundles = useMemo(
+    () => (isCurrentTenantLoaded ? tenantAgreements.bundles : []),
+    [isCurrentTenantLoaded, tenantAgreements.bundles]
+  );
 
   const staysById = new Map<string, TenantStayRecord>();
   for (const s of stays) {
     staysById.set(s.id, s);
   }
 
-  const activeStayAgreements = activeStay
-    ? bundles.filter((b) => b.agreement.stayId === activeStay.id)
-    : [];
+  const activeStayAgreements = useMemo(
+    () =>
+      activeStay
+        ? bundles.filter((b) => b.agreement.stayId === activeStay.id)
+        : [],
+    [activeStay, bundles]
+  );
 
   const activeStayHasLiveOrDraft = activeStayAgreements.some(
     (b) =>
@@ -126,6 +142,49 @@ export function StayRentAgreementSection({
     stayStatus === 'ready' &&
     activeStay !== null &&
     !activeStayHasLiveOrDraft;
+
+  useEffect(() => {
+    const requestedStayId = initialAgreementSetupStayId?.trim() ?? null;
+    if (
+      !requestedStayId ||
+      consumedSetupStayIdRef.current === requestedStayId ||
+      !canCreateForActiveStay ||
+      !activeStay ||
+      activeStay.id !== requestedStayId ||
+      !isCurrentTenantLoaded ||
+      tenantAgreements.loadStatus !== 'ready'
+    ) {
+      return;
+    }
+
+    consumedSetupStayIdRef.current = requestedStayId;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) {
+        return;
+      }
+      clearActionError();
+      setNotice(null);
+      setFormModalConfig({
+        mode: 'create',
+        stay: activeStay,
+        tenantName,
+        existingStayAgreements: activeStayAgreements,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    initialAgreementSetupStayId,
+    canCreateForActiveStay,
+    activeStay,
+    tenantName,
+    activeStayAgreements,
+    isCurrentTenantLoaded,
+    tenantAgreements.loadStatus,
+    clearActionError,
+  ]);
 
   const isTransferredMissingAgreement =
     stayStatus === 'ready' &&
@@ -139,6 +198,18 @@ export function StayRentAgreementSection({
     : null;
   const activeScheduleStay = activeScheduleBundle
     ? staysById.get(activeScheduleBundle.agreement.stayId) ?? null
+    : null;
+
+  const pendingBillingGuideBundle = pendingBillingGuideAgreementId
+    ? bundles.find(
+        (b) => b.agreement.id === pendingBillingGuideAgreementId
+      ) ?? null
+    : null;
+  const pendingBillingGuide = pendingBillingGuideBundle
+    ? resolveActivationBillingGuidance({
+        bundle: pendingBillingGuideBundle,
+        canManageRentAgreements,
+      })
     : null;
 
   const handleConfirmLifecycle = async () => {
@@ -155,11 +226,25 @@ export function StayRentAgreementSection({
       if (res.ok) {
         const agrName =
           res.data.agreement.agreementNumber ?? 'Rent agreement';
-        setNotice(
-          res.reconciled
-            ? `${agrName} activation confirmed after connection recovery.`
-            : `${agrName} activated. You can now generate billing periods.`
-        );
+        const guidance = resolveActivationBillingGuidance({
+          bundle: res.data,
+          canManageRentAgreements,
+        });
+        if (guidance.shouldPromptGeneration) {
+          setPendingBillingGuideAgreementId(res.data.agreement.id);
+          setNotice(
+            res.reconciled
+              ? `${agrName} activation confirmed after connection recovery. Review and generate billing periods next.`
+              : `${agrName} activated. Review the next step below to generate billing periods.`
+          );
+        } else {
+          setPendingBillingGuideAgreementId(null);
+          setNotice(
+            res.reconciled
+              ? `${agrName} activation confirmed after connection recovery.`
+              : `${agrName} activated.`
+          );
+        }
       }
       return;
     }
@@ -167,6 +252,7 @@ export function StayRentAgreementSection({
     const res = await cancelDraftAgreement(target.bundle.agreement.id);
     if (res.ok) {
       const agrName = res.data.agreement.agreementNumber ?? 'Draft agreement';
+      setPendingBillingGuideAgreementId(null);
       setNotice(
         res.reconciled
           ? `${agrName} cancellation confirmed after connection recovery.`
@@ -283,22 +369,85 @@ export function StayRentAgreementSection({
       {isTransferredMissingAgreement ? (
         <SurfaceCard
           style={{
-            ...styles.noticeBanner,
+            ...styles.guidedBanner,
             backgroundColor: colors.warningSurface,
             borderColor: colors.warningBorder,
           }}>
-          <AppIcon name="info" size="sm" color={colors.warning} />
-          <View style={styles.noticeContent}>
-            <AppText variant="label" color="warning">
-              Transferred Stay Has No Rent Agreement Yet
-            </AppText>
-            <AppText variant="caption" color="textSecondary">
-              Bed transfers end the prior agreement cleanly and never auto-clone
-              rent terms onto the new stay.
-              {canManageRentAgreements
-                ? ' Create a new agreement for the current active stay if needed.'
-                : ' Only the property owner can create a new agreement.'}
-            </AppText>
+          <View style={styles.bannerTopRow}>
+            <AppIcon name="info" size="sm" color={colors.warning} />
+            <View style={styles.noticeContent}>
+              <AppText variant="label" color="warning">
+                Transferred Stay Has No Rent Agreement Yet
+              </AppText>
+              <AppText variant="caption" color="textSecondary">
+                Bed transfers end the prior agreement cleanly and never
+                auto-clone rent terms onto the new stay.
+                {canManageRentAgreements
+                  ? ' Create a new agreement for the current active stay if needed.'
+                  : ' Only the property owner can create a new agreement.'}
+              </AppText>
+            </View>
+          </View>
+          {canCreateForActiveStay && activeStay ? (
+            <AppButton
+              label="Create Rent Agreement"
+              size="sm"
+              variant="primary"
+              leadingIcon="add"
+              onPress={() => {
+                clearActionError();
+                setNotice(null);
+                setFormModalConfig({
+                  mode: 'create',
+                  stay: activeStay,
+                  tenantName,
+                  existingStayAgreements: activeStayAgreements,
+                });
+              }}
+            />
+          ) : null}
+        </SurfaceCard>
+      ) : null}
+
+      {pendingBillingGuideBundle &&
+      pendingBillingGuide &&
+      pendingBillingGuide.shouldPromptGeneration ? (
+        <SurfaceCard
+          style={{
+            ...styles.guidedBanner,
+            backgroundColor: colors.infoSurface,
+            borderColor: colors.infoBorder,
+          }}>
+          <View style={styles.bannerTopRow}>
+            <AppIcon name="schedule" size="sm" color={colors.info} />
+            <View style={styles.noticeContent}>
+              <AppText variant="label" color="info">
+                {pendingBillingGuide.title}
+              </AppText>
+              <AppText variant="caption" color="textSecondary">
+                {pendingBillingGuide.description}
+              </AppText>
+            </View>
+          </View>
+          <View style={styles.guidedActionsRow}>
+            <AppButton
+              label="Preview & Generate Periods"
+              size="sm"
+              variant="primary"
+              leadingIcon="payments"
+              onPress={() => {
+                clearActionError();
+                setScheduleInitialTab('preview');
+                setScheduleBundleId(pendingBillingGuideBundle.agreement.id);
+              }}
+              style={styles.actionBtn}
+            />
+            <AppButton
+              label="Not Now"
+              size="sm"
+              variant="outline"
+              onPress={() => setPendingBillingGuideAgreementId(null)}
+            />
           </View>
         </SurfaceCard>
       ) : null}
@@ -485,13 +634,22 @@ export function StayRentAgreementSection({
                   <AppButton
                     label={
                       isActive || agreement.status === 'ended'
-                        ? 'Billing & Schedule'
+                        ? bundle.billingSummary.calculatedPeriodCount === 0 &&
+                          canManageRentAgreements &&
+                          agreement.endDate !== agreement.startDate
+                          ? 'Generate Billing Periods'
+                          : 'Billing & Schedule'
                         : 'Preview Schedule'
                     }
                     size="sm"
                     variant={isActive ? 'primary' : 'outline'}
                     onPress={() => {
                       clearActionError();
+                      setScheduleInitialTab(
+                        bundle.billingSummary.calculatedPeriodCount === 0
+                          ? 'preview'
+                          : 'saved'
+                      );
                       setScheduleBundleId(agreement.id);
                     }}
                     style={styles.actionBtn}
@@ -624,11 +782,18 @@ export function StayRentAgreementSection({
         bundle={activeScheduleBundle}
         stayCheckOutDate={activeScheduleStay?.checkOutDate ?? null}
         canManageRentAgreements={canManageRentAgreements}
-        onClose={() => setScheduleBundleId(null)}
+        initialTab={scheduleInitialTab}
+        onClose={() => {
+          setScheduleBundleId(null);
+          setScheduleInitialTab(undefined);
+        }}
         onPreviewDatabaseSchedule={previewDatabaseSchedule}
         onPreviewLocalSchedule={previewLocalSchedule}
         onGenerateBillingPeriods={generateBillingPeriods}
-        onGenerated={(msg) => setNotice(msg)}
+        onGenerated={(msg) => {
+          setPendingBillingGuideAgreementId(null);
+          setNotice(msg);
+        }}
       />
 
       <ConfirmDialog
@@ -675,6 +840,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.sm,
     padding: Spacing.md,
+  },
+  guidedBanner: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+  },
+  bannerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.sm,
+  },
+  guidedActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
   },
   noticeContent: {
     flex: 1,

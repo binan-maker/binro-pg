@@ -38,6 +38,8 @@ export interface AccessPermissions {
   canManageTenants: boolean;
   canViewPayments: boolean;
   canManagePayments: boolean;
+  canViewDeposits: boolean;
+  canManageDeposits: boolean;
   canManageRentAgreements: boolean;
   canViewReports: boolean;
   canViewAuditReports: boolean;

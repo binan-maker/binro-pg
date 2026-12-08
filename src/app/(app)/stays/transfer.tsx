@@ -28,6 +28,7 @@ import {
   getTodayIndianIsoDate,
   normalizeRouteUuidParam,
   normalizeStayNotes,
+  resolvePostTransferAgreementGuidance,
   resolveStayResultForActiveProperty,
   useStays,
   validateTransferInput,
@@ -97,6 +98,8 @@ export default function TransferStayScreen() {
     targetBedOption: AvailableBedOption;
     reconciled: boolean;
   } | null>(null);
+  const [newStayPrecheck, setNewStayPrecheck] =
+    useState<StayFinancialPrecheck | null>(null);
 
   const activePropertyId = activeProperty?.id ?? null;
   const hasAccess = Boolean(activeProperty && permissions.hasPropertyAccess);
@@ -157,9 +160,26 @@ export default function TransferStayScreen() {
   useEffect(() => {
     activePropertyIdRef.current = activePropertyId;
     return () => {
+      setNewStayPrecheck(null);
+    };
+  }, [activePropertyId]);
+
+  useEffect(() => {
+    return () => {
       setTransferredResult(null);
     };
   }, [activePropertyId]);
+
+  const checkNewStayAgreementStatus = useCallback(
+    async (newStayId: string, propertyId: string) => {
+      setNewStayPrecheck(null);
+      const checked = await loadStayFinancialPrecheck(newStayId);
+      if (activePropertyIdRef.current === propertyId) {
+        setNewStayPrecheck(checked);
+      }
+    },
+    [loadStayFinancialPrecheck]
+  );
 
   const currentBedLocationLabel = useMemo(() => {
     if (!currentStay) {
@@ -348,6 +368,10 @@ export default function TransferStayScreen() {
           targetBedOption: selectedTargetBed,
           reconciled: Boolean(result.reconciled),
         });
+        void checkNewStayAgreementStatus(
+          result.data.id,
+          result.data.propertyId
+        );
       }
     } finally {
       submitGuardRef.current = false;
@@ -431,6 +455,14 @@ export default function TransferStayScreen() {
     activePropertyId
   );
 
+  const postTransferGuidance = visibleTransferredResult
+    ? resolvePostTransferAgreementGuidance({
+        newStay: visibleTransferredResult.newStay,
+        precheck: newStayPrecheck,
+        canManageRentAgreements: permissions.canManageRentAgreements,
+      })
+    : null;
+
   return (
     <ScreenContainer
       refreshControl={
@@ -503,10 +535,91 @@ export default function TransferStayScreen() {
             </AppText>
           </View>
 
+          {postTransferGuidance ? (
+            <View
+              style={[
+                styles.guidanceBox,
+                {
+                  backgroundColor:
+                    postTransferGuidance.status === 'already_linked'
+                      ? colors.successSurface
+                      : postTransferGuidance.status === 'unavailable'
+                        ? colors.warningSurface
+                        : colors.infoSurface,
+                  borderColor:
+                    postTransferGuidance.status === 'already_linked'
+                      ? colors.successBorder
+                      : postTransferGuidance.status === 'unavailable'
+                        ? colors.warningBorder
+                        : colors.infoBorder,
+                },
+              ]}>
+              <View style={styles.itemHeader}>
+                <AppText variant="label" color="textPrimary" style={styles.flexText}>
+                  {postTransferGuidance.title}
+                </AppText>
+                <StatusBadge
+                  label={postTransferGuidance.badgeLabel}
+                  tone={
+                    postTransferGuidance.status === 'already_linked'
+                      ? 'success'
+                      : postTransferGuidance.status === 'unavailable'
+                        ? 'warning'
+                        : 'info'
+                  }
+                />
+              </View>
+              <AppText variant="caption" color="textSecondary">
+                {postTransferGuidance.description}
+              </AppText>
+            </View>
+          ) : null}
+
           <View style={styles.successActions}>
+            {postTransferGuidance?.canShowCreateAgreementCta ? (
+              <AppButton
+                label="Set Up Rent Agreement"
+                variant="primary"
+                leadingIcon="add"
+                fullWidth
+                onPress={() =>
+                  router.replace(
+                    buildTenantDetailRoute(
+                      visibleTransferredResult.newStay.tenantId,
+                      {
+                        openAgreementSetupForStayId:
+                          visibleTransferredResult.newStay.id,
+                      }
+                    )
+                  )
+                }
+              />
+            ) : null}
+            {postTransferGuidance?.status === 'unavailable' ? (
+              <AppButton
+                label="Retry Agreement Check"
+                variant="outline"
+                leadingIcon="refresh"
+                fullWidth
+                onPress={() => {
+                  void checkNewStayAgreementStatus(
+                    visibleTransferredResult.newStay.id,
+                    visibleTransferredResult.newStay.propertyId
+                  );
+                }}
+              />
+            ) : null}
             <AppButton
-              label="View Tenant Profile"
-              variant="primary"
+              label={
+                postTransferGuidance?.canShowCreateAgreementCta
+                  ? 'Skip for Now · View Tenant Profile'
+                  : 'View Tenant Profile'
+              }
+              variant={
+                postTransferGuidance?.canShowCreateAgreementCta
+                  ? 'outline'
+                  : 'primary'
+              }
               fullWidth
               onPress={() =>
                 router.replace(
@@ -931,5 +1044,12 @@ const styles = StyleSheet.create({
     width: '100%',
     gap: Spacing.sm,
     marginTop: Spacing.xs,
+  },
+  guidanceBox: {
+    width: '100%',
+    padding: Spacing.md,
+    borderRadius: Radii.md,
+    borderWidth: LayoutConstants.borderWidth,
+    gap: Spacing.xs,
   },
 });
