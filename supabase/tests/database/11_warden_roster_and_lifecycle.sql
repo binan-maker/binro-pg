@@ -280,15 +280,15 @@ VALUES
   ('c5100000-0000-0000-0000-000000000002', 'c5000000-0000-0000-0000-000000000002', 'Beta Hostel', 'Pune', 'active'),
   ('c5100000-0000-0000-0000-000000000003', 'c5000000-0000-0000-0000-000000000001', 'Archived PG', 'Mysuru', 'archived');
 
-INSERT INTO public.buildings (id, property_id, name)
+INSERT INTO public.buildings (id, property_id, name, created_by)
 VALUES
-  ('c5200000-0000-0000-0000-000000000001', 'c5100000-0000-0000-0000-000000000001', 'Block A'),
-  ('c5200000-0000-0000-0000-000000000002', 'c5100000-0000-0000-0000-000000000002', 'Block B');
+  ('c5200000-0000-0000-0000-000000000001', 'c5100000-0000-0000-0000-000000000001', 'Block A', 'c5000000-0000-0000-0000-000000000001'),
+  ('c5200000-0000-0000-0000-000000000002', 'c5100000-0000-0000-0000-000000000002', 'Block B', 'c5000000-0000-0000-0000-000000000002');
 
 -- Tenant row in Property A (must NEVER appear in warden roster)
-INSERT INTO public.tenants (id, property_id, full_name, phone_e164, status)
+INSERT INTO public.tenants (id, property_id, full_name, phone_e164, status, created_by)
 VALUES
-  ('c5300000-0000-0000-0000-000000000001', 'c5100000-0000-0000-0000-000000000001', 'Tenant One', '+919822200001', 'active');
+  ('c5300000-0000-0000-0000-000000000001', 'c5100000-0000-0000-0000-000000000001', 'Tenant One', '+919822200001', 'active', 'c5000000-0000-0000-0000-000000000001');
 
 INSERT INTO public.property_members (id, property_id, user_id, role, status, invited_by)
 VALUES
@@ -842,7 +842,7 @@ SELECT results_eq(
   $$SELECT action || ':' || previous_status || '->' || new_status
     FROM app_private.property_member_audit_logs
     WHERE property_member_id = 'c5400000-0000-0000-0000-000000000001'
-    ORDER BY created_at ASC, id ASC$$,
+    ORDER BY created_at ASC, cmin::text::bigint ASC, id ASC$$,
   $$VALUES
     ('suspended:active->suspended'::text),
     ('reactivated:suspended->active'::text),
