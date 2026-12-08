@@ -111,7 +111,11 @@ type ExpectedPublicFunctions =
   | 'create_warden_invitation'
   | 'list_property_warden_invitations'
   | 'revoke_warden_invitation'
-  | 'accept_warden_invitation';
+  | 'accept_warden_invitation'
+  | 'list_property_warden_roster'
+  | 'suspend_warden_membership'
+  | 'reactivate_warden_membership'
+  | 'revoke_warden_membership';
 
 type _All22FunctionsPresent = Assert<
   Exact<PublicFunctionName, ExpectedPublicFunctions>

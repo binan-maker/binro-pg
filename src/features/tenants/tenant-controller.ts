@@ -1,3 +1,5 @@
+import type { PropertyInvalidationBus } from '@/features/access/property-invalidation';
+
 import { classifyAndMapTenantError } from './errors';
 import {
   DEFAULT_TENANT_PAGE_SIZE,
@@ -33,6 +35,7 @@ export interface TenantAccessSyncInput {
 export interface TenantControllerOptions {
   resolveClient: () => TenantClientResolverResult;
   pageSize?: number;
+  invalidationBus?: PropertyInvalidationBus;
 }
 
 export interface TenantController {
@@ -878,6 +881,15 @@ export function createTenantController(
         actionError: null,
       });
 
+      options.invalidationBus?.publish({
+        propertyId: pre.propertyId,
+        userId: pre.userId,
+        source: 'tenants',
+        domains: ['tenants', 'home'],
+        reason: 'confirmed',
+        mutationKey: params.mutationKey,
+      });
+
       if (params.onCommitted) {
         await params.onCommitted(outcome.data, {
           propertyId: pre.propertyId,
@@ -1139,6 +1151,14 @@ export function createTenantController(
             operation
           );
           return { ok: false, error: mapped.message, category: mapped.category };
+        }
+
+        if (data.property_id !== propertyId) {
+          return {
+            ok: false,
+            error: 'Tenant does not belong to the active property.',
+            category: 'relationship',
+          };
         }
 
         return { ok: true, data: mapTenantRow(data) };

@@ -1,0 +1,5 @@
+{
+  "name": "BinRo PG",
+  "description": "Indian PG and hostel operations ledger for managing buildings, rooms, beds, resident stays, monthly/daily prorated rent agreements, FIFO rent payments, security deposits, staff invitations, CSV reports, and IST financial audit history.",
+  "requestFramePermissions": []
+}

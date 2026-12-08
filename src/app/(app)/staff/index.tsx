@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, StyleSheet, View } from 'react-native';
 
 import { ScreenContainer, ScreenHeader } from '@/components/layout';
@@ -14,6 +15,7 @@ import {
   SectionHeader,
   StatusBadge,
   SurfaceCard,
+  type AppIconName,
 } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { PropertySwitcherCard, useAccess, usePermissions } from '@/features/access';
@@ -21,20 +23,29 @@ import { formatIndianPhoneDisplay, useAuth } from '@/features/auth';
 import {
   INVITATION_EXPIRY_DEFAULT_HOURS,
   INVITATION_EXPIRY_PRESETS,
+  WARDEN_ROSTER_DEFAULT_LIMIT,
   type OwnerInvitationsSnapshot,
+  type OwnerStaffSnapshot,
   type ShareableInvitationSummary,
   type WardenInvitationDisplayStatus,
   type WardenInvitationRecord,
+  type WardenLifecycleAction,
+  type WardenRosterMember,
   createOwnerInvitationsController,
+  createOwnerStaffController,
   formatInvitationDateTime,
+  getAllowedWardenLifecycleActions,
   resolveSingletonInvitationClient,
+  resolveSingletonStaffRosterClient,
+  resolveWardenDisplayName,
   shareWardenInvitationMessage,
   validateCreateInvitationInput,
 } from '@/features/invitations';
 import { useTheme } from '@/hooks/use-theme';
+import type { PropertyMemberStatus } from '@/lib/supabase';
 import type { SemanticTone } from '@/types/common';
 
-const STATUS_BADGE_MAP: Record<
+const INVITATION_STATUS_BADGE_MAP: Record<
   WardenInvitationDisplayStatus,
   { label: string; tone: SemanticTone }
 > = {
@@ -43,6 +54,70 @@ const STATUS_BADGE_MAP: Record<
   revoked: { label: 'Revoked', tone: 'error' },
   expired: { label: 'Expired', tone: 'neutral' },
 };
+
+const ROSTER_STATUS_BADGE_MAP: Record<
+  PropertyMemberStatus,
+  { label: string; tone: SemanticTone }
+> = {
+  active: { label: 'Active', tone: 'success' },
+  suspended: { label: 'Suspended', tone: 'warning' },
+  invited: { label: 'Invited', tone: 'info' },
+  revoked: { label: 'Revoked', tone: 'error' },
+};
+
+interface PendingLifecycleConfirmation {
+  member: WardenRosterMember;
+  action: WardenLifecycleAction;
+}
+
+function buildLifecycleDialogCopy(
+  target: PendingLifecycleConfirmation,
+  propertyName: string
+): {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  cancelLabel: string;
+  destructive: boolean;
+  icon: AppIconName;
+} {
+  const displayName = resolveWardenDisplayName(target.member.fullName);
+  const contactText = target.member.phoneE164
+    ? ` (${formatIndianPhoneDisplay(target.member.phoneE164)})`
+    : '';
+  const identity = `${displayName}${contactText}`;
+
+  if (target.action === 'suspend') {
+    return {
+      title: 'Suspend Warden Access?',
+      message: `${identity} will immediately lose access to ${propertyName}. You can reactivate their access later. Any access they hold on other properties will not be affected.`,
+      confirmLabel: 'Suspend Warden',
+      cancelLabel: 'Keep Active',
+      destructive: true,
+      icon: 'warning',
+    };
+  }
+
+  if (target.action === 'reactivate') {
+    return {
+      title: 'Reactivate Warden Access?',
+      message: `${identity} will immediately regain warden access to ${propertyName}.`,
+      confirmLabel: 'Reactivate Warden',
+      cancelLabel: 'Keep Suspended',
+      destructive: false,
+      icon: 'shield',
+    };
+  }
+
+  return {
+    title: 'Revoke Warden Access Permanently?',
+    message: `This will permanently revoke access for ${identity} on ${propertyName}. Revoked access cannot be reactivated, and re-inviting this account is blocked while a historical membership exists. Other properties are unaffected.`,
+    confirmLabel: 'Revoke Permanently',
+    cancelLabel: 'Cancel',
+    destructive: true,
+    icon: 'warning',
+  };
+}
 
 export default function StaffScreen() {
   const { colors } = useTheme();
@@ -67,6 +142,15 @@ export default function StaffScreen() {
     controller.getSnapshot()
   );
 
+  const [staffController] = useState(() =>
+    createOwnerStaffController({
+      resolveClient: resolveSingletonStaffRosterClient,
+    })
+  );
+  const [staffSnapshot, setStaffSnapshot] = useState<OwnerStaffSnapshot>(() =>
+    staffController.getSnapshot()
+  );
+
   const [phoneInput, setPhoneInput] = useState('');
   const [selectedPresetHours, setSelectedPresetHours] = useState<number | 'custom'>(
     INVITATION_EXPIRY_DEFAULT_HOURS
@@ -78,8 +162,12 @@ export default function StaffScreen() {
   const [isRefreshingPull, setIsRefreshingPull] = useState(false);
   const [confirmRevokeTarget, setConfirmRevokeTarget] =
     useState<WardenInvitationRecord | null>(null);
+  const [confirmLifecycleTarget, setConfirmLifecycleTarget] =
+    useState<PendingLifecycleConfirmation | null>(null);
 
   const actionBusyRef = useRef(false);
+  const staffActionBusyRef = useRef(false);
+  const wasBlurredRef = useRef(false);
 
   useEffect(() => {
     const unsubscribe = controller.subscribe((next) => {
@@ -91,32 +179,79 @@ export default function StaffScreen() {
     };
   }, [controller]);
 
-  const canManageInvitesForActiveProperty =
+  useEffect(() => {
+    const unsubscribe = staffController.subscribe((next) => {
+      setStaffSnapshot(next);
+    });
+    return () => {
+      unsubscribe();
+      staffController.dispose();
+    };
+  }, [staffController]);
+
+  const canManageStaffForActiveProperty =
     !isAuthLoading &&
     isAuthenticated &&
     Boolean(user?.id) &&
     accessStatus === 'owner' &&
+    permissions.canManageStaff &&
     permissions.canManageInvitations &&
     activeProperty?.role === 'owner' &&
     activeProperty.status === 'active';
 
-  const ownerPropertyId = canManageInvitesForActiveProperty
+  const ownerUserId = canManageStaffForActiveProperty ? (user?.id ?? null) : null;
+  const ownerPropertyId = canManageStaffForActiveProperty
     ? activeProperty.id
     : null;
-  const ownerPropertyName = canManageInvitesForActiveProperty
+  const ownerPropertyName = canManageStaffForActiveProperty
     ? activeProperty.name
     : null;
 
   useEffect(() => {
-    if (ownerPropertyId) {
+    if (ownerPropertyId && ownerUserId) {
       controller.setProperty(ownerPropertyId, ownerPropertyName);
+      staffController.setContext(ownerPropertyId, ownerUserId);
     } else {
       controller.setProperty(null, null);
+      staffController.setContext(null, null);
     }
-  }, [controller, ownerPropertyId, ownerPropertyName]);
+  }, [
+    controller,
+    staffController,
+    ownerPropertyId,
+    ownerPropertyName,
+    ownerUserId,
+  ]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (wasBlurredRef.current && ownerPropertyId && ownerUserId) {
+        wasBlurredRef.current = false;
+        void Promise.all([
+          staffController.refreshRoster(),
+          controller.refreshInvitations(),
+        ]);
+      }
+      return () => {
+        wasBlurredRef.current = true;
+      };
+    }, [controller, staffController, ownerPropertyId, ownerUserId])
+  );
+
+  const activeConfirmRevokeTarget =
+    ownerPropertyId && confirmRevokeTarget?.propertyId === ownerPropertyId
+      ? confirmRevokeTarget
+      : null;
+  const activeConfirmLifecycleTarget =
+    ownerPropertyId &&
+    confirmLifecycleTarget?.member.propertyId === ownerPropertyId
+      ? confirmLifecycleTarget
+      : null;
 
   const effectiveHoursValue: number | string =
     selectedPresetHours === 'custom' ? customHoursInput : selectedPresetHours;
+
+  const isAnyStaffMutationBusy = staffSnapshot.mutatingMembershipId !== null;
 
   const handleCreateInvitation = async () => {
     if (actionBusyRef.current || snapshot.isCreating || snapshot.revokingInvitationId) {
@@ -171,12 +306,15 @@ export default function StaffScreen() {
     }
   };
 
-  const handleRefresh = async (fromPull = false) => {
+  const handleRefreshAll = async (fromPull = false) => {
     if (fromPull) {
       setIsRefreshingPull(true);
     }
     try {
-      await controller.refreshInvitations();
+      await Promise.all([
+        staffController.refreshRoster(),
+        controller.refreshInvitations(),
+      ]);
     } finally {
       if (fromPull) {
         setIsRefreshingPull(false);
@@ -184,8 +322,16 @@ export default function StaffScreen() {
     }
   };
 
-  const handleConfirmRevoke = async () => {
-    const target = confirmRevokeTarget;
+  const handleRefreshRosterOnly = async () => {
+    await staffController.refreshRoster();
+  };
+
+  const handleRefreshInvitationsOnly = async () => {
+    await controller.refreshInvitations();
+  };
+
+  const handleConfirmRevokeInvitation = async () => {
+    const target = activeConfirmRevokeTarget;
     if (!target || actionBusyRef.current || snapshot.revokingInvitationId) {
       return;
     }
@@ -200,7 +346,33 @@ export default function StaffScreen() {
     }
   };
 
-  if (!canManageInvitesForActiveProperty || !activeProperty) {
+  const handleConfirmLifecycleAction = async () => {
+    const target = activeConfirmLifecycleTarget;
+    if (
+      !target ||
+      staffActionBusyRef.current ||
+      staffSnapshot.mutatingMembershipId !== null
+    ) {
+      return;
+    }
+
+    setConfirmLifecycleTarget(null);
+    staffActionBusyRef.current = true;
+    staffController.clearFeedback();
+    try {
+      if (target.action === 'suspend') {
+        await staffController.suspendWarden(target.member.membershipId);
+      } else if (target.action === 'reactivate') {
+        await staffController.reactivateWarden(target.member.membershipId);
+      } else {
+        await staffController.revokeWarden(target.member.membershipId);
+      }
+    } finally {
+      staffActionBusyRef.current = false;
+    }
+  };
+
+  if (!canManageStaffForActiveProperty || !activeProperty) {
     return (
       <ScreenContainer
         header={
@@ -221,13 +393,51 @@ export default function StaffScreen() {
   const activeErrorBanner =
     !phoneError && !expiryError ? snapshot.actionError : null;
 
+  const lifecycleDialogCopy = activeConfirmLifecycleTarget
+    ? buildLifecycleDialogCopy(activeConfirmLifecycleTarget, activeProperty.name)
+    : null;
+
+  const feedbackStyle = staffSnapshot.feedback
+    ? staffSnapshot.feedback.tone === 'success'
+      ? {
+          backgroundColor: colors.successSurface,
+          borderColor: colors.successBorder,
+          iconColor: colors.success,
+          iconName: 'check' as const,
+          textColor: 'success' as const,
+        }
+      : staffSnapshot.feedback.tone === 'warning'
+        ? {
+            backgroundColor: colors.warningSurface,
+            borderColor: colors.warningBorder,
+            iconColor: colors.warning,
+            iconName: 'warning' as const,
+            textColor: 'warning' as const,
+          }
+        : staffSnapshot.feedback.tone === 'info'
+          ? {
+              backgroundColor: colors.infoSurface,
+              borderColor: colors.infoBorder,
+              iconColor: colors.info,
+              iconName: 'info' as const,
+              textColor: 'info' as const,
+            }
+          : {
+              backgroundColor: colors.errorSurface,
+              borderColor: colors.errorBorder,
+              iconColor: colors.error,
+              iconName: 'error' as const,
+              textColor: 'error' as const,
+            }
+    : null;
+
   return (
     <ScreenContainer
       refreshControl={
         <RefreshControl
           refreshing={isRefreshingPull}
           onRefresh={() => {
-            void handleRefresh(true);
+            void handleRefreshAll(true);
           }}
           tintColor={colors.primary}
           colors={[colors.primary]}
@@ -242,6 +452,7 @@ export default function StaffScreen() {
         />
       }>
       {hasMultipleProperties ? <PropertySwitcherCard compact /> : null}
+
       {snapshot.recentShareable ? (
         <SurfaceCard
           style={{
@@ -298,6 +509,289 @@ export default function StaffScreen() {
           </View>
         </SurfaceCard>
       ) : null}
+
+      <SectionHeader
+        title="Warden Roster"
+        subtitle="Manage staff access for this property"
+        actionLabel={staffSnapshot.loadStatus === 'loading' ? 'Refreshing...' : 'Refresh'}
+        onActionPress={() => {
+          if (staffSnapshot.loadStatus !== 'loading') {
+            void handleRefreshRosterOnly();
+          }
+        }}
+      />
+
+      {staffSnapshot.counts.total > 0 ? (
+        <View style={styles.summaryRow}>
+          <StatusBadge
+            label={`${staffSnapshot.counts.active} Active`}
+            tone="success"
+          />
+          {staffSnapshot.counts.suspended > 0 ? (
+            <StatusBadge
+              label={`${staffSnapshot.counts.suspended} Suspended`}
+              tone="warning"
+            />
+          ) : null}
+          {staffSnapshot.counts.invited > 0 ? (
+            <StatusBadge
+              label={`${staffSnapshot.counts.invited} Invited`}
+              tone="info"
+            />
+          ) : null}
+          {staffSnapshot.counts.revoked > 0 ? (
+            <StatusBadge
+              label={`${staffSnapshot.counts.revoked} Revoked`}
+              tone="error"
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      {staffSnapshot.feedback && feedbackStyle ? (
+        <View
+          style={[
+            styles.feedbackBanner,
+            {
+              backgroundColor: feedbackStyle.backgroundColor,
+              borderColor: feedbackStyle.borderColor,
+            },
+          ]}>
+          <View style={styles.feedbackTopRow}>
+            <AppIcon
+              name={feedbackStyle.iconName}
+              size="sm"
+              color={feedbackStyle.iconColor}
+            />
+            <AppText
+              variant="caption"
+              color={feedbackStyle.textColor}
+              style={styles.bannerText}>
+              {staffSnapshot.feedback.message}
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss message"
+              hitSlop={8}
+              onPress={() => staffController.clearFeedback()}>
+              <AppIcon
+                name="close"
+                size="sm"
+                color={feedbackStyle.iconColor}
+              />
+            </Pressable>
+          </View>
+          {staffSnapshot.feedback.isAmbiguous ? (
+            <AppButton
+              label="Refresh Roster to Verify"
+              variant="outline"
+              size="sm"
+              leadingIcon="refresh"
+              disabled={staffSnapshot.loadStatus === 'loading'}
+              onPress={() => {
+                void handleRefreshRosterOnly();
+              }}
+            />
+          ) : null}
+        </View>
+      ) : null}
+
+      {staffSnapshot.loadStatus === 'loading' &&
+      staffSnapshot.members.length === 0 ? (
+        <LoadingState
+          title="Loading warden roster..."
+          description="Fetching assigned wardens for your PG property."
+        />
+      ) : staffSnapshot.loadStatus === 'error' &&
+        staffSnapshot.members.length === 0 ? (
+        <ErrorState
+          title="Could not load warden roster"
+          message={
+            staffSnapshot.loadError ??
+            'Unable to load wardens for this property right now. Please try again.'
+          }
+          retryLabel="Retry"
+          onRetry={() => {
+            void handleRefreshRosterOnly();
+          }}
+        />
+      ) : staffSnapshot.members.length === 0 ? (
+        <EmptyState
+          icon="staff"
+          title="No wardens assigned yet"
+          description="Send a warden invitation below. Once accepted, the warden will appear here so you can manage their access."
+        />
+      ) : (
+        <View style={styles.listStack}>
+          {staffSnapshot.loadError ? (
+            <View
+              style={[
+                styles.errorBanner,
+                {
+                  backgroundColor: colors.errorSurface,
+                  borderColor: colors.errorBorder,
+                },
+              ]}>
+              <AppIcon name="error" size="sm" color={colors.error} />
+              <AppText variant="caption" color="error" style={styles.bannerText}>
+                {staffSnapshot.loadError}
+              </AppText>
+            </View>
+          ) : null}
+
+          {staffSnapshot.members.map((member) => {
+            const badge = ROSTER_STATUS_BADGE_MAP[member.status];
+            const displayName = resolveWardenDisplayName(member.fullName);
+            const phoneDisplay = member.phoneE164
+              ? formatIndianPhoneDisplay(member.phoneE164)
+              : 'Phone unavailable';
+            const allowedActions = getAllowedWardenLifecycleActions(member.status);
+            const isMutatingThis =
+              staffSnapshot.mutatingMembershipId === member.membershipId;
+
+            return (
+              <SurfaceCard key={member.membershipId} style={styles.inviteCard}>
+                <View style={styles.inviteTopRow}>
+                  <View style={styles.invitePhoneBlock}>
+                    <AppText variant="subheading" color="textPrimary">
+                      {displayName}
+                    </AppText>
+                    <AppText variant="body" color="textSecondary">
+                      {phoneDisplay}
+                    </AppText>
+                  </View>
+                  <StatusBadge label={badge.label} tone={badge.tone} />
+                </View>
+
+                <View
+                  style={[
+                    styles.metaBlock,
+                    { borderTopColor: colors.divider },
+                  ]}>
+                  <View style={styles.metaRow}>
+                    <AppIcon name="person" size="sm" color={colors.textSecondary} />
+                    <AppText variant="caption" color="textSecondary">
+                      Role: Warden
+                    </AppText>
+                  </View>
+
+                  <View style={styles.metaRow}>
+                    <AppIcon name="schedule" size="sm" color={colors.textSecondary} />
+                    <AppText variant="caption" color="textSecondary">
+                      Joined {formatInvitationDateTime(member.joinedAt)}
+                    </AppText>
+                  </View>
+
+                  {member.invitationAcceptedAt ? (
+                    <View style={styles.metaRow}>
+                      <AppIcon name="check" size="sm" color={colors.textSecondary} />
+                      <AppText variant="caption" color="textSecondary">
+                        Invite accepted{' '}
+                        {formatInvitationDateTime(member.invitationAcceptedAt)}
+                      </AppText>
+                    </View>
+                  ) : null}
+
+                  {member.status !== 'active' ? (
+                    <View style={styles.metaRow}>
+                      <AppIcon
+                        name={member.status === 'revoked' ? 'lock' : 'info'}
+                        size="sm"
+                        color={
+                          member.status === 'revoked'
+                            ? colors.error
+                            : colors.textSecondary
+                        }
+                      />
+                      <AppText
+                        variant="caption"
+                        color={
+                          member.status === 'revoked' ? 'error' : 'textSecondary'
+                        }>
+                        Updated {formatInvitationDateTime(member.updatedAt)}
+                      </AppText>
+                    </View>
+                  ) : null}
+                </View>
+
+                {allowedActions.length > 0 ? (
+                  <View style={styles.rowActions}>
+                    {allowedActions.includes('suspend') ? (
+                      <AppButton
+                        label="Suspend"
+                        variant="outline"
+                        size="sm"
+                        loading={
+                          isMutatingThis &&
+                          staffSnapshot.mutatingAction === 'suspend'
+                        }
+                        disabled={isAnyStaffMutationBusy}
+                        onPress={() =>
+                          setConfirmLifecycleTarget({
+                            member,
+                            action: 'suspend',
+                          })
+                        }
+                        style={styles.rowActionButton}
+                      />
+                    ) : null}
+
+                    {allowedActions.includes('reactivate') ? (
+                      <AppButton
+                        label="Reactivate"
+                        variant="primary"
+                        size="sm"
+                        loading={
+                          isMutatingThis &&
+                          staffSnapshot.mutatingAction === 'reactivate'
+                        }
+                        disabled={isAnyStaffMutationBusy}
+                        onPress={() =>
+                          setConfirmLifecycleTarget({
+                            member,
+                            action: 'reactivate',
+                          })
+                        }
+                        style={styles.rowActionButton}
+                      />
+                    ) : null}
+
+                    {allowedActions.includes('revoke') ? (
+                      <AppButton
+                        label="Revoke Access"
+                        variant="danger"
+                        size="sm"
+                        loading={
+                          isMutatingThis &&
+                          staffSnapshot.mutatingAction === 'revoke'
+                        }
+                        disabled={isAnyStaffMutationBusy}
+                        onPress={() =>
+                          setConfirmLifecycleTarget({
+                            member,
+                            action: 'revoke',
+                          })
+                        }
+                        style={styles.rowActionButton}
+                      />
+                    ) : null}
+                  </View>
+                ) : (
+                  <AppText variant="caption" color="textMuted">
+                    Access permanently revoked. Re-inviting this account is blocked because a historical membership record exists.
+                  </AppText>
+                )}
+              </SurfaceCard>
+            );
+          })}
+
+          {staffSnapshot.hasMore ? (
+            <AppText variant="caption" color="textSecondary">
+              Showing up to {WARDEN_ROSTER_DEFAULT_LIMIT} warden records for this property.
+            </AppText>
+          ) : null}
+        </View>
+      )}
 
       <SurfaceCard style={styles.card}>
         <View style={styles.blockHeader}>
@@ -455,7 +949,7 @@ export default function StaffScreen() {
         actionLabel={snapshot.loadStatus === 'loading' ? 'Refreshing...' : 'Refresh'}
         onActionPress={() => {
           if (snapshot.loadStatus !== 'loading') {
-            void handleRefresh(false);
+            void handleRefreshInvitationsOnly();
           }
         }}
       />
@@ -474,7 +968,7 @@ export default function StaffScreen() {
           }
           retryLabel="Retry"
           onRetry={() => {
-            void handleRefresh(false);
+            void handleRefreshInvitationsOnly();
           }}
         />
       ) : snapshot.invitations.length === 0 ? (
@@ -502,7 +996,7 @@ export default function StaffScreen() {
           ) : null}
 
           {snapshot.invitations.map((invitation) => {
-            const badge = STATUS_BADGE_MAP[invitation.status];
+            const badge = INVITATION_STATUS_BADGE_MAP[invitation.status];
             const isRevokingThis =
               snapshot.revokingInvitationId === invitation.id;
             const sessionShareable =
@@ -592,11 +1086,25 @@ export default function StaffScreen() {
       )}
 
       <ConfirmDialog
-        visible={confirmRevokeTarget !== null}
+        visible={activeConfirmLifecycleTarget !== null && lifecycleDialogCopy !== null}
+        title={lifecycleDialogCopy?.title ?? ''}
+        message={lifecycleDialogCopy?.message ?? ''}
+        confirmLabel={lifecycleDialogCopy?.confirmLabel ?? 'Confirm'}
+        cancelLabel={lifecycleDialogCopy?.cancelLabel ?? 'Cancel'}
+        destructive={lifecycleDialogCopy?.destructive ?? false}
+        icon={lifecycleDialogCopy?.icon}
+        onConfirm={() => {
+          void handleConfirmLifecycleAction();
+        }}
+        onCancel={() => setConfirmLifecycleTarget(null)}
+      />
+
+      <ConfirmDialog
+        visible={activeConfirmRevokeTarget !== null}
         title="Revoke Warden Invitation?"
         message={
-          confirmRevokeTarget
-            ? `This will immediately invalidate the invitation for ${formatIndianPhoneDisplay(confirmRevokeTarget.invitedPhoneE164)}. They will not be able to join unless you send a new invitation.`
+          activeConfirmRevokeTarget
+            ? `This will immediately invalidate the invitation for ${formatIndianPhoneDisplay(activeConfirmRevokeTarget.invitedPhoneE164)}. They will not be able to join unless you send a new invitation.`
             : ''
         }
         confirmLabel="Revoke Invitation"
@@ -604,7 +1112,7 @@ export default function StaffScreen() {
         destructive
         icon="warning"
         onConfirm={() => {
-          void handleConfirmRevoke();
+          void handleConfirmRevokeInvitation();
         }}
         onCancel={() => setConfirmRevokeTarget(null)}
       />
@@ -618,6 +1126,11 @@ const styles = StyleSheet.create({
   },
   blockHeader: {
     gap: Spacing.xs,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
   },
   shareBannerTop: {
     flexDirection: 'row',
@@ -644,6 +1157,17 @@ const styles = StyleSheet.create({
     minHeight: 40,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  feedbackBanner: {
+    gap: Spacing.sm,
+    padding: Spacing.md,
+    borderRadius: Radii.md,
+    borderWidth: LayoutConstants.borderWidth,
+  },
+  feedbackTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
   },
   errorBanner: {
     flexDirection: 'row',

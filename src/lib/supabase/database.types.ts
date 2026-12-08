@@ -1,7 +1,7 @@
 /**
  * Migration-derived TypeScript schema contract for BinRo PG `public` schema.
  *
- * Source of truth: SQL migrations from Stage 02 through Stage 07F:
+ * Source of truth: SQL migrations from Stage 02 through Stage 12 Phase 5:
  * - supabase/migrations/20261129204500_stage_02_core_foundation.sql
  * - supabase/migrations/20261129210000_stage_02a_hardening.sql
  * - supabase/migrations/20261129211500_stage_02a_1_update_and_correlation_fix.sql
@@ -16,6 +16,7 @@
  * - supabase/migrations/20261205035000_stage_07e_1_onboarding_hardening.sql
  * - supabase/migrations/20261205050000_stage_07e_2_deterministic_first_property.sql
  * - supabase/migrations/20261205063000_stage_07f_warden_invitations.sql
+ * - supabase/migrations/20261208100000_stage_12_phase5_warden_roster_and_lifecycle.sql
  *
  * Security notes:
  * - Unexposed `app_private` tables, triggers, and helpers are intentionally excluded.
@@ -84,6 +85,20 @@ export type PropertyWardenInvitationRpcRow = {
   accepted_by: string | null;
   revoked_at: string | null;
   revoked_by: string | null;
+};
+
+export type PropertyWardenRosterRpcRow = {
+  membership_id: string;
+  property_id: string;
+  user_id: string;
+  role: string;
+  status: string;
+  full_name: string | null;
+  phone_e164: string | null;
+  invited_by: string | null;
+  joined_at: string;
+  updated_at: string;
+  invitation_accepted_at: string | null;
 };
 
 export interface Database {
@@ -1076,6 +1091,35 @@ export interface Database {
       accept_warden_invitation: {
         Args: {
           p_token: string;
+        };
+        Returns: Json;
+      };
+      list_property_warden_roster: {
+        Args: {
+          p_property_id: string;
+          p_limit?: number;
+          p_offset?: number;
+        };
+        Returns: PropertyWardenRosterRpcRow[];
+      };
+      suspend_warden_membership: {
+        Args: {
+          p_property_id: string;
+          p_membership_id: string;
+        };
+        Returns: Json;
+      };
+      reactivate_warden_membership: {
+        Args: {
+          p_property_id: string;
+          p_membership_id: string;
+        };
+        Returns: Json;
+      };
+      revoke_warden_membership: {
+        Args: {
+          p_property_id: string;
+          p_membership_id: string;
         };
         Returns: Json;
       };

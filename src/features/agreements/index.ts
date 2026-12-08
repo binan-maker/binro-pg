@@ -103,8 +103,3 @@ export {
   type ActivationBillingGuidance,
   type ActivationBillingGuidanceStatus,
 } from './activation-guidance';
-export {
-  resolveActivationBillingGuidance,
-  type ActivationBillingGuidance,
-  type ActivationBillingGuidanceStatus,
-} from './activation-guidance';

@@ -22,6 +22,7 @@ export type {
   PropertyMemberStatus,
   PropertyStatus,
   PropertyWardenInvitationRpcRow,
+  PropertyWardenRosterRpcRow,
   PublicFunctionName,
   PublicSchema,
   PublicTableName,

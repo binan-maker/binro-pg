@@ -31,6 +31,7 @@ export function FoundationOverviewCard() {
     'agreements',
     'payments',
     'deposits',
+    'property',
     'home',
   ]);
 

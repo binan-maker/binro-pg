@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.binro.pg",
+      "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#E6F2F3",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

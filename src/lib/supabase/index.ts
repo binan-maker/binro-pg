@@ -59,6 +59,7 @@ export {
   type PropertyMemberStatus,
   type PropertyStatus,
   type PropertyWardenInvitationRpcRow,
+  type PropertyWardenRosterRpcRow,
   type PublicFunctionName,
   type PublicSchema,
   type PublicTableName,

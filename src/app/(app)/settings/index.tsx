@@ -1,10 +1,8 @@
-import { useRef, useState } from 'react';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshControl } from 'react-native';
 
-import {
-  ScreenContainer,
-  ScreenHeader,
-} from '@/components/layout';
+import { ScreenContainer, ScreenHeader } from '@/components/layout';
 import {
   AppButton,
   ConfirmDialog,
@@ -13,27 +11,102 @@ import {
   StatusBadge,
   SurfaceCard,
 } from '@/components/ui';
-import { PropertySwitcherCard, useAccess, usePermissions } from '@/features/access';
+import {
+  PropertySwitcherCard,
+  useAccess,
+  usePermissions,
+} from '@/features/access';
 import { formatIndianPhoneDisplay, useAuth } from '@/features/auth';
 import { useOnboarding } from '@/features/onboarding';
+import {
+  type OwnerProfileSnapshot,
+  createOwnerProfileController,
+  resolveSingletonSettingsAdapter,
+} from '@/features/settings';
+import { useTheme } from '@/hooks/use-theme';
 import { getPublicAppConfig } from '@/lib/config';
 import { APP_ROUTES } from '@/types/navigation';
 
 export default function SettingsScreen() {
+  const { colors } = useTheme();
   const config = getPublicAppConfig();
-  const { user, signOut } = useAuth();
+  const { user, isAuthenticated, signOut } = useAuth();
   const {
+    status: accessStatus,
     activeProperty,
     properties,
+    archivedPropertyCount,
     isRefreshing,
     refreshAccess,
   } = useAccess();
   const permissions = usePermissions();
   const { data: onboardingData } = useOnboarding();
 
+  const [profileController] = useState(() =>
+    createOwnerProfileController({
+      resolveAdapter: resolveSingletonSettingsAdapter,
+    })
+  );
+  const [profileSnapshot, setProfileSnapshot] = useState<OwnerProfileSnapshot>(
+    () => profileController.getSnapshot()
+  );
+
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [isRefreshingPull, setIsRefreshingPull] = useState(false);
   const busyRef = useRef(false);
+  const wasBlurredRef = useRef(false);
+
+  useEffect(() => {
+    const unsubscribe = profileController.subscribe((next) => {
+      setProfileSnapshot(next);
+    });
+    return () => {
+      unsubscribe();
+      profileController.dispose();
+    };
+  }, [profileController]);
+
+  const currentUserId = isAuthenticated ? (user?.id ?? null) : null;
+
+  useEffect(() => {
+    profileController.setUser(currentUserId);
+  }, [currentUserId, profileController]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (wasBlurredRef.current && currentUserId) {
+        wasBlurredRef.current = false;
+        void profileController.refreshProfile();
+      }
+      return () => {
+        wasBlurredRef.current = true;
+      };
+    }, [currentUserId, profileController])
+  );
+
+  const isActiveOwner =
+    accessStatus === 'owner' &&
+    permissions.canManageProperty &&
+    activeProperty?.role === 'owner' &&
+    activeProperty.status === 'active';
+
+  const handlePullRefresh = useCallback(async () => {
+    if (isSigningOut) {
+      return;
+    }
+    setIsRefreshingPull(true);
+    try {
+      await Promise.all([
+        refreshAccess({ forceFresh: true }),
+        currentUserId
+          ? profileController.refreshProfile()
+          : Promise.resolve(),
+      ]);
+    } finally {
+      setIsRefreshingPull(false);
+    }
+  }, [currentUserId, isSigningOut, profileController, refreshAccess]);
 
   const handleConfirmSignOut = async () => {
     if (busyRef.current || isSigningOut) {
@@ -50,12 +123,40 @@ export default function SettingsScreen() {
     }
   };
 
+  const resolvedFullName =
+    profileSnapshot.profile?.fullName?.trim() ||
+    onboardingData?.fullName?.trim() ||
+    null;
+
+  const phoneDisplay = user?.phone
+    ? formatIndianPhoneDisplay(user.phone)
+    : profileSnapshot.profile?.phoneE164
+      ? formatIndianPhoneDisplay(profileSnapshot.profile.phoneE164)
+      : onboardingData?.phoneE164
+        ? formatIndianPhoneDisplay(onboardingData.phoneE164)
+        : 'Verified';
+
+  const activePropertyLocation = [activeProperty?.city, activeProperty?.state]
+    .filter((value): value is string => Boolean(value && value.trim().length > 0))
+    .join(', ');
+
+  const activePropertySubtitle = activeProperty
+    ? [
+        activePropertyLocation || null,
+        properties.length > 1
+          ? `${properties.length} active properties`
+          : 'Active workspace',
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join(' · ')
+    : 'No active property selected';
+
   return (
     <ScreenContainer
       header={
         <ScreenHeader
           title="Settings"
-          subtitle="Account, active property & role access"
+          subtitle="Account, property & multi-property management"
           showBack
           rightAction={
             activeProperty ? (
@@ -66,34 +167,50 @@ export default function SettingsScreen() {
             ) : undefined
           }
         />
+      }
+      refreshControl={
+        <RefreshControl
+          refreshing={isRefreshingPull}
+          onRefresh={() => {
+            void handlePullRefresh();
+          }}
+          tintColor={colors.primary}
+          colors={[colors.primary]}
+        />
       }>
       <SectionHeader
-        title="Account & Role"
-        subtitle="Verified mobile identity and active property permissions"
+        title="Account"
+        subtitle="Verified mobile identity and active permissions"
       />
       <SurfaceCard padded={false}>
+        {isActiveOwner ? (
+          <ListRow
+            title="Owner Profile"
+            subtitle={
+              resolvedFullName
+                ? `${resolvedFullName} · Tap to edit full name`
+                : 'Add or update your full name'
+            }
+            leadingIcon="person"
+            showChevron
+            showDivider
+            onPress={() => router.push(APP_ROUTES.SETTINGS_PROFILE)}
+          />
+        ) : resolvedFullName ? (
+          <ListRow
+            title="Full Name"
+            subtitle="Read-only account name"
+            leadingIcon="person"
+            trailingText={resolvedFullName}
+            showDivider
+          />
+        ) : null}
         <ListRow
           title="Mobile Number"
           subtitle="Authenticated via SMS OTP"
-          leadingIcon="person"
-          trailingText={
-            user?.phone
-              ? formatIndianPhoneDisplay(user.phone)
-              : onboardingData?.phoneE164
-                ? formatIndianPhoneDisplay(onboardingData.phoneE164)
-                : 'Verified'
-          }
-          showDivider
-        />
-        <ListRow
-          title="Active Property"
-          subtitle={
-            properties.length > 1
-              ? `${properties.length} authorized properties`
-              : 'Currently active workspace'
-          }
-          leadingIcon="building"
-          trailingText={activeProperty?.name ?? 'None'}
+          leadingIcon="lock"
+          leadingBadgeTone="neutral"
+          trailingText={phoneDisplay}
           showDivider
         />
         <ListRow
@@ -130,6 +247,67 @@ export default function SettingsScreen() {
         />
       </SurfaceCard>
 
+      <SectionHeader
+        title="Property"
+        subtitle={
+          isActiveOwner
+            ? 'Configure, switch, add, archive, or restore your PG properties'
+            : 'Active PG property assigned to your account'
+        }
+      />
+      <SurfaceCard padded={false}>
+        <ListRow
+          title={activeProperty?.name ?? 'No Active Property'}
+          subtitle={activePropertySubtitle}
+          leadingIcon="building"
+          trailingAccessory={
+            activeProperty ? (
+              <StatusBadge label={activeProperty.currencyCode} tone="neutral" />
+            ) : undefined
+          }
+          showDivider={isActiveOwner}
+        />
+
+        {isActiveOwner ? (
+          <>
+            <ListRow
+              title="Edit & Archive Property"
+              subtitle="Update name, address, or archive this property"
+              leadingIcon="settings"
+              showChevron
+              showDivider
+              onPress={() => router.push(APP_ROUTES.SETTINGS_EDIT_PROPERTY)}
+            />
+            <ListRow
+              title="Add Another Property"
+              subtitle="Create an additional PG property under your account"
+              leadingIcon="add"
+              showChevron
+              showDivider
+              onPress={() => router.push(APP_ROUTES.SETTINGS_ADD_PROPERTY)}
+            />
+            <ListRow
+              title="Archived Properties"
+              subtitle="Review and reactivate archived properties"
+              leadingIcon="schedule"
+              leadingBadgeTone="neutral"
+              trailingAccessory={
+                archivedPropertyCount > 0 ? (
+                  <StatusBadge
+                    label={`${archivedPropertyCount} Archived`}
+                    tone="warning"
+                  />
+                ) : undefined
+              }
+              showChevron
+              onPress={() =>
+                router.push(APP_ROUTES.SETTINGS_ARCHIVED_PROPERTIES)
+              }
+            />
+          </>
+        ) : null}
+      </SurfaceCard>
+
       <PropertySwitcherCard />
 
       <SectionHeader
@@ -152,7 +330,7 @@ export default function SettingsScreen() {
         {permissions.canManageStaff ? (
           <ListRow
             title="Staff & Wardens"
-            subtitle="Invite wardens and manage property invitations"
+            subtitle="Manage active wardens and invitations"
             leadingIcon="staff"
             showChevron
             showDivider
@@ -170,7 +348,7 @@ export default function SettingsScreen() {
       </SurfaceCard>
 
       <SectionHeader
-        title="Application Info"
+        title="Application"
         subtitle="Installed build details"
       />
       <SurfaceCard padded={false}>

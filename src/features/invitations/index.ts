@@ -86,3 +86,46 @@ export {
   type CreateInvitationFormValidationResult,
   type ExpiryValidationResult,
 } from './validation';
+export {
+  createOwnerStaffController,
+  type OwnerStaffController,
+  type OwnerStaffControllerOptions,
+} from './owner-staff-controller';
+export { classifyAndMapStaffRosterError } from './staff-errors';
+export { resolveSingletonStaffRosterClient } from './staff-client';
+export {
+  clampWardenRosterLimit,
+  computeWardenRosterCounts,
+  getAllowedWardenLifecycleActions,
+  listPropertyWardenRosterRpc,
+  normalizeWardenRosterOffset,
+  parseWardenLifecycleTransitionPayload,
+  parseWardenRosterListPayload,
+  parseWardenRosterMemberRow,
+  reactivateWardenMembershipRpc,
+  resolveWardenDisplayName,
+  revokeWardenMembershipRpc,
+  suspendWardenMembershipRpc,
+} from './staff-repository';
+export {
+  WARDEN_ROSTER_DEFAULT_LIMIT,
+  WARDEN_ROSTER_MAX_LIMIT,
+  WARDEN_ROSTER_MIN_LIMIT,
+  type ClassifiedStaffRosterError,
+  type ListPropertyWardenRosterResponse,
+  type OwnerStaffSnapshot,
+  type StaffActionFeedback,
+  type StaffLifecycleActionOutcome,
+  type StaffRosterClientResolverResult,
+  type StaffRosterErrorCategory,
+  type StaffRosterLoadStatus,
+  type StaffRosterRefreshOutcome,
+  type StaffRosterRpcClientLike,
+  type StaffRosterRpcErrorLike,
+  type StaffRosterRpcResultLike,
+  type WardenLifecycleAction,
+  type WardenLifecycleAuditAction,
+  type WardenLifecycleTransitionResult,
+  type WardenRosterCounts,
+  type WardenRosterMember,
+} from './staff-types';

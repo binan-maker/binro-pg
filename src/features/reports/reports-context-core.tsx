@@ -125,6 +125,7 @@ export function ReportsProviderBase({
         'agreements',
         'payments',
         'deposits',
+        'property',
         'home',
       ],
       onInvalidate: async () => {

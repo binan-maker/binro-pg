@@ -107,6 +107,7 @@ export function TenantProviderBase({
     const controller = createTenantController({
       resolveClient,
       pageSize,
+      invalidationBus,
     });
     controllerRef.current = controller;
 
@@ -121,7 +122,7 @@ export function TenantProviderBase({
         controllerRef.current = null;
       }
     };
-  }, [resolveClient, pageSize]);
+  }, [resolveClient, pageSize, invalidationBus]);
 
   useEffect(() => {
     controllerRef.current?.syncAccess({
@@ -138,6 +139,8 @@ export function TenantProviderBase({
     access.propertyStatus,
     access.isAccessResolving,
     resolveClient,
+    pageSize,
+    invalidationBus,
   ]);
 
   useEffect(() => {
@@ -149,6 +152,7 @@ export function TenantProviderBase({
       userId: access.userId,
       propertyId: access.activePropertyId,
       targetDomains: ['tenants'],
+      ignoreSources: ['tenants'],
       onInvalidate: async () => {
         const ctrl = controllerRef.current;
         if (!ctrl) {

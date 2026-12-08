@@ -218,6 +218,10 @@ export type AppRouteIdentifier =
   | '/reports/audit'
   | '/staff'
   | '/settings'
+  | '/settings/profile'
+  | '/settings/edit-property'
+  | '/settings/add-property'
+  | '/settings/archived-properties'
   | '/rent-preview'
   | '/sign-in'
   | '/onboarding'
@@ -270,6 +274,10 @@ export function evaluateRouteNavigation(
         redirectTo: null,
       };
     case '/staff':
+    case '/settings/profile':
+    case '/settings/edit-property':
+    case '/settings/add-property':
+    case '/settings/archived-properties':
     case '/payments/record':
     case '/payments/replace/[paymentId]':
     case '/deposits/create':
