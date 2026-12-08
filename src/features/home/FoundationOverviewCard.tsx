@@ -1,14 +1,35 @@
+import { useContext } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppIcon, AppText, StatusBadge, SurfaceCard } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
-import { PropertySwitcherCard, useAccess } from '@/features/access';
+import {
+  PropertySwitcherCard,
+  useAccess,
+  usePropertyInvalidation,
+} from '@/features/access';
+import { PaymentContext } from '@/features/payments/payment-context-core';
+import { StructureContext } from '@/features/structure/structure-context-core';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIndianDate, formatInr } from '@/utils/format';
+
+import { resolveFoundationOverviewMetrics } from './overview-metrics';
 
 export function FoundationOverviewCard() {
   const { colors } = useTheme();
   const { activeProperty, hasMultipleProperties, permissions } = useAccess();
+  const structure = useContext(StructureContext);
+  const payments = useContext(PaymentContext);
+
+  usePropertyInvalidation([
+    'structure',
+    'stays',
+    'tenants',
+    'agreements',
+    'payments',
+    'home',
+  ]);
+
   const todayLabel = formatIndianDate(new Date());
 
   const locationSummary = activeProperty
@@ -16,6 +37,17 @@ export function FoundationOverviewCard() {
         .filter(Boolean)
         .join(', ')
     : '';
+
+  const {
+    activeRoomsCount,
+    activeBedsCount,
+    occupiedTenantsCount,
+    recordedRentPaise,
+  } = resolveFoundationOverviewMetrics({
+    activePropertyId: activeProperty?.id ?? null,
+    structure,
+    payments,
+  });
 
   return (
     <SurfaceCard style={styles.card}>
@@ -55,7 +87,7 @@ export function FoundationOverviewCard() {
             Rooms / Beds
           </AppText>
           <AppText variant="title" color="textPrimary">
-            0 / 0
+            {`${activeRoomsCount} / ${activeBedsCount}`}
           </AppText>
         </View>
 
@@ -64,7 +96,7 @@ export function FoundationOverviewCard() {
             Active Tenants
           </AppText>
           <AppText variant="title" color="textPrimary">
-            0
+            {String(occupiedTenantsCount)}
           </AppText>
         </View>
 
@@ -73,14 +105,14 @@ export function FoundationOverviewCard() {
             Recorded Rent
           </AppText>
           <AppText variant="title" color="textPrimary">
-            {formatInr(0)}
+            {formatInr(recordedRentPaise)}
           </AppText>
         </View>
       </View>
 
       <AppText variant="caption" color="textMuted">
         {permissions.canManageProperty
-          ? `Owner workspace · ${todayLabel} · Inventory & financial setup upcoming`
+          ? `Owner workspace · ${todayLabel} · Live occupancy & financial sync active`
           : `Warden workspace · ${todayLabel} · Resident operations active, financials read-only`}
       </AppText>
     </SurfaceCard>

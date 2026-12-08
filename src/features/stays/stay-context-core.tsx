@@ -9,8 +9,11 @@ import {
   useState,
 } from 'react';
 
+import type { PropertyInvalidationBus } from '@/features/access/property-invalidation';
+
 import {
   type StayAccessSyncInput,
+  type StayChangedMeta,
   type StayController,
   createStayController,
 } from './stay-controller';
@@ -80,7 +83,8 @@ export interface StayProviderBaseProps {
   children?: ReactNode;
   access: StayAccessSyncInput;
   resolveClient: () => StayClientResolverResult;
-  onStaysChanged?: () => Promise<void>;
+  onStaysChanged?: (meta?: StayChangedMeta) => Promise<void>;
+  invalidationBus?: PropertyInvalidationBus;
   getTodayIst?: () => string;
 }
 
@@ -98,6 +102,7 @@ export function StayProviderBase({
   access,
   resolveClient,
   onStaysChanged,
+  invalidationBus,
   getTodayIst,
 }: StayProviderBaseProps) {
   const controllerRef = useRef<StayController | null>(null);
@@ -114,11 +119,12 @@ export function StayProviderBase({
   useEffect(() => {
     const controller = createStayController({
       resolveClient,
-      onStaysChanged: async () => {
+      onStaysChanged: async (meta) => {
         if (onStaysChangedRef.current) {
-          await onStaysChangedRef.current();
+          await onStaysChangedRef.current(meta);
         }
       },
+      invalidationBus,
       getTodayIst,
     });
     controllerRef.current = controller;
@@ -134,7 +140,7 @@ export function StayProviderBase({
         controllerRef.current = null;
       }
     };
-  }, [resolveClient, getTodayIst]);
+  }, [resolveClient, invalidationBus, getTodayIst]);
 
   useEffect(() => {
     controllerRef.current?.syncAccess({

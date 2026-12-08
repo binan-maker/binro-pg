@@ -1,6 +1,9 @@
 import { type ReactNode, useCallback, useMemo } from 'react';
 
-import { useAccess } from '@/features/access';
+import {
+  getSharedPropertyInvalidationBus,
+  useAccess,
+} from '@/features/access';
 import { useAgreements } from '@/features/agreements';
 import { useAuth } from '@/features/auth';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
@@ -52,6 +55,10 @@ export function PaymentProvider({ children }: PaymentProviderProps) {
     () => getSharedAuthSessionStorage(),
     []
   );
+  const invalidationBus = useMemo(
+    () => getSharedPropertyInvalidationBus(),
+    []
+  );
 
   const activeRole =
     activeProperty?.role === 'owner' || activeProperty?.role === 'warden'
@@ -87,6 +94,7 @@ export function PaymentProvider({ children }: PaymentProviderProps) {
       }}
       resolveClient={resolveSingletonPaymentClient}
       onPaymentsChanged={handlePaymentsChanged}
+      invalidationBus={invalidationBus}
       getTodayIst={getTodayIndianIsoDate}
       pendingPaymentStorage={pendingPaymentStorage}
       externalRefreshVersion={agreementsChangeVersion}>

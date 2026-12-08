@@ -1,3 +1,5 @@
+import type { PropertyInvalidationBus } from '@/features/access/property-invalidation';
+
 import { classifyAndMapStructureError } from './errors';
 import { fetchPropertyStructure, mapBedRow, mapBuildingRow, mapFloorRow, mapRoomRow } from './repository';
 import type {
@@ -36,6 +38,8 @@ export interface StructureAccessSyncInput {
 
 export interface StructureControllerOptions {
   resolveClient: () => StructureClientResolverResult;
+  invalidationBus?: PropertyInvalidationBus;
+  onStructureChanged?: () => Promise<void> | void;
 }
 
 export interface StructureController {
@@ -369,6 +373,23 @@ export function createStructureController(
       });
 
       await loadForProperty(pre.propertyId, pre.userId, pre.epoch, true);
+      if (isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
+        options.invalidationBus?.publish({
+          propertyId: pre.propertyId,
+          userId: pre.userId,
+          source: 'structure',
+          domains: ['structure', 'home'],
+          reason: 'confirmed',
+          mutationKey: params.mutationKey,
+        });
+        if (options.onStructureChanged) {
+          try {
+            await options.onStructureChanged();
+          } catch {
+            // Observer failures remain isolated.
+          }
+        }
+      }
       return outcome;
     } catch (error) {
       if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {

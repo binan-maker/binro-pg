@@ -50,11 +50,28 @@ export default function FinancialAuditHistoryScreen() {
   const ownerPropertyId =
     canAccessAudit && activeProperty ? activeProperty.id : null;
 
-  const hasLoadedInitialRef = useRef(false);
+  const wasBlurredRef = useRef(false);
   const loadMoreGuardRef = useRef(false);
+  const auditStateRef = useRef({
+    propertyId: auditHistory.propertyId,
+    loadStatus: auditHistory.loadStatus,
+    isRefreshing: auditHistory.isRefreshing,
+  });
 
   useEffect(() => {
-    hasLoadedInitialRef.current = false;
+    auditStateRef.current = {
+      propertyId: auditHistory.propertyId,
+      loadStatus: auditHistory.loadStatus,
+      isRefreshing: auditHistory.isRefreshing,
+    };
+  }, [
+    auditHistory.propertyId,
+    auditHistory.loadStatus,
+    auditHistory.isRefreshing,
+  ]);
+
+  useEffect(() => {
+    wasBlurredRef.current = false;
     loadMoreGuardRef.current = false;
 
     if (!ownerPropertyId) {
@@ -62,7 +79,6 @@ export default function FinancialAuditHistoryScreen() {
       return;
     }
 
-    hasLoadedInitialRef.current = true;
     void loadPropertyAuditHistory({ categoryFilter: 'all' });
 
     return () => {
@@ -72,27 +88,22 @@ export default function FinancialAuditHistoryScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!ownerPropertyId) {
-        return;
+      if (wasBlurredRef.current && ownerPropertyId) {
+        wasBlurredRef.current = false;
+        const current = auditStateRef.current;
+        if (
+          current.propertyId === ownerPropertyId &&
+          current.loadStatus === 'ready' &&
+          !current.isRefreshing
+        ) {
+          void refreshPropertyAuditHistory();
+        }
       }
-      if (!hasLoadedInitialRef.current) {
-        hasLoadedInitialRef.current = true;
-        return;
-      }
-      if (
-        auditHistory.propertyId === ownerPropertyId &&
-        auditHistory.loadStatus === 'ready' &&
-        !auditHistory.isRefreshing
-      ) {
-        void refreshPropertyAuditHistory();
-      }
-    }, [
-      ownerPropertyId,
-      auditHistory.propertyId,
-      auditHistory.loadStatus,
-      auditHistory.isRefreshing,
-      refreshPropertyAuditHistory,
-    ])
+
+      return () => {
+        wasBlurredRef.current = true;
+      };
+    }, [ownerPropertyId, refreshPropertyAuditHistory])
   );
 
   const handleSelectCategory = useCallback(

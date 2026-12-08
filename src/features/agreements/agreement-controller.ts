@@ -1,3 +1,4 @@
+import type { PropertyInvalidationBus } from '@/features/access/property-invalidation';
 import {
   type BillingCycle,
   previewAgreementRentSchedule,
@@ -63,6 +64,7 @@ export interface AgreementControllerSnapshot {
 export interface AgreementControllerOptions {
   resolveClient: () => AgreementClientResolverResult;
   onAgreementsChanged?: () => Promise<void>;
+  invalidationBus?: PropertyInvalidationBus;
   getTodayIst?: () => string;
 }
 
@@ -96,6 +98,7 @@ export interface AgreementController {
   clearTenantAgreements(): void;
   loadPropertyHub(): Promise<AgreementActionResult<PropertyBillingHubState>>;
   refreshPropertyHub(): Promise<AgreementActionResult<PropertyBillingHubState>>;
+  refreshLoadedAgreementViews(): Promise<void>;
   previewDatabaseSchedule(
     agreementId: string,
     throughDateExclusive: string
@@ -653,7 +656,7 @@ export function createAgreementController(
     }
   }
 
-  async function refreshLoadedViewsSafe(
+  async function refreshLoadedAgreementSlicesOnly(
     epoch: number,
     propertyId: string,
     userId: string
@@ -676,7 +679,26 @@ export function createAgreementController(
     if (jobs.length > 0) {
       await Promise.all(jobs);
     }
+  }
+
+  async function refreshLoadedViewsSafe(
+    epoch: number,
+    propertyId: string,
+    userId: string
+  ): Promise<void> {
+    await refreshLoadedAgreementSlicesOnly(epoch, propertyId, userId);
     await notifyAgreementsChangedSafe(epoch, propertyId, userId);
+  }
+
+  async function refreshLoadedAgreementViews(): Promise<void> {
+    if (disposed || !activeUserId || !activePropertyId) {
+      return;
+    }
+    await refreshLoadedAgreementSlicesOnly(
+      accessEpoch,
+      activePropertyId,
+      activeUserId
+    );
   }
 
   async function loadTenantAgreements(tenantId: string) {
@@ -949,6 +971,15 @@ export function createAgreementController(
         };
       }
 
+      options.invalidationBus?.publish({
+        propertyId: pre.propertyId,
+        userId: pre.userId,
+        source: 'agreements',
+        domains: ['agreements', 'payments', 'home'],
+        reason: outcome.reconciled ? 'reconciled' : 'confirmed',
+        mutationKey: params.mutationKey,
+      });
+
       emit({
         ...state,
         mutation: {
@@ -1002,6 +1033,17 @@ export function createAgreementController(
             category: 'unknown',
             outcome: 'failed',
           };
+        }
+
+        if (reconciled.ok) {
+          options.invalidationBus?.publish({
+            propertyId: pre.propertyId,
+            userId: pre.userId,
+            source: 'agreements',
+            domains: ['agreements', 'payments', 'home'],
+            reason: 'reconciled',
+            mutationKey: params.mutationKey,
+          });
         }
 
         const outcomeStatus: AgreementMutationOutcome = reconciled.ok
@@ -2514,6 +2556,7 @@ export function createAgreementController(
     clearTenantAgreements,
     loadPropertyHub,
     refreshPropertyHub,
+    refreshLoadedAgreementViews,
     previewDatabaseSchedule,
     previewLocalSchedule,
     createAgreement,

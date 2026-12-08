@@ -1,6 +1,9 @@
 import { type ReactNode, useCallback, useMemo } from 'react';
 
-import { useAccess } from '@/features/access';
+import {
+  getSharedPropertyInvalidationBus,
+  useAccess,
+} from '@/features/access';
 
 import { resolveSingletonTenantClient } from './supabase-client-adapter';
 import {
@@ -24,6 +27,10 @@ export function TenantProvider({
   pageSize,
 }: TenantProviderProps) {
   const { status, userId, activeProperty } = useAccess();
+  const invalidationBus = useMemo(
+    () => getSharedPropertyInvalidationBus(),
+    []
+  );
 
   const accessSync = useMemo(
     () => ({
@@ -51,7 +58,8 @@ export function TenantProvider({
     <TenantProviderBase
       access={accessSync}
       resolveClient={clientResolver}
-      pageSize={pageSize}>
+      pageSize={pageSize}
+      invalidationBus={invalidationBus}>
       {children}
     </TenantProviderBase>
   );

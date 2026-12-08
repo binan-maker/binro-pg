@@ -9,6 +9,11 @@ import {
   useState,
 } from 'react';
 
+import {
+  type PropertyInvalidationBus,
+  attachPropertyInvalidationSubscriber,
+} from '@/features/access/property-invalidation';
+
 import type {
   AuthSessionStorageAdapter,
   PaymentStatus,
@@ -125,6 +130,7 @@ export interface PaymentProviderBaseProps {
   access: PaymentAccessSyncInput;
   resolveClient: () => PaymentClientResolverResult;
   onPaymentsChanged?: () => Promise<void>;
+  invalidationBus?: PropertyInvalidationBus;
   getTodayIst?: () => string;
   getNowIso?: () => string;
   generateIdempotencyKey?: () => string;
@@ -223,6 +229,7 @@ export function PaymentProviderBase({
   access,
   resolveClient,
   onPaymentsChanged,
+  invalidationBus,
   getTodayIst,
   getNowIso,
   generateIdempotencyKey,
@@ -233,6 +240,7 @@ export function PaymentProviderBase({
   const controllerRef = useRef<PaymentController | null>(null);
   const onPaymentsChangedRef = useRef(onPaymentsChanged);
   const prevExternalRefreshVersionRef = useRef(externalRefreshVersion);
+  const hasExternalRefreshVersion = externalRefreshVersion !== undefined;
 
   useEffect(() => {
     onPaymentsChangedRef.current = onPaymentsChanged;
@@ -249,6 +257,7 @@ export function PaymentProviderBase({
           await onPaymentsChangedRef.current();
         }
       },
+      invalidationBus,
       getTodayIst,
       getNowIso,
       generateIdempotencyKey,
@@ -270,6 +279,7 @@ export function PaymentProviderBase({
     };
   }, [
     resolveClient,
+    invalidationBus,
     getTodayIst,
     getNowIso,
     generateIdempotencyKey,
@@ -288,6 +298,30 @@ export function PaymentProviderBase({
   }, [externalRefreshVersion]);
 
   useEffect(() => {
+    if (!invalidationBus || access.isAccessResolving) {
+      return;
+    }
+    return attachPropertyInvalidationSubscriber({
+      bus: invalidationBus,
+      userId: access.userId,
+      propertyId: access.activePropertyId,
+      targetDomains: ['payments'],
+      ignoreSources: hasExternalRefreshVersion
+        ? ['payments', 'agreements']
+        : ['payments'],
+      onInvalidate: async () => {
+        await controllerRef.current?.refreshLoadedFinancialViews();
+      },
+    });
+  }, [
+    invalidationBus,
+    hasExternalRefreshVersion,
+    access.userId,
+    access.activePropertyId,
+    access.isAccessResolving,
+  ]);
+
+  useEffect(() => {
     controllerRef.current?.syncAccess({
       userId: access.userId,
       activePropertyId: access.activePropertyId,
@@ -302,6 +336,7 @@ export function PaymentProviderBase({
     access.propertyStatus,
     access.isAccessResolving,
     resolveClient,
+    invalidationBus,
     getTodayIst,
     getNowIso,
     generateIdempotencyKey,

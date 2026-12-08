@@ -38,6 +38,23 @@ export {
   type RoutingSnapshotInput,
 } from './route-guards';
 export { useRouteGuards } from './useRouteGuards';
+export {
+  attachPropertyInvalidationSubscriber,
+  createCoalescedPropertyRefresh,
+  createPropertyInvalidationBus,
+  getSharedPropertyInvalidationBus,
+  type CoalescedPropertyRefresh,
+  type PropertyInvalidationBus,
+  type PropertyInvalidationDomain,
+  type PropertyInvalidationEvent,
+  type PropertyInvalidationPublishInput,
+  type PropertyInvalidationReason,
+  type PropertyInvalidationSource,
+} from './property-invalidation';
+export {
+  usePropertyInvalidation,
+  type UsePropertyInvalidationOptions,
+} from './usePropertyInvalidation';
 export type {
   AccessClientResolverResult,
   AccessContextValue,

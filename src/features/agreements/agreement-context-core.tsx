@@ -10,6 +10,11 @@ import {
 } from 'react';
 
 import {
+  type PropertyInvalidationBus,
+  attachPropertyInvalidationSubscriber,
+} from '@/features/access/property-invalidation';
+
+import {
   type AgreementAccessSyncInput,
   type AgreementController,
   type AgreementControllerSnapshot,
@@ -92,6 +97,7 @@ export interface AgreementProviderBaseProps {
   access: AgreementAccessSyncInput;
   resolveClient: () => AgreementClientResolverResult;
   onAgreementsChanged?: () => Promise<void>;
+  invalidationBus?: PropertyInvalidationBus;
   getTodayIst?: () => string;
 }
 
@@ -138,6 +144,7 @@ export function AgreementProviderBase({
   access,
   resolveClient,
   onAgreementsChanged,
+  invalidationBus,
   getTodayIst,
 }: AgreementProviderBaseProps) {
   const controllerRef = useRef<AgreementController | null>(null);
@@ -160,6 +167,7 @@ export function AgreementProviderBase({
           await onAgreementsChangedRef.current();
         }
       },
+      invalidationBus,
       getTodayIst,
     });
     controllerRef.current = controller;
@@ -175,7 +183,7 @@ export function AgreementProviderBase({
         controllerRef.current = null;
       }
     };
-  }, [resolveClient, getTodayIst]);
+  }, [resolveClient, invalidationBus, getTodayIst]);
 
   useEffect(() => {
     controllerRef.current?.syncAccess({
@@ -192,6 +200,28 @@ export function AgreementProviderBase({
     access.propertyStatus,
     access.isAccessResolving,
     resolveClient,
+    invalidationBus,
+  ]);
+
+  useEffect(() => {
+    if (!invalidationBus || access.isAccessResolving) {
+      return;
+    }
+    return attachPropertyInvalidationSubscriber({
+      bus: invalidationBus,
+      userId: access.userId,
+      propertyId: access.activePropertyId,
+      targetDomains: ['agreements'],
+      ignoreSources: ['agreements'],
+      onInvalidate: async () => {
+        await controllerRef.current?.refreshLoadedAgreementViews();
+      },
+    });
+  }, [
+    invalidationBus,
+    access.userId,
+    access.activePropertyId,
+    access.isAccessResolving,
   ]);
 
   const loadTenantAgreements = useCallback(async (tenantId: string) => {

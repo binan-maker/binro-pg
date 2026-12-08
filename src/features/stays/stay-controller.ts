@@ -1,3 +1,8 @@
+import type {
+  PropertyInvalidationBus,
+  PropertyInvalidationDomain,
+} from '@/features/access/property-invalidation';
+
 import { classifyAndMapStayError } from './errors';
 import {
   fetchAllocatableTenants,
@@ -36,9 +41,16 @@ export interface StayAccessSyncInput {
   isAccessResolving: boolean;
 }
 
+export interface StayChangedMeta {
+  reason: 'confirmed' | 'reconciled' | 'conflict_recovery';
+  operation: 'allocate' | 'transfer' | 'vacate' | 'update_notes';
+  mutationKey: string;
+}
+
 export interface StayControllerOptions {
   resolveClient: () => StayClientResolverResult;
-  onStaysChanged?: () => Promise<void>;
+  onStaysChanged?: (meta?: StayChangedMeta) => Promise<void>;
+  invalidationBus?: PropertyInvalidationBus;
   getTodayIst?: () => string;
 }
 
@@ -141,18 +153,36 @@ export function createStayController(
   async function notifyStaysChangedSafe(
     epoch: number,
     propertyId: string,
-    userId: string
+    userId: string,
+    meta: StayChangedMeta
   ): Promise<void> {
-    if (!options.onStaysChanged) {
-      return;
-    }
     if (!isContextCurrent(epoch, propertyId, userId)) {
       return;
     }
-    try {
-      await options.onStaysChanged();
-    } catch {
-      // Cross-context refresh errors are surfaced by their respective contexts.
+    if (options.onStaysChanged) {
+      try {
+        await options.onStaysChanged(meta);
+      } catch {
+        // Cross-context refresh errors are surfaced by their respective contexts.
+      }
+    }
+    if (
+      options.invalidationBus &&
+      isContextCurrent(epoch, propertyId, userId) &&
+      (meta.reason === 'confirmed' || meta.reason === 'reconciled')
+    ) {
+      const domains: readonly PropertyInvalidationDomain[] =
+        meta.operation === 'update_notes'
+          ? ['tenants', 'stays']
+          : ['structure', 'tenants', 'stays', 'agreements', 'payments', 'home'];
+      options.invalidationBus.publish({
+        propertyId,
+        userId,
+        source: 'stays',
+        domains,
+        reason: meta.reason,
+        mutationKey: meta.mutationKey,
+      });
     }
   }
 
@@ -616,7 +646,14 @@ export function createStayController(
           };
         }
 
-        await notifyStaysChangedSafe(pre.epoch, pre.propertyId, pre.userId);
+        const reconcileReason = reconciled.ok
+          ? 'reconciled'
+          : 'conflict_recovery';
+        await notifyStaysChangedSafe(pre.epoch, pre.propertyId, pre.userId, {
+          reason: reconcileReason,
+          operation: params.operation,
+          mutationKey: params.mutationKey,
+        });
         if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
           return {
             ok: false,
@@ -650,7 +687,11 @@ export function createStayController(
         mapped.category === 'stale_stay' ||
         mapped.category === 'inactive_target'
       ) {
-        await notifyStaysChangedSafe(pre.epoch, pre.propertyId, pre.userId);
+        await notifyStaysChangedSafe(pre.epoch, pre.propertyId, pre.userId, {
+          reason: 'conflict_recovery',
+          operation: params.operation,
+          mutationKey: params.mutationKey,
+        });
         if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
           return {
             ok: false,
@@ -703,7 +744,12 @@ export function createStayController(
         return outcome;
       }
 
-      await notifyStaysChangedSafe(pre.epoch, pre.propertyId, pre.userId);
+      const confirmedReason = outcome.reconciled ? 'reconciled' : 'confirmed';
+      await notifyStaysChangedSafe(pre.epoch, pre.propertyId, pre.userId, {
+        reason: confirmedReason,
+        operation: params.operation,
+        mutationKey: params.mutationKey,
+      });
       if (!isContextCurrent(pre.epoch, pre.propertyId, pre.userId)) {
         return {
           ok: false,

@@ -29,7 +29,6 @@ import { createChunkedSecureStorage } from '@/lib/supabase/chunked-storage';
 import type {
   AuthSessionStorageAdapter,
   FinancialAuditEntityType,
-  PaymentStatus,
   SecureStoreDriver,
   TypedSupabaseClient,
 } from '@/lib/supabase/types';
@@ -51,7 +50,7 @@ import {
   type PaymentContextValue,
 } from '../payment-context-core';
 import { createPaymentController } from '../payment-controller';
-import { buildPendingPaymentStorageKey } from '../pending-payment-storage';
+import { buildPendingRentPaymentStorageKey } from '../pending-payment-storage';
 import { buildPendingReplacementPaymentStorageKey } from '../pending-replacement-storage';
 import { createPaymentDbClientFromSupabase } from '../supabase-client-adapter';
 import type {
@@ -68,6 +67,8 @@ import type {
   PaymentTenantSummaryDbRow,
 } from '../types';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { renderToStaticMarkup } = require('react-dom/server') as {
   renderToStaticMarkup: (element: React.ReactElement) => string;
 };
@@ -90,7 +91,6 @@ const PER_2 = '77777777-7777-4777-8777-777777777772';
 const PER_3 = '77777777-7777-4777-8777-777777777773';
 const PAY_1 = '88888888-8888-4888-8888-888888888801';
 const PAY_2 = '88888888-8888-4888-8888-888888888802';
-const PAY_3 = '88888888-8888-4888-8888-888888888803';
 const PAY_PROP2 = '88888888-8888-4888-8888-888888888899';
 const ALLOC_1 = '99999999-9999-4999-8999-999999999901';
 const ALLOC_2 = '99999999-9999-4999-8999-999999999902';
@@ -304,15 +304,20 @@ function makeAllocationRow(
   return {
     id: ALLOC_1,
     property_id: PROP_1,
+    stay_id: STAY_1,
+    tenant_id: TENANT_1,
     payment_id: PAY_1,
     billing_period_id: PER_1,
     amount_paise: 850000,
+    allocation_source: 'manual',
+    reconciled_from_allocation_id: null,
     status: 'active',
     reversed_at: null,
     reversed_by: null,
     reversal_reason: null,
     created_by: USER_OWNER,
     created_at: '2026-10-05T10:30:01Z',
+    updated_at: '2026-10-05T10:30:01Z',
     ...overrides,
   };
 }
@@ -413,12 +418,12 @@ function createIntegrationPaymentDb(seed?: Partial<IntegrationMockState>) {
   let clockOffset = 0;
 
   const calls = {
-    propertyAuditQueries: [] as Array<{
+    propertyAuditQueries: [] as {
       propertyId: string;
       category?: FinancialAuditEventCategory;
       cursor?: { createdAt: string; id: string } | null;
       limit: number;
-    }>,
+    }[],
     paymentAuditQueries: 0,
     recordPaymentRpcCount: 0,
     replacePaymentRpcCount: 0,
@@ -444,7 +449,7 @@ function createIntegrationPaymentDb(seed?: Partial<IntegrationMockState>) {
         paymentMethodCode: string;
         reference: string | null;
         notes: string | null;
-        allocations: Array<{ billing_period_id: string; amount_paise: number }> | null;
+        allocations: { billing_period_id: string; amount_paise: number }[] | null;
         idempotencyKey: string | null;
       }) => Promise<{ data: string | null; error: PaymentPostgrestErrorLike | null } | undefined>)
     | null = null;
@@ -456,7 +461,7 @@ function createIntegrationPaymentDb(seed?: Partial<IntegrationMockState>) {
         paymentMethodCode: string;
         reference: string | null;
         notes: string | null;
-        allocations: Array<{ billing_period_id: string; amount_paise: number }> | null;
+        allocations: { billing_period_id: string; amount_paise: number }[] | null;
       }) => Promise<{ data: string | null; error: PaymentPostgrestErrorLike | null } | undefined>)
     | null = null;
   let failAllocationIds = new Set<string>();
@@ -477,7 +482,7 @@ function createIntegrationPaymentDb(seed?: Partial<IntegrationMockState>) {
     paymentMethodCode: string;
     reference: string | null;
     notes: string | null;
-    allocations: Array<{ billing_period_id: string; amount_paise: number }> | null;
+    allocations: { billing_period_id: string; amount_paise: number }[] | null;
     idempotencyKey: string | null;
     supersedesPaymentId: string | null;
   }): void {
@@ -538,15 +543,20 @@ function createIntegrationPaymentDb(seed?: Partial<IntegrationMockState>) {
         state.allocations.push({
           id: allocId,
           property_id: stay.property_id,
+          stay_id: stay.id,
+          tenant_id: stay.tenant_id,
           payment_id: params.id,
           billing_period_id: alloc.billing_period_id,
           amount_paise: alloc.amount_paise,
+          allocation_source: 'manual',
+          reconciled_from_allocation_id: null,
           status: 'active',
           reversed_at: null,
           reversed_by: null,
           reversal_reason: null,
           created_by: USER_OWNER,
           created_at: allocTs,
+          updated_at: allocTs,
         });
         auditSeq += 1;
         state.auditLogs.push(
@@ -814,15 +824,20 @@ function createIntegrationPaymentDb(seed?: Partial<IntegrationMockState>) {
       state.allocations.push({
         id: allocId,
         property_id: payment.property_id,
+        stay_id: payment.stay_id,
+        tenant_id: payment.tenant_id,
         payment_id: payment.id,
         billing_period_id: payload.billingPeriodId,
         amount_paise: payload.amountPaise,
+        allocation_source: 'manual',
+        reconciled_from_allocation_id: null,
         status: 'active',
         reversed_at: null,
         reversed_by: null,
         reversal_reason: null,
         created_by: USER_OWNER,
         created_at: ts,
+        updated_at: ts,
       });
       auditSeq += 1;
       state.auditLogs.push(
@@ -994,9 +1009,8 @@ function createMockAgreementClient(shared: {
       due_day: 5,
       status: 'active',
       notes: null,
-      activated_at: '2026-09-01T00:00:00Z',
-      ended_at: null,
       created_by: USER_OWNER,
+      updated_by: USER_OWNER,
       created_at: '2026-09-01T00:00:00Z',
       updated_at: '2026-09-01T00:00:00Z',
     },
@@ -1031,7 +1045,8 @@ function createMockAgreementClient(shared: {
       denominator_days: p.denominator_days,
       calculated_amount_paise: p.calculated_amount_paise,
       status: p.status,
-      source_terms: [],
+      term_slices: [],
+      created_by: USER_OWNER,
       created_at: p.created_at,
     }));
   }
@@ -1208,8 +1223,9 @@ describe('Stage 11C-D-D-D — Financial Audit History Integration & Final Harden
     const ownerPermissions = resolveAccessPermissions('owner', ownerProperty);
     assert.equal(ownerPermissions.canViewAuditReports, true);
 
+    assert.equal(APP_ROUTES.REPORTS_AUDIT, '/reports/audit');
     const routingDecision = evaluateRouteNavigation(
-      APP_ROUTES.REPORTS_AUDIT,
+      '/reports/audit',
       makeRoutingInput({ accessStatus: 'owner', activeRole: 'owner' })
     );
     assert.deepEqual(routingDecision, { allowed: true, redirectTo: null });
@@ -1264,7 +1280,7 @@ describe('Stage 11C-D-D-D — Financial Audit History Integration & Final Harden
     assert.equal(wardenPermissions.canViewAuditReports, false);
 
     const wardenRouting = evaluateRouteNavigation(
-      APP_ROUTES.REPORTS_AUDIT,
+      '/reports/audit',
       makeRoutingInput({ accessStatus: 'warden', activeRole: 'warden' })
     );
     assert.deepEqual(wardenRouting, {
@@ -2316,8 +2332,10 @@ describe('Stage 11C-D-D-D — Financial Audit History Integration & Final Harden
     assert.equal(firstAttempt.ok, false);
     assert.equal(firstAttempt.outcome, 'ambiguous');
     assert.ok(ctrl1.getSnapshot().mutation.unresolvedAmbiguousPayment !== null);
-    const pendingKey = buildPendingPaymentStorageKey(USER_OWNER, PROP_1);
-    assert.ok(rawMap.has(pendingKey));
+    const pendingKey = buildPendingRentPaymentStorageKey(USER_OWNER, PROP_1);
+    assert.ok(pendingKey);
+    assert.ok((await storage.getItem(pendingKey)) !== null);
+    assert.ok(rawMap.size > 0);
     ctrl1.dispose();
 
     // Backend committed before client died; now row is queryable on restart
@@ -2348,11 +2366,13 @@ describe('Stage 11C-D-D-D — Financial Audit History Integration & Final Harden
     const verifyRes = await ctrl2.verifyPendingRentPayment();
     assert.equal(verifyRes.ok, true);
     if (verifyRes.ok) {
-      assert.equal(verifyRes.data.payment.id, PAY_1);
+      assert.equal(verifyRes.data.paymentId, PAY_1);
+      assert.equal(verifyRes.data.detail?.payment.id, PAY_1);
     }
     assert.equal(rpcCallIndex, 1); // Never re-called record_rent_payment RPC
     assert.equal(ctrl2.getSnapshot().mutation.unresolvedAmbiguousPayment, null);
-    assert.equal(rawMap.has(pendingKey), false);
+    assert.equal(await storage.getItem(pendingKey), null);
+    assert.equal(rawMap.size, 0);
     assert.equal(
       ctrl2
         .getSnapshot()
@@ -2401,7 +2421,9 @@ describe('Stage 11C-D-D-D — Financial Audit History Integration & Final Harden
       USER_OWNER,
       PROP_1
     );
-    assert.ok(rawMap.has(replacementKey));
+    assert.ok(replacementKey);
+    assert.ok((await storage.getItem(replacementKey)) !== null);
+    assert.ok(rawMap.size > 0);
     ctrl1.dispose();
 
     assert.ok(deferredReplacePayload !== null);
@@ -2428,11 +2450,12 @@ describe('Stage 11C-D-D-D — Financial Audit History Integration & Final Harden
     const verifyRes = await ctrl2.verifyPendingReplacementPayment();
     assert.equal(verifyRes.ok, true);
     if (verifyRes.ok) {
-      assert.equal(verifyRes.data.payment.id, PAY_2);
+      assert.equal(verifyRes.data.paymentId, PAY_2);
       assert.equal(verifyRes.data.supersededPaymentId, PAY_1);
     }
     assert.equal(db.calls.replacePaymentRpcCount, 1); // Verification only, zero duplicate RPC
-    assert.equal(rawMap.has(replacementKey), false);
+    assert.equal(await storage.getItem(replacementKey), null);
+    assert.equal(rawMap.size, 0);
     assert.equal(
       ctrl2.getSnapshot().detail.bundle?.supersedingPayment?.id,
       PAY_2
@@ -2490,10 +2513,10 @@ describe('Stage 11C-D-D-D — Financial Audit History Integration & Final Harden
     );
 
     // Unsupported entities return null even if paymentId is injected
-    const unsupportedEntities: Array<{
+    const unsupportedEntities: {
       type: FinancialAuditEntityType;
       action: FinancialAuditAction;
-    }> = [
+    }[] = [
       { type: 'security_deposit', action: 'deposit_created' },
       {
         type: 'security_deposit_transaction',

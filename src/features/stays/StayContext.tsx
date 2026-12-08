@@ -1,6 +1,9 @@
 import { type ReactNode, useCallback, useMemo } from 'react';
 
-import { useAccess } from '@/features/access';
+import {
+  getSharedPropertyInvalidationBus,
+  useAccess,
+} from '@/features/access';
 import { useStructure } from '@/features/structure';
 import { useTenants } from '@/features/tenants';
 
@@ -9,6 +12,7 @@ import {
   StayProviderBase,
   useStays,
 } from './stay-context-core';
+import type { StayChangedMeta } from './stay-controller';
 import { resolveSingletonStayClient } from './supabase-client-adapter';
 import type { StayClientResolverResult } from './types';
 
@@ -23,6 +27,10 @@ export function StayProvider({ children, resolveClient }: StayProviderProps) {
   const { status, userId, activeProperty } = useAccess();
   const { refreshStructure } = useStructure();
   const { refreshDirectory, refreshTenantDetail } = useTenants();
+  const invalidationBus = useMemo(
+    () => getSharedPropertyInvalidationBus(),
+    []
+  );
 
   const accessSync = useMemo(
     () => ({
@@ -46,19 +54,26 @@ export function StayProvider({ children, resolveClient }: StayProviderProps) {
     [resolveClient]
   );
 
-  const handleStaysChanged = useCallback(async () => {
-    await Promise.all([
-      refreshStructure(),
-      refreshDirectory(),
-      refreshTenantDetail(),
-    ]);
-  }, [refreshStructure, refreshDirectory, refreshTenantDetail]);
+  const handleStaysChanged = useCallback(
+    async (meta?: StayChangedMeta) => {
+      if (meta && meta.reason !== 'conflict_recovery') {
+        return;
+      }
+      await Promise.all([
+        refreshStructure(),
+        refreshDirectory(),
+        refreshTenantDetail(),
+      ]);
+    },
+    [refreshStructure, refreshDirectory, refreshTenantDetail]
+  );
 
   return (
     <StayProviderBase
       access={accessSync}
       resolveClient={clientResolver}
-      onStaysChanged={handleStaysChanged}>
+      onStaysChanged={handleStaysChanged}
+      invalidationBus={invalidationBus}>
       {children}
     </StayProviderBase>
   );

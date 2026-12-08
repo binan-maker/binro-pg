@@ -1,6 +1,9 @@
 import { type ReactNode, useCallback, useMemo } from 'react';
 
-import { useAccess } from '@/features/access';
+import {
+  getSharedPropertyInvalidationBus,
+  useAccess,
+} from '@/features/access';
 
 import {
   StructureContext,
@@ -22,6 +25,10 @@ export function StructureProvider({
   resolveClient,
 }: StructureProviderProps) {
   const { status, userId, activeProperty } = useAccess();
+  const invalidationBus = useMemo(
+    () => getSharedPropertyInvalidationBus(),
+    []
+  );
 
   const accessSync = useMemo(
     () => ({
@@ -46,7 +53,10 @@ export function StructureProvider({
   );
 
   return (
-    <StructureProviderBase access={accessSync} resolveClient={clientResolver}>
+    <StructureProviderBase
+      access={accessSync}
+      resolveClient={clientResolver}
+      invalidationBus={invalidationBus}>
       {children}
     </StructureProviderBase>
   );

@@ -1,3 +1,4 @@
+import type { PropertyInvalidationBus } from '@/features/access/property-invalidation';
 import {
   type FinancialOperationKind,
   classifyAndMapFinancialError,
@@ -103,6 +104,7 @@ export interface PaymentControllerSnapshot {
 export interface PaymentControllerOptions {
   resolveClient: () => PaymentClientResolverResult;
   onPaymentsChanged?: () => Promise<void>;
+  invalidationBus?: PropertyInvalidationBus;
   getTodayIst?: () => string;
   getNowIso?: () => string;
   generateIdempotencyKey?: () => string;
@@ -2849,6 +2851,15 @@ export function createPaymentController(
         };
       }
 
+      options.invalidationBus?.publish({
+        propertyId: pre.propertyId,
+        userId: pre.userId,
+        source: 'payments',
+        domains: ['payments', 'home'],
+        reason: outcome.reconciled ? 'reconciled' : 'confirmed',
+        mutationKey: params.mutationKey,
+      });
+
       emitMutationState({
         isMutating: false,
         isReconciling: false,
@@ -2918,6 +2929,17 @@ export function createPaymentController(
             category: 'unknown',
             outcome: 'failed',
           };
+        }
+
+        if (reconciled.ok) {
+          options.invalidationBus?.publish({
+            propertyId: pre.propertyId,
+            userId: pre.userId,
+            source: 'payments',
+            domains: ['payments', 'home'],
+            reason: 'reconciled',
+            mutationKey: params.mutationKey,
+          });
         }
 
         const outcomeStatus: PaymentMutationOutcome = reconciled.ok

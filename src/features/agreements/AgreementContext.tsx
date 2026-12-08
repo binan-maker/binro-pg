@@ -1,6 +1,9 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useMemo } from 'react';
 
-import { useAccess } from '@/features/access';
+import {
+  getSharedPropertyInvalidationBus,
+  useAccess,
+} from '@/features/access';
 import { useAuth } from '@/features/auth';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
 
@@ -14,6 +17,10 @@ export interface AgreementProviderProps {
 export function AgreementProvider({ children }: AgreementProviderProps) {
   const { user } = useAuth();
   const { activeProperty, status } = useAccess();
+  const invalidationBus = useMemo(
+    () => getSharedPropertyInvalidationBus(),
+    []
+  );
 
   const activeRole =
     activeProperty?.role === 'owner' || activeProperty?.role === 'warden'
@@ -30,6 +37,7 @@ export function AgreementProvider({ children }: AgreementProviderProps) {
         isAccessResolving: status === 'loading',
       }}
       resolveClient={resolveSingletonAgreementClient}
+      invalidationBus={invalidationBus}
       getTodayIst={getTodayIndianIsoDate}>
       {children}
     </AgreementProviderBase>

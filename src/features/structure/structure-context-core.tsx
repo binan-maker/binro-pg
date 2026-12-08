@@ -10,6 +10,11 @@ import {
 } from 'react';
 
 import {
+  type PropertyInvalidationBus,
+  attachPropertyInvalidationSubscriber,
+} from '@/features/access/property-invalidation';
+
+import {
   buildActiveStayByBedMap,
   computeBuildingSummary,
   computeFloorSummary,
@@ -105,6 +110,7 @@ export interface StructureProviderBaseProps {
   children?: ReactNode;
   access: StructureAccessSyncInput;
   resolveClient: () => StructureClientResolverResult;
+  invalidationBus?: PropertyInvalidationBus;
 }
 
 const INITIAL_CONTEXT_SNAPSHOT: StructureSnapshot = {
@@ -128,6 +134,7 @@ export function StructureProviderBase({
   children,
   access,
   resolveClient,
+  invalidationBus,
 }: StructureProviderBaseProps) {
   const controllerRef = useRef<StructureController | null>(null);
   const [snapshot, setSnapshot] = useState<StructureSnapshot>(
@@ -137,6 +144,7 @@ export function StructureProviderBase({
   useEffect(() => {
     const controller = createStructureController({
       resolveClient,
+      invalidationBus,
     });
     controllerRef.current = controller;
 
@@ -151,7 +159,7 @@ export function StructureProviderBase({
         controllerRef.current = null;
       }
     };
-  }, [resolveClient]);
+  }, [resolveClient, invalidationBus]);
 
   useEffect(() => {
     controllerRef.current?.syncAccess({
@@ -168,6 +176,28 @@ export function StructureProviderBase({
     access.propertyStatus,
     access.isAccessResolving,
     resolveClient,
+    invalidationBus,
+  ]);
+
+  useEffect(() => {
+    if (!invalidationBus || access.isAccessResolving) {
+      return;
+    }
+    return attachPropertyInvalidationSubscriber({
+      bus: invalidationBus,
+      userId: access.userId,
+      propertyId: access.activePropertyId,
+      targetDomains: ['structure'],
+      ignoreSources: ['structure'],
+      onInvalidate: async () => {
+        await controllerRef.current?.refreshStructure();
+      },
+    });
+  }, [
+    invalidationBus,
+    access.userId,
+    access.activePropertyId,
+    access.isAccessResolving,
   ]);
 
   const refreshStructure = useCallback(async () => {

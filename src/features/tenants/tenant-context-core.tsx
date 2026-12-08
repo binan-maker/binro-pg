@@ -10,6 +10,11 @@ import {
 } from 'react';
 
 import {
+  type PropertyInvalidationBus,
+  attachPropertyInvalidationSubscriber,
+} from '@/features/access/property-invalidation';
+
+import {
   type TenantAccessSyncInput,
   type TenantController,
   createTenantController,
@@ -53,6 +58,7 @@ export interface TenantProviderBaseProps {
   access: TenantAccessSyncInput;
   resolveClient: () => TenantClientResolverResult;
   pageSize?: number;
+  invalidationBus?: PropertyInvalidationBus;
 }
 
 const INITIAL_CONTEXT_SNAPSHOT: TenantSnapshot = {
@@ -90,6 +96,7 @@ export function TenantProviderBase({
   access,
   resolveClient,
   pageSize,
+  invalidationBus,
 }: TenantProviderBaseProps) {
   const controllerRef = useRef<TenantController | null>(null);
   const [snapshot, setSnapshot] = useState<TenantSnapshot>(
@@ -131,6 +138,34 @@ export function TenantProviderBase({
     access.propertyStatus,
     access.isAccessResolving,
     resolveClient,
+  ]);
+
+  useEffect(() => {
+    if (!invalidationBus || access.isAccessResolving) {
+      return;
+    }
+    return attachPropertyInvalidationSubscriber({
+      bus: invalidationBus,
+      userId: access.userId,
+      propertyId: access.activePropertyId,
+      targetDomains: ['tenants'],
+      onInvalidate: async () => {
+        const ctrl = controllerRef.current;
+        if (!ctrl) {
+          return;
+        }
+        const jobs: Promise<void>[] = [ctrl.refreshDirectory()];
+        if (ctrl.getSnapshot().detail.tenantId) {
+          jobs.push(ctrl.refreshTenantDetail());
+        }
+        await Promise.all(jobs);
+      },
+    });
+  }, [
+    invalidationBus,
+    access.userId,
+    access.activePropertyId,
+    access.isAccessResolving,
   ]);
 
   const refreshDirectory = useCallback(async () => {
