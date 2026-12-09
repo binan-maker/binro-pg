@@ -2,13 +2,14 @@
 -- BinRo PG — Stage 13C pgTAP Tests: Dedicated Execution Roles & Security Boundary
 -- ============================================================================
 -- Verifies Stage 13C & Corrective 13C closure of F-01, F-02, F-03, FOR SHARE
--- locking helpers, draft stay-close cancellation with planned end_date,
--- stay-close updated_by validation, complete membership isolation, and
--- symmetric auth.uid() privileges:
+-- locking helpers, current_actor_id() / auth.uid() boundary, draft stay-close
+-- cancellation with planned end_date, stay-close updated_by validation,
+-- complete membership isolation, and role-scoped RLS:
 --   1..4   Execution role metadata, zero transitive/cross/non-superuser
 --          membership, zero outbound memberships, zero residual CREATE
---   5..12  Function ownership, FOR SHARE helpers (OWNER TO postgres), security
---          mode, search_path, EXECUTE ACLs, and symmetric auth.uid() check
+--   5..12  Function ownership, FOR SHARE helpers & current_actor_id() (OWNER
+--          TO postgres), security mode, search_path, EXECUTE ACLs, and
+--          auth.uid() / auth schema privilege invariants
 --  13..16  Table/column privilege boundaries & zero upstream UPDATE RLS policies
 --  17..22  Role-specific RLS isolation, null-auth guard & helper ACL denials
 --  23..45  F-01 direct postgres DML/DELETE/SECDEF rejection, authenticated GUC/
@@ -163,11 +164,13 @@ SELECT is(
       AND NOT (p.prosrc ~* 'agreement_write_rpc_in_progress')
       AND NOT (p.prosrc ~* 'FROM\s+public\.properties')
       AND NOT (p.prosrc ~* 'FROM\s+public\.tenant_stays')
+      AND NOT (p.prosrc ~* 'auth\.uid\(')
+      AND (p.prosrc ~* 'app_private\.current_actor_id\(\)')
       AND (p.prosrc ~* 'app_private\.lock_property_for_share_for_agreement')
       AND (p.prosrc ~* 'app_private\.lock_stay_for_share_for_agreement')
   ),
   7,
-  'All 7 agreement/term RPCs are VOLATILE SECURITY DEFINER owned by binro_agreement_writer, GUC-free, and lock properties/stays via helpers'
+  'All 7 agreement/term RPCs are VOLATILE SECURITY DEFINER owned by binro_agreement_writer, GUC-free, and lock properties/stays + actor ID via helpers'
 );
 
 -- 6
@@ -182,14 +185,18 @@ SELECT is(
         FROM pg_catalog.unnest(p.proconfig) AS cfg
         WHERE cfg IN ('search_path=""', 'search_path=')
       )::text || '|' ||
-      (NOT (p.prosrc ~* 'stay_close_sync_in_progress'))::text
+      (
+        NOT (p.prosrc ~* 'stay_close_sync_in_progress')
+        AND NOT (p.prosrc ~* 'auth\.uid\(')
+        AND (p.prosrc ~* 'app_private\.current_actor_id\(\)')
+      )::text
     FROM pg_catalog.pg_proc AS p
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE n.nspname = 'app_private'
       AND p.proname = 'sync_rent_agreement_on_stay_close'
   ),
   'v|true|binro_stay_close_sync|true|true',
-  'app_private.sync_rent_agreement_on_stay_close is VOLATILE SECURITY DEFINER owned by binro_stay_close_sync with empty search_path and zero GUC references'
+  'app_private.sync_rent_agreement_on_stay_close is VOLATILE SECURITY DEFINER owned by binro_stay_close_sync with empty search_path, zero GUC refs, and current_actor_id()'
 );
 
 -- 7
@@ -210,9 +217,11 @@ SELECT is(
       AND NOT (p.prosrc ~* 'agreement_write_rpc_in_progress|stay_close_sync_in_progress')
       AND NOT (p.prosrc ~* '''postgres''')
       AND NOT (p.prosrc ~* 'FROM\s+public\.tenant_stays')
+      AND NOT (p.prosrc ~* 'auth\.uid\(')
+      AND (p.prosrc ~* 'app_private\.current_actor_id\(\)')
   ),
   2,
-  'Both guard trigger functions remain SECURITY INVOKER owned by postgres with zero GUC, postgres, or direct tenant_stays lock bypasses'
+  'Both guard trigger functions remain SECURITY INVOKER owned by postgres with zero GUC, postgres, direct tenant_stays, or raw auth.uid() bypasses'
 );
 
 -- 8
@@ -307,10 +316,40 @@ SELECT is(
 
 -- 12
 SELECT is(
-  pg_catalog.has_function_privilege('binro_agreement_writer', 'auth.uid()', 'EXECUTE')::text || '|' ||
-  pg_catalog.has_function_privilege('binro_stay_close_sync', 'auth.uid()', 'EXECUTE')::text,
-  'true|true',
-  'Both binro_agreement_writer and binro_stay_close_sync retain symmetric EXECUTE privilege on auth.uid()'
+  (
+    SELECT
+      EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_proc AS p
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'app_private'
+          AND p.proname = 'current_actor_id'
+          AND p.provolatile = 's'
+          AND p.prosecdef = true
+          AND p.proowner::regrole::text = 'postgres'
+          AND EXISTS (
+            SELECT 1
+            FROM pg_catalog.unnest(p.proconfig) AS cfg
+            WHERE cfg IN ('search_path=""', 'search_path=')
+          )
+          AND NOT pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE')
+          AND NOT pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+          AND NOT pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+          AND pg_catalog.has_function_privilege('binro_agreement_writer', p.oid, 'EXECUTE')
+          AND pg_catalog.has_function_privilege('binro_stay_close_sync', p.oid, 'EXECUTE')
+      )::text || '|' ||
+      pg_catalog.has_function_privilege('binro_agreement_writer', 'auth.uid()', 'EXECUTE')::text || '|' ||
+      pg_catalog.has_function_privilege('binro_stay_close_sync', 'auth.uid()', 'EXECUTE')::text || '|' ||
+      (
+        NOT COALESCE((SELECT r.rolsuper FROM pg_catalog.pg_roles AS r WHERE r.rolname = current_user), false)
+        OR (
+          pg_catalog.has_schema_privilege('binro_agreement_writer', 'auth', 'USAGE')
+          AND pg_catalog.has_schema_privilege('binro_stay_close_sync', 'auth', 'USAGE')
+        )
+      )::text
+  ),
+  'true|true|true|true',
+  'app_private.current_actor_id() is postgres-owned SECURITY DEFINER scoped to execution roles, and auth schema/uid() privileges hold'
 );
 
 -- ----------------------------------------------------------------------------

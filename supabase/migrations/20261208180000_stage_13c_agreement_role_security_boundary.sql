@@ -39,15 +39,35 @@
 --      transaction automatically. If executed manually via `psql`, invoke with
 --      `psql -1` / `--single-transaction` so any failure rolls back temporary
 --      schema `CREATE` privileges and temporary role memberships.
---   2. PostgreSQL 15 Role Ownership: On `major_version = 15`, `CREATE ROLE` by
---      a `CREATEROLE` actor does not grant implicit creator membership. If run
---      on PostgreSQL 16+ where `ADMIN` membership may exist implicitly, Section 9
---      and Section 10 explicitly clean up and reject residual non-superuser
---      membership (`NOINHERIT` does not prevent `SET ROLE`). Superusers
---      (`postgres` locally, `supabase_admin`) retain cluster-wide superuser
---      semantics, while direct `postgres` DML or unrelated `postgres`
---      `SECURITY DEFINER` functions without assuming the dedicated execution
---      role remain blocked by trigger `current_user` checks.
+--   2. PostgreSQL 15 Role Ownership & Migration-Runner Assumptions:
+--      * Runner identity: This migration modifies objects owned by `postgres`
+--        (`public.properties`, `public.tenant_stays`, `public.rent_agreements`,
+--        `public.rent_agreement_terms`, `app_private.*` helpers/triggers, and
+--        `public.*` RPCs) and sets `OWNER TO postgres` on security helpers
+--        and trigger guards. Therefore, `current_user` must execute as
+--        `postgres` (or a superuser / member of `postgres`) holding either
+--        `SUPERUSER` or `CREATEROLE`.
+--      * PG 15 `CREATEROLE` membership: On `major_version = 15`, `CREATE ROLE`
+--        by a non-superuser `CREATEROLE` actor (e.g., hosted Supabase
+--        `postgres`) does not grant implicit creator membership. Section 2
+--        grants temporary membership in `binro_agreement_writer` /
+--        `binro_stay_close_sync` to `current_user` plus temporary schema
+--        `CREATE` on `public` / `app_private` so Section 7 ownership transfers
+--        succeed, and Section 9 revokes both. On PG 16+ where `ADMIN`
+--        membership may exist implicitly, Sections 1, 9, and 10 explicitly clean
+--        up and reject residual non-superuser membership (`NOINHERIT` does not
+--        prevent `SET ROLE`). Superusers (`postgres` locally, `supabase_admin`)
+--        retain cluster-wide superuser semantics, while direct `postgres` DML
+--        or unrelated `postgres` `SECURITY DEFINER` functions without assuming
+--        the dedicated execution role remain blocked by trigger `current_user`
+--        checks.
+--      * `auth` schema / `auth.uid()` privileges: In Supabase PG 15, `PUBLIC`
+--        does not hold `USAGE` on schema `auth`, and non-superuser `postgres`
+--        on hosted Supabase may lack ownership/`GRANT OPTION` on `auth`.
+--        Section 3 wraps `auth.uid()` in `app_private.current_actor_id()`
+--        (`OWNER TO postgres`, `STABLE SECURITY DEFINER`, `SET search_path = ''`)
+--        granted only to the two execution roles, and additionally grants
+--        `USAGE ON SCHEMA auth` when `current_user` is superuser or owns `auth`.
 -- ============================================================================
 
 -- ----------------------------------------------------------------------------
@@ -57,14 +77,18 @@
 DO $stage_13c_create_roles$
 DECLARE
   v_can_create_role boolean;
+  v_can_act_as_postgres boolean;
 BEGIN
-  SELECT (r.rolsuper OR r.rolcreaterole)
-  INTO v_can_create_role
+  SELECT
+    (r.rolsuper OR r.rolcreaterole),
+    (r.rolsuper OR pg_catalog.pg_has_role(current_user, 'postgres', 'MEMBER'))
+  INTO v_can_create_role, v_can_act_as_postgres
   FROM pg_catalog.pg_roles AS r
   WHERE r.rolname = current_user;
 
-  IF NOT COALESCE(v_can_create_role, false) THEN
-    RAISE EXCEPTION 'Migration role "%" lacks SUPERUSER or CREATEROLE required for Stage 13C role setup', current_user
+  IF NOT COALESCE(v_can_create_role, false)
+     OR NOT COALESCE(v_can_act_as_postgres, false) THEN
+    RAISE EXCEPTION 'Migration role "%" must be postgres (or superuser/member of postgres) with SUPERUSER or CREATEROLE for Stage 13C setup', current_user
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 
@@ -189,6 +213,43 @@ $stage_13c_temp_membership$;
 
 GRANT USAGE ON SCHEMA public, app_private TO binro_agreement_writer;
 GRANT USAGE ON SCHEMA public, app_private TO binro_stay_close_sync;
+
+-- Grant USAGE ON SCHEMA auth when the migration runner holds superuser or auth
+-- schema ownership (local PG 15); on hosted Supabase where auth is owned by
+-- supabase_admin without GRANT OPTION to postgres, app_private.current_actor_id()
+-- (OWNER TO postgres) guarantees runtime auth.uid() resolution without error.
+DO $stage_13c_grant_auth_usage$
+DECLARE
+  v_can_grant_auth boolean;
+BEGIN
+  SELECT
+    COALESCE(r.rolsuper, false)
+    OR pg_catalog.pg_has_role(current_user, n.nspowner, 'MEMBER')
+  INTO v_can_grant_auth
+  FROM pg_catalog.pg_namespace AS n
+  CROSS JOIN pg_catalog.pg_roles AS r
+  WHERE n.nspname = 'auth'
+    AND r.rolname = current_user;
+
+  IF COALESCE(v_can_grant_auth, false) THEN
+    GRANT USAGE ON SCHEMA auth TO binro_agreement_writer, binro_stay_close_sync;
+  END IF;
+END
+$stage_13c_grant_auth_usage$;
+
+CREATE OR REPLACE FUNCTION app_private.current_actor_id()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT auth.uid();
+$$;
+
+ALTER FUNCTION app_private.current_actor_id() OWNER TO postgres;
+REVOKE ALL ON FUNCTION app_private.current_actor_id() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION app_private.current_actor_id() TO binro_agreement_writer, binro_stay_close_sync;
 
 GRANT EXECUTE ON FUNCTION app_private.is_active_property_owner(uuid) TO binro_agreement_writer;
 
@@ -329,7 +390,7 @@ CREATE POLICY properties_select_agreement_writer
   ON public.properties
   FOR SELECT
   TO binro_agreement_writer
-  USING (owner_user_id = (SELECT auth.uid()));
+  USING (owner_user_id = (SELECT app_private.current_actor_id()));
 
 -- public.tenant_stays
 DROP POLICY IF EXISTS tenant_stays_select_agreement_writer ON public.tenant_stays;
@@ -360,8 +421,8 @@ CREATE POLICY rent_agreements_insert_agreement_writer
   FOR INSERT
   TO binro_agreement_writer
   WITH CHECK (
-    created_by = (SELECT auth.uid())
-    AND updated_by = (SELECT auth.uid())
+    created_by = (SELECT app_private.current_actor_id())
+    AND updated_by = (SELECT app_private.current_actor_id())
     AND app_private.is_active_property_owner(property_id)
   );
 
@@ -372,7 +433,7 @@ CREATE POLICY rent_agreements_update_agreement_writer
   TO binro_agreement_writer
   USING (app_private.is_active_property_owner(property_id))
   WITH CHECK (
-    updated_by = (SELECT auth.uid())
+    updated_by = (SELECT app_private.current_actor_id())
     AND app_private.is_active_property_owner(property_id)
   );
 
@@ -398,8 +459,8 @@ CREATE POLICY rent_agreements_update_stay_close_sync
         AND ts.status IN ('vacated', 'transferred')
         AND ts.check_out_date IS NOT NULL
         AND (
-          COALESCE(ts.closed_by, (SELECT auth.uid())) IS NULL
-          OR updated_by = COALESCE(ts.closed_by, (SELECT auth.uid()))
+          COALESCE(ts.closed_by, (SELECT app_private.current_actor_id())) IS NULL
+          OR updated_by = COALESCE(ts.closed_by, (SELECT app_private.current_actor_id()))
         )
     )
   );
@@ -418,7 +479,7 @@ CREATE POLICY rent_agreement_terms_insert_agreement_writer
   FOR INSERT
   TO binro_agreement_writer
   WITH CHECK (
-    created_by = (SELECT auth.uid())
+    created_by = (SELECT app_private.current_actor_id())
     AND app_private.is_active_property_owner(property_id)
   );
 
@@ -471,7 +532,7 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
 
-  v_actor_id := COALESCE(NEW.closed_by, (SELECT auth.uid()));
+  v_actor_id := COALESCE(NEW.closed_by, (SELECT app_private.current_actor_id()));
 
   UPDATE public.rent_agreements
   SET
@@ -524,7 +585,7 @@ DECLARE
   v_agreement_id uuid;
   v_target_status text;
 BEGIN
-  v_caller_id := (SELECT auth.uid());
+  v_caller_id := (SELECT app_private.current_actor_id());
   IF v_caller_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required'
       USING ERRCODE = 'insufficient_privilege';
@@ -654,7 +715,7 @@ DECLARE
   v_agreement public.rent_agreements%ROWTYPE;
   v_updated public.rent_agreements%ROWTYPE;
 BEGIN
-  v_caller_id := (SELECT auth.uid());
+  v_caller_id := (SELECT app_private.current_actor_id());
   IF v_caller_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required'
       USING ERRCODE = 'insufficient_privilege';
@@ -770,7 +831,7 @@ DECLARE
   v_agreement public.rent_agreements%ROWTYPE;
   v_updated public.rent_agreements%ROWTYPE;
 BEGIN
-  v_caller_id := (SELECT auth.uid());
+  v_caller_id := (SELECT app_private.current_actor_id());
   IF v_caller_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required'
       USING ERRCODE = 'insufficient_privilege';
@@ -889,7 +950,7 @@ DECLARE
   v_agreement public.rent_agreements%ROWTYPE;
   v_updated public.rent_agreements%ROWTYPE;
 BEGIN
-  v_caller_id := (SELECT auth.uid());
+  v_caller_id := (SELECT app_private.current_actor_id());
   IF v_caller_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required'
       USING ERRCODE = 'insufficient_privilege';
@@ -992,7 +1053,7 @@ DECLARE
   v_agreement public.rent_agreements%ROWTYPE;
   v_updated public.rent_agreements%ROWTYPE;
 BEGIN
-  v_caller_id := (SELECT auth.uid());
+  v_caller_id := (SELECT app_private.current_actor_id());
   IF v_caller_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required'
       USING ERRCODE = 'insufficient_privilege';
@@ -1103,7 +1164,7 @@ DECLARE
   v_agreement public.rent_agreements%ROWTYPE;
   v_inserted public.rent_agreement_terms%ROWTYPE;
 BEGIN
-  v_caller_id := (SELECT auth.uid());
+  v_caller_id := (SELECT app_private.current_actor_id());
   IF v_caller_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required'
       USING ERRCODE = 'insufficient_privilege';
@@ -1224,7 +1285,7 @@ DECLARE
   v_term public.rent_agreement_terms%ROWTYPE;
   v_updated public.rent_agreement_terms%ROWTYPE;
 BEGIN
-  v_caller_id := (SELECT auth.uid());
+  v_caller_id := (SELECT app_private.current_actor_id());
   IF v_caller_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required'
       USING ERRCODE = 'insufficient_privilege';
@@ -1396,7 +1457,7 @@ BEGIN
 
   -- Active property owner verification for agreement RPC writes.
   IF v_is_agreement_rpc THEN
-    v_actor_id := (SELECT auth.uid());
+    v_actor_id := (SELECT app_private.current_actor_id());
     IF v_actor_id IS NULL THEN
       RAISE EXCEPTION 'Authentication required to manage rent agreements'
         USING ERRCODE = 'insufficient_privilege';
@@ -1490,7 +1551,7 @@ BEGIN
           USING ERRCODE = 'check_violation';
       END IF;
 
-      v_expected_sync_updated_by := COALESCE(v_stay_closed_by, (SELECT auth.uid()), OLD.updated_by);
+      v_expected_sync_updated_by := COALESCE(v_stay_closed_by, (SELECT app_private.current_actor_id()), OLD.updated_by);
       IF NEW.updated_by IS DISTINCT FROM v_expected_sync_updated_by THEN
         RAISE EXCEPTION 'Stay-close synchronization updated_by must match closing actor'
           USING ERRCODE = 'insufficient_privilege';
@@ -1656,7 +1717,7 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  v_actor_id := (SELECT auth.uid());
+  v_actor_id := (SELECT app_private.current_actor_id());
   IF v_actor_id IS NULL THEN
     RAISE EXCEPTION 'Authentication required to manage rent agreement terms'
       USING ERRCODE = 'insufficient_privilege';
@@ -1759,6 +1820,8 @@ DECLARE
   v_sync_ok boolean;
   v_guard_ok boolean;
   v_helper_ok boolean;
+  v_actor_helper_ok boolean;
+  v_is_super_runner boolean;
 BEGIN
   -- 10a. Verify both roles exist with strict NOLOGIN NOINHERIT NOBYPASSRLS attributes
   SELECT count(*)::int
@@ -1847,6 +1910,8 @@ BEGIN
     AND NOT (p.prosrc ~* 'agreement_write_rpc_in_progress')
     AND NOT (p.prosrc ~* 'FROM\s+public\.properties')
     AND NOT (p.prosrc ~* 'FROM\s+public\.tenant_stays')
+    AND NOT (p.prosrc ~* 'auth\.uid\(')
+    AND (p.prosrc ~* 'app_private\.current_actor_id\(\)')
     AND (p.prosrc ~* 'app_private\.lock_property_for_share_for_agreement')
     AND (p.prosrc ~* 'app_private\.lock_stay_for_share_for_agreement');
 
@@ -1873,6 +1938,8 @@ BEGIN
       AND NOT pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
       AND NOT pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
       AND NOT (p.prosrc ~* 'stay_close_sync_in_progress')
+      AND NOT (p.prosrc ~* 'auth\.uid\(')
+      AND (p.prosrc ~* 'app_private\.current_actor_id\(\)')
   )
   INTO v_sync_ok;
 
@@ -1899,7 +1966,9 @@ BEGIN
     AND NOT pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
     AND NOT (p.prosrc ~* 'agreement_write_rpc_in_progress|stay_close_sync_in_progress')
     AND NOT (p.prosrc ~* '''postgres''')
-    AND NOT (p.prosrc ~* 'FROM\s+public\.tenant_stays');
+    AND NOT (p.prosrc ~* 'FROM\s+public\.tenant_stays')
+    AND NOT (p.prosrc ~* 'auth\.uid\(')
+    AND (p.prosrc ~* 'app_private\.current_actor_id\(\)');
 
   IF NOT COALESCE(v_guard_ok, false) THEN
     RAISE EXCEPTION 'Stage 13C verification failed: guard trigger invariant check failed';
@@ -1940,7 +2009,34 @@ BEGIN
     RAISE EXCEPTION 'Stage 13C verification failed: FOR SHARE helper function invariant check failed';
   END IF;
 
-  -- 10f. Verify temporary schema CREATE removed, symmetric auth.uid() EXECUTE, and minimal table/RLS privileges
+  -- 10e3. Verify postgres-owned app_private.current_actor_id() helper
+  SELECT EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'app_private'
+      AND p.proname = 'current_actor_id'
+      AND p.provolatile = 's'
+      AND p.prosecdef = true
+      AND p.proowner::regrole::text = 'postgres'
+      AND EXISTS (
+        SELECT 1
+        FROM pg_catalog.unnest(p.proconfig) AS cfg
+        WHERE cfg IN ('search_path=""', 'search_path=')
+      )
+      AND NOT pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE')
+      AND NOT pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+      AND NOT pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      AND pg_catalog.has_function_privilege('binro_agreement_writer', p.oid, 'EXECUTE')
+      AND pg_catalog.has_function_privilege('binro_stay_close_sync', p.oid, 'EXECUTE')
+  )
+  INTO v_actor_helper_ok;
+
+  IF NOT COALESCE(v_actor_helper_ok, false) THEN
+    RAISE EXCEPTION 'Stage 13C verification failed: current_actor_id() helper invariant check failed';
+  END IF;
+
+  -- 10f. Verify temporary schema CREATE removed, actor-id / auth.uid() privileges, and minimal table/RLS privileges
   IF pg_catalog.has_schema_privilege('binro_agreement_writer', 'public', 'CREATE')
      OR pg_catalog.has_schema_privilege('binro_agreement_writer', 'app_private', 'CREATE')
      OR pg_catalog.has_schema_privilege('binro_stay_close_sync', 'public', 'CREATE')
@@ -1948,11 +2044,23 @@ BEGIN
     RAISE EXCEPTION 'Stage 13C verification failed: residual schema CREATE privilege detected';
   END IF;
 
+  SELECT COALESCE(r.rolsuper, false)
+  INTO v_is_super_runner
+  FROM pg_catalog.pg_roles AS r
+  WHERE r.rolname = current_user;
+
   IF NOT pg_catalog.has_function_privilege('binro_agreement_writer', 'app_private.is_active_property_owner(uuid)', 'EXECUTE')
      OR pg_catalog.has_function_privilege('binro_stay_close_sync', 'app_private.is_active_property_owner(uuid)', 'EXECUTE')
      OR NOT pg_catalog.has_function_privilege('binro_agreement_writer', 'auth.uid()', 'EXECUTE')
-     OR NOT pg_catalog.has_function_privilege('binro_stay_close_sync', 'auth.uid()', 'EXECUTE') THEN
-    RAISE EXCEPTION 'Stage 13C verification failed: helper/auth.uid() EXECUTE privilege invariant mismatch';
+     OR NOT pg_catalog.has_function_privilege('binro_stay_close_sync', 'auth.uid()', 'EXECUTE')
+     OR (
+       v_is_super_runner
+       AND (
+         NOT pg_catalog.has_schema_privilege('binro_agreement_writer', 'auth', 'USAGE')
+         OR NOT pg_catalog.has_schema_privilege('binro_stay_close_sync', 'auth', 'USAGE')
+       )
+     ) THEN
+    RAISE EXCEPTION 'Stage 13C verification failed: helper/auth.uid() privilege invariant mismatch';
   END IF;
 
   IF pg_catalog.has_table_privilege('binro_stay_close_sync', 'public.rent_agreements', 'INSERT')
