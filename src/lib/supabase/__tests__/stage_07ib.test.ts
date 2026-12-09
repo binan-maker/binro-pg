@@ -95,6 +95,11 @@ type ExpectedPublicFunctions =
   | 'preview_agreement_rent_schedule'
   | 'create_rent_agreement'
   | 'activate_rent_agreement'
+  | 'update_draft_rent_agreement'
+  | 'cancel_draft_rent_agreement'
+  | 'end_rent_agreement'
+  | 'add_rent_agreement_term'
+  | 'update_draft_rent_agreement_term'
   | 'generate_rent_billing_periods'
   | 'record_rent_payment'
   | 'allocate_payment_to_period'
@@ -118,7 +123,7 @@ type ExpectedPublicFunctions =
   | 'reactivate_warden_membership'
   | 'revoke_warden_membership';
 
-type _All22FunctionsPresent = Assert<
+type _All32FunctionsPresent = Assert<
   Exact<PublicFunctionName, ExpectedPublicFunctions>
 >;
 
@@ -143,11 +148,23 @@ type _SecurityDepositsInsertNever = Assert<
 type _SecurityDepositTxInsertNever = Assert<
   IsNever<TableInsert<'security_deposit_transactions'>>
 >;
+type _RentAgreementsInsertNever = Assert<
+  IsNever<TableInsert<'rent_agreements'>>
+>;
+type _RentAgreementTermsInsertNever = Assert<
+  IsNever<TableInsert<'rent_agreement_terms'>>
+>;
 type _FinancialAuditLogsInsertNever = Assert<
   IsNever<TableInsert<'financial_audit_logs'>>
 >;
 
 // Read-only / RPC-only tables must NEVER permit direct client updates:
+type _RentAgreementsUpdateNever = Assert<
+  IsNever<TableUpdate<'rent_agreements'>>
+>;
+type _RentAgreementTermsUpdateNever = Assert<
+  IsNever<TableUpdate<'rent_agreement_terms'>>
+>;
 type _BillingPeriodsUpdateNever = Assert<
   IsNever<TableUpdate<'rent_billing_periods'>>
 >;
@@ -205,7 +222,7 @@ const _typeCheckRefs: [
   _NoEnums,
   _NoCompositeTypes,
   _All18TablesPresent,
-  _All22FunctionsPresent,
+  _All32FunctionsPresent,
   _ProfilesInsertNever,
   _PropertyMembersInsertNever,
   _BillingPeriodsInsertNever,
@@ -214,7 +231,11 @@ const _typeCheckRefs: [
   _PaymentAllocationsInsertNever,
   _SecurityDepositsInsertNever,
   _SecurityDepositTxInsertNever,
+  _RentAgreementsInsertNever,
+  _RentAgreementTermsInsertNever,
   _FinancialAuditLogsInsertNever,
+  _RentAgreementsUpdateNever,
+  _RentAgreementTermsUpdateNever,
   _BillingPeriodsUpdateNever,
   _PaymentMethodsUpdateNever,
   _PaymentsUpdateNever,
@@ -230,6 +251,10 @@ const _typeCheckRefs: [
   _ReverseAllocationVoidReturn,
   _SettleDepositVoidReturn,
 ] = [
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
@@ -346,6 +371,49 @@ function createTypedQueryBuilderCheck(client: TypedSupabaseClient) {
         p_deposit_id: 'dep-1',
         p_settlement_notes: 'Settled clean',
       }),
+    updateDraftAgreementRpc: () =>
+      client.rpc('update_draft_rent_agreement', {
+        p_property_id: 'prop-1',
+        p_agreement_id: 'agr-1',
+        p_billing_cycle: 'monthly',
+        p_start_date: '2026-12-01',
+        p_end_date: null,
+        p_clear_end_date: true,
+        p_due_day: 5,
+        p_agreement_number: null,
+        p_clear_agreement_number: true,
+        p_notes: null,
+        p_clear_notes: true,
+      }),
+    cancelDraftAgreementRpc: () =>
+      client.rpc('cancel_draft_rent_agreement', {
+        p_property_id: 'prop-1',
+        p_agreement_id: 'agr-1',
+      }),
+    endAgreementRpc: () =>
+      client.rpc('end_rent_agreement', {
+        p_property_id: 'prop-1',
+        p_agreement_id: 'agr-1',
+        p_end_date: '2026-12-31',
+      }),
+    addAgreementTermRpc: () =>
+      client.rpc('add_rent_agreement_term', {
+        p_property_id: 'prop-1',
+        p_agreement_id: 'agr-1',
+        p_effective_from: '2027-01-01',
+        p_rent_amount_paise: 1250000,
+        p_notes: 'Revision',
+      }),
+    updateDraftAgreementTermRpc: () =>
+      client.rpc('update_draft_rent_agreement_term', {
+        p_property_id: 'prop-1',
+        p_agreement_id: 'agr-1',
+        p_term_id: 'term-1',
+        p_effective_from: '2026-12-05',
+        p_rent_amount_paise: 1100000,
+        p_notes: null,
+        p_clear_notes: true,
+      }),
   };
 }
 
@@ -401,6 +469,11 @@ describe('Stage 07I-B Database Type Reconciliation & Integration Audit', () => {
     assert.equal(typeof buildersB.transferTenantBedRpc, 'function');
     assert.equal(typeof buildersB.recordRentPaymentRpc, 'function');
     assert.equal(typeof buildersB.settleDepositRpc, 'function');
+    assert.equal(typeof buildersB.updateDraftAgreementRpc, 'function');
+    assert.equal(typeof buildersB.cancelDraftAgreementRpc, 'function');
+    assert.equal(typeof buildersB.endAgreementRpc, 'function');
+    assert.equal(typeof buildersB.addAgreementTermRpc, 'function');
+    assert.equal(typeof buildersB.updateDraftAgreementTermRpc, 'function');
 
     registry.reset();
   });
@@ -718,9 +791,9 @@ describe('Stage 07I-B Database Type Reconciliation & Integration Audit', () => {
           /from\(['"]property_members['"]\)[\s\S]{0,160}\.(insert|upsert|delete)\(/,
       },
       {
-        label: 'direct financial/billing table mutation',
+        label: 'direct financial/billing/agreement table mutation',
         regex:
-          /from\(['"](?:payments|payment_allocations|security_deposits|security_deposit_transactions|rent_billing_periods|financial_audit_logs)['"]\)[\s\S]{0,160}\.(insert|update|upsert|delete)\(/,
+          /from\(['"](?:payments|payment_allocations|security_deposits|security_deposit_transactions|rent_billing_periods|rent_agreements|rent_agreement_terms|financial_audit_logs)['"]\)[\s\S]{0,160}\.(insert|update|upsert|delete)\(/,
       },
     ];
 

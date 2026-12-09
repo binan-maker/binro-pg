@@ -1314,7 +1314,7 @@ describe('Stage 11B — Agreement Controller Workflows & Guards', () => {
       /\bas\s+unknown\b/,
       /\bas\s+any\b/,
       /@ts-(?:ignore|expect-error)/,
-      /from\(['"](?:payments|payment_allocations|security_deposits|security_deposit_transactions|rent_billing_periods|financial_audit_logs)['"]\)[\s\S]{0,160}\.(insert|update|upsert|delete)\(/,
+      /from\(['"](?:payments|payment_allocations|security_deposits|security_deposit_transactions|rent_billing_periods|rent_agreements|rent_agreement_terms|financial_audit_logs)['"]\)[\s\S]{0,160}\.(insert|update|upsert|delete)\(/,
     ];
 
     for (const dir of dirsToScan) {

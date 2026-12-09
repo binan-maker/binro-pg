@@ -1,7 +1,7 @@
 /**
  * Migration-derived TypeScript schema contract for BinRo PG `public` schema.
  *
- * Source of truth: SQL migrations from Stage 02 through Stage 12 Phase 5:
+ * Source of truth: SQL migrations from Stage 02 through Stage 13B:
  * - supabase/migrations/20261129204500_stage_02_core_foundation.sql
  * - supabase/migrations/20261129210000_stage_02a_hardening.sql
  * - supabase/migrations/20261129211500_stage_02a_1_update_and_correlation_fix.sql
@@ -19,6 +19,7 @@
  * - supabase/migrations/20261208100000_stage_12_phase5_warden_roster_and_lifecycle.sql
  * - supabase/migrations/20261208120000_stage_13_property_archival_guard.sql
  * - supabase/migrations/20261208140000_stage_13a_activate_rent_agreement_rpc.sql
+ * - supabase/migrations/20261208160000_stage_13b_agreement_write_path_closure.sql
  *
  * Security notes:
  * - Unexposed `app_private` tables, triggers, and helpers are intentionally excluded.
@@ -491,32 +492,8 @@ export interface Database {
           created_at: string;
           updated_at: string;
         };
-        Insert: {
-          id?: string;
-          property_id: string;
-          tenant_id: string;
-          stay_id: string;
-          agreement_number?: string | null;
-          billing_cycle?: BillingCycle;
-          start_date: string;
-          end_date?: string | null;
-          due_day?: number;
-          status?: RentAgreementStatus;
-          notes?: string | null;
-          created_by?: string;
-          updated_by?: string;
-          created_at?: string;
-          updated_at?: string;
-        };
-        Update: {
-          agreement_number?: string | null;
-          billing_cycle?: BillingCycle;
-          start_date?: string;
-          end_date?: string | null;
-          due_day?: number;
-          status?: RentAgreementStatus;
-          notes?: string | null;
-        };
+        Insert: never;
+        Update: never;
         Relationships: [
           {
             foreignKeyName: 'rent_agreements_property_id_fkey';
@@ -545,21 +522,8 @@ export interface Database {
           created_by: string;
           created_at: string;
         };
-        Insert: {
-          id?: string;
-          property_id: string;
-          agreement_id: string;
-          effective_from: string;
-          rent_amount_paise: number;
-          notes?: string | null;
-          created_by?: string;
-          created_at?: string;
-        };
-        Update: {
-          effective_from?: string;
-          rent_amount_paise?: number;
-          notes?: string | null;
-        };
+        Insert: never;
+        Update: never;
         Relationships: [
           {
             foreignKeyName: 'rent_agreement_terms_property_id_fkey';
@@ -951,6 +915,59 @@ export interface Database {
           p_agreement_id: string;
         };
         Returns: Database['public']['Tables']['rent_agreements']['Row'][];
+      };
+      update_draft_rent_agreement: {
+        Args: {
+          p_property_id: string;
+          p_agreement_id: string;
+          p_billing_cycle?: string | null;
+          p_start_date?: string | null;
+          p_end_date?: string | null;
+          p_clear_end_date?: boolean;
+          p_due_day?: number | null;
+          p_agreement_number?: string | null;
+          p_clear_agreement_number?: boolean;
+          p_notes?: string | null;
+          p_clear_notes?: boolean;
+        };
+        Returns: Database['public']['Tables']['rent_agreements']['Row'][];
+      };
+      cancel_draft_rent_agreement: {
+        Args: {
+          p_property_id: string;
+          p_agreement_id: string;
+        };
+        Returns: Database['public']['Tables']['rent_agreements']['Row'][];
+      };
+      end_rent_agreement: {
+        Args: {
+          p_property_id: string;
+          p_agreement_id: string;
+          p_end_date: string | null;
+        };
+        Returns: Database['public']['Tables']['rent_agreements']['Row'][];
+      };
+      add_rent_agreement_term: {
+        Args: {
+          p_property_id: string;
+          p_agreement_id: string;
+          p_effective_from: string;
+          p_rent_amount_paise: number;
+          p_notes?: string | null;
+        };
+        Returns: Database['public']['Tables']['rent_agreement_terms']['Row'][];
+      };
+      update_draft_rent_agreement_term: {
+        Args: {
+          p_property_id: string;
+          p_agreement_id: string;
+          p_term_id: string;
+          p_effective_from?: string | null;
+          p_rent_amount_paise?: number | null;
+          p_notes?: string | null;
+          p_clear_notes?: boolean;
+        };
+        Returns: Database['public']['Tables']['rent_agreement_terms']['Row'][];
       };
       generate_rent_billing_periods: {
         Args: {

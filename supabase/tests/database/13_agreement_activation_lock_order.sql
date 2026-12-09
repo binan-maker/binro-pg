@@ -48,26 +48,46 @@ SELECT is(
     WHERE n.nspname = 'public'
       AND p.proname = 'activate_rent_agreement'
   ),
-  'v|false|postgres|true|true|false',
-  'public.activate_rent_agreement is VOLATILE SECURITY INVOKER owned by postgres with empty search_path and authenticated-only EXECUTE'
+  'v|true|binro_agreement_writer|true|true|false',
+  'public.activate_rent_agreement is VOLATILE SECURITY DEFINER owned by binro_agreement_writer with empty search_path and authenticated-only EXECUTE'
 );
 
 -- 2
 SELECT is(
   (
     SELECT
-      pg_catalog.strpos(p.prosrc, 'FROM public.properties AS p') > 0
-      AND pg_catalog.strpos(p.prosrc, 'FROM public.tenant_stays AS ts') > 0
+      pg_catalog.strpos(p.prosrc, 'app_private.lock_property_for_share_for_agreement') > 0
+      AND pg_catalog.strpos(p.prosrc, 'app_private.lock_stay_for_share_for_agreement') > 0
       AND pg_catalog.strpos(p.prosrc, 'FROM public.rent_agreements AS ra') > 0
       AND pg_catalog.strpos(p.prosrc, 'UPDATE public.rent_agreements AS ra') > 0
-      AND pg_catalog.strpos(p.prosrc, 'FROM public.properties AS p')
-          < pg_catalog.strpos(p.prosrc, 'FROM public.tenant_stays AS ts')
-      AND pg_catalog.strpos(p.prosrc, 'FROM public.tenant_stays AS ts')
+      AND pg_catalog.strpos(p.prosrc, 'app_private.lock_property_for_share_for_agreement')
+          < pg_catalog.strpos(p.prosrc, 'app_private.lock_stay_for_share_for_agreement')
+      AND pg_catalog.strpos(p.prosrc, 'app_private.lock_stay_for_share_for_agreement')
           < pg_catalog.strpos(p.prosrc, 'FOR UPDATE')
       AND pg_catalog.strpos(p.prosrc, 'FOR UPDATE')
           < pg_catalog.strpos(p.prosrc, 'UPDATE public.rent_agreements AS ra')
-      AND (p.prosrc ~* 'FROM\s+public\.properties\s+AS\s+p\s+WHERE\s+p\.id\s*=\s*p_property_id\s+FOR\s+SHARE')
-      AND (p.prosrc ~* 'FROM\s+public\.tenant_stays\s+AS\s+ts[\s\S]*FOR\s+SHARE')
+      AND (p.prosrc ~* 'app_private\.lock_property_for_share_for_agreement\(p_property_id\)')
+      AND (p.prosrc ~* 'app_private\.lock_stay_for_share_for_agreement\(v_stay_id\)')
+      AND EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_proc AS hp
+        JOIN pg_catalog.pg_namespace AS hn ON hn.oid = hp.pronamespace
+        WHERE hn.nspname = 'app_private'
+          AND hp.proname = 'lock_property_for_share_for_agreement'
+          AND hp.prosecdef = true
+          AND hp.proowner::regrole::text = 'postgres'
+          AND (hp.prosrc ~* 'FROM\s+public\.properties[\s\S]*FOR\s+SHARE')
+      )
+      AND EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_proc AS hs
+        JOIN pg_catalog.pg_namespace AS hn2 ON hn2.oid = hs.pronamespace
+        WHERE hn2.nspname = 'app_private'
+          AND hs.proname = 'lock_stay_for_share_for_agreement'
+          AND hs.prosecdef = true
+          AND hs.proowner::regrole::text = 'postgres'
+          AND (hs.prosrc ~* 'FROM\s+public\.tenant_stays[\s\S]*FOR\s+SHARE')
+      )
     FROM pg_catalog.pg_proc AS p
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public'
@@ -95,7 +115,7 @@ INSERT INTO public.properties (id, owner_user_id, name, city, status)
 VALUES
   ('bb13a000-0000-0000-0000-000000000001', 'aa13a000-0000-0000-0000-000000000001', 'PG 13A Active', 'Bengaluru', 'active'),
   ('bb13a000-0000-0000-0000-000000000002', 'aa13a000-0000-0000-0000-000000000001', 'PG 13A Secondary', 'Bengaluru', 'active'),
-  ('bb13a000-0000-0000-0000-000000000003', 'aa13a000-0000-0000-0000-000000000001', 'PG 13A Archived', 'Bengaluru', 'archived');
+  ('bb13a000-0000-0000-0000-000000000003', 'aa13a000-0000-0000-0000-000000000001', 'PG 13A Archived', 'Bengaluru', 'active');
 
 INSERT INTO public.property_members (property_id, user_id, role, status, invited_by)
 VALUES
@@ -138,14 +158,21 @@ VALUES
   ('1113a000-0000-0000-0000-000000000004', 'bb13a000-0000-0000-0000-000000000002', 'Tenant 13A-Sec', '9813100004', 'aa13a000-0000-0000-0000-000000000001'),
   ('1113a000-0000-0000-0000-000000000005', 'bb13a000-0000-0000-0000-000000000003', 'Tenant 13A-Arch', '9813100005', 'aa13a000-0000-0000-0000-000000000001');
 
--- Historical vacated stay + draft agreement on Archived property (seeded as postgres)
+-- Historical vacated stay + draft agreement seeded via RPC before archiving PG 13A Archived
 INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, check_out_date, status, created_by, closed_by)
 VALUES
   ('2213a000-0000-0000-0000-000000000005', 'bb13a000-0000-0000-0000-000000000003', '1113a000-0000-0000-0000-000000000005', 'ff13a000-0000-0000-0000-000000000005', DATE '2026-01-01', DATE '2026-01-20', 'vacated', 'aa13a000-0000-0000-0000-000000000001', 'aa13a000-0000-0000-0000-000000000001');
 
+SET LOCAL ROLE binro_agreement_writer;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa13a000-0000-0000-0000-000000000001","role":"authenticated"}';
 INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
 VALUES
   ('3313a000-0000-0000-0000-000000000099', 'bb13a000-0000-0000-0000-000000000003', '1113a000-0000-0000-0000-000000000005', '2213a000-0000-0000-0000-000000000005', '13A-ARCH-DRAFT', 'monthly', DATE '2026-01-01', 5, 'draft', 'aa13a000-0000-0000-0000-000000000001', 'aa13a000-0000-0000-0000-000000000001');
+RESET ROLE;
+
+UPDATE public.properties
+SET status = 'archived'
+WHERE id = 'bb13a000-0000-0000-0000-000000000003';
 
 -- Active operational fixtures as Owner A13A
 SET LOCAL ROLE authenticated;
@@ -191,7 +218,10 @@ BEGIN
 END $seed_agreements$;
 
 -- Draft without initial rent term (tests guard_rent_agreement_write_trg inside RPC)
-INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status)
+RESET ROLE;
+SET LOCAL ROLE binro_agreement_writer;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa13a000-0000-0000-0000-000000000001","role":"authenticated"}';
+INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
 VALUES (
   '3313a000-0000-0000-0000-000000000002',
   'bb13a000-0000-0000-0000-000000000001',
@@ -201,8 +231,13 @@ VALUES (
   'monthly',
   DATE '2026-02-01',
   5,
-  'draft'
+  'draft',
+  'aa13a000-0000-0000-0000-000000000001',
+  'aa13a000-0000-0000-0000-000000000001'
 );
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa13a000-0000-0000-0000-000000000001","role":"authenticated"}';
 
 -- Defensive vacated-stay draft (disabling checkout sync trigger only for setup)
 DO $seed_vacated_draft$
@@ -388,9 +423,10 @@ SELECT throws_ok(
 );
 
 -- Cancel the vacated-stay draft and test closed-status stale behavior
-UPDATE public.rent_agreements
-SET status = 'cancelled'
-WHERE id = pg_catalog.current_setting('binro_test.s13a_ag_vac', true)::uuid;
+SELECT * FROM public.cancel_draft_rent_agreement(
+  'bb13a000-0000-0000-0000-000000000001',
+  pg_catalog.current_setting('binro_test.s13a_ag_vac', true)::uuid
+);
 
 -- 18: Cancelled agreement returns 0 rows cleanly (simulates post-checkout stale activation -> PGRST116)
 SELECT is(
@@ -421,9 +457,12 @@ BEGIN
       pg_catalog.current_setting('binro_test.s13a_ag_sec', true)::uuid
     )
   );
-  UPDATE public.rent_agreements
-  SET status = 'ended', end_date = DATE '2026-02-15'
-  WHERE id = v_ag_end;
+  PERFORM *
+  FROM public.end_rent_agreement(
+    'bb13a000-0000-0000-0000-000000000002',
+    v_ag_end,
+    DATE '2026-02-15'
+  );
 END $ended_ag$;
 
 -- 19: Ended agreement returns 0 rows cleanly

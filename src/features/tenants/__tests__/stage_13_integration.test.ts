@@ -424,12 +424,12 @@ describe('Stage 13: Integration wiring and Android release configuration', () =>
     assert.doesNotMatch(raw, /service_role|sb_secret_|password|keystore|token/i);
   });
 
-  it('preserves all 15 historical migrations, adds Stage 13 (#16) and Stage 13A (#17) migrations, and balances Phase 5 (62), Stage 13 (30), and Stage 13A (22) pgTAP plans', () => {
+  it('preserves all 15 historical migrations, adds Stage 13 (#16), Stage 13A (#17), Stage 13B (#18), and Stage 13C (#19) migrations, and balances Phase 5 (62), Stage 13 (30), Stage 13A (22), Stage 13B (59), and Stage 13C (74) pgTAP plans', () => {
     const migrations = fs
       .readdirSync(path.join(REPO_ROOT, 'supabase/migrations'))
       .filter((name) => name.endsWith('.sql'))
       .sort();
-    assert.equal(migrations.length, 17);
+    assert.equal(migrations.length, 19);
     assert.equal(
       migrations[14],
       '20261208100000_stage_12_phase5_warden_roster_and_lifecycle.sql'
@@ -439,15 +439,23 @@ describe('Stage 13: Integration wiring and Android release configuration', () =>
       '20261208120000_stage_13_property_archival_guard.sql'
     );
     assert.equal(
-      migrations[migrations.length - 1],
+      migrations[16],
       '20261208140000_stage_13a_activate_rent_agreement_rpc.sql'
+    );
+    assert.equal(
+      migrations[17],
+      '20261208160000_stage_13b_agreement_write_path_closure.sql'
+    );
+    assert.equal(
+      migrations[migrations.length - 1],
+      '20261208180000_stage_13c_agreement_role_security_boundary.sql'
     );
 
     const dbTests = fs
       .readdirSync(path.join(REPO_ROOT, 'supabase/tests/database'))
       .filter((name) => name.endsWith('.sql'))
       .sort();
-    assert.equal(dbTests.length, 13);
+    assert.equal(dbTests.length, 15);
 
     const phase5Sql = fs.readFileSync(
       path.join(
@@ -481,5 +489,27 @@ describe('Stage 13: Integration wiring and Android release configuration', () =>
     assert.match(stage13aSql, /SELECT\s+plan\(22\);/);
     assert.match(stage13aSql, /SELECT\s+\*\s+FROM\s+finish\(\);/);
     assert.match(stage13aSql, /ROLLBACK;/);
+
+    const stage13bSql = fs.readFileSync(
+      path.join(
+        REPO_ROOT,
+        'supabase/tests/database/14_agreement_write_path_closure.sql'
+      ),
+      'utf8'
+    );
+    assert.match(stage13bSql, /SELECT\s+plan\(59\);/);
+    assert.match(stage13bSql, /SELECT\s+\*\s+FROM\s+finish\(\);/);
+    assert.match(stage13bSql, /ROLLBACK;/);
+
+    const stage13cSql = fs.readFileSync(
+      path.join(
+        REPO_ROOT,
+        'supabase/tests/database/15_agreement_security_boundary.sql'
+      ),
+      'utf8'
+    );
+    assert.match(stage13cSql, /SELECT\s+plan\(74\);/);
+    assert.match(stage13cSql, /SELECT\s+\*\s+FROM\s+finish\(\);/);
+    assert.match(stage13cSql, /ROLLBACK;/);
   });
 });

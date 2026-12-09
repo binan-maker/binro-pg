@@ -106,31 +106,41 @@ SELECT is(
         pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE')
         OR pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
       )::text || '|' ||
-      (p.prosrc ~* 'FROM\s+public\.properties\s+AS\s+p\s+WHERE\s+p\.id\s*=\s*p_property_id\s+FOR\s+SHARE')::text
+      (p.prosrc ~* 'app_private\.lock_property_for_share_for_agreement\(p_property_id\)')::text || '|' ||
+      EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_proc AS hp
+        JOIN pg_catalog.pg_namespace AS hn ON hn.oid = hp.pronamespace
+        WHERE hn.nspname = 'app_private'
+          AND hp.proname = 'lock_property_for_share_for_agreement'
+          AND hp.prosecdef = true
+          AND hp.proowner::regrole::text = 'postgres'
+          AND (hp.prosrc ~* 'FROM\s+public\.properties\s+AS\s+p[\s\S]*FOR\s+SHARE')
+      )::text
     FROM pg_catalog.pg_proc AS p
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public'
       AND p.proname = 'create_rent_agreement'
   ),
-  'false|postgres|true|true|false|true',
-  'public.create_rent_agreement preserves SECURITY INVOKER/grants and acquires Tier 1 properties FOR SHARE'
+  'true|binro_agreement_writer|true|true|false|true|true',
+  'public.create_rent_agreement uses SECURITY DEFINER (owned by binro_agreement_writer) and acquires Tier 1 properties FOR SHARE via postgres helper'
 );
 
 -- 5
 SELECT is(
   (
     SELECT
-      pg_catalog.strpos(p.prosrc, 'FROM public.properties') > 0
-      AND pg_catalog.strpos(p.prosrc, 'FROM public.tenant_stays') > 0
-      AND pg_catalog.strpos(p.prosrc, 'FROM public.properties')
-          < pg_catalog.strpos(p.prosrc, 'FROM public.tenant_stays')
+      pg_catalog.strpos(p.prosrc, 'app_private.lock_property_for_share_for_agreement') > 0
+      AND pg_catalog.strpos(p.prosrc, 'app_private.lock_stay_for_share_for_agreement') > 0
+      AND pg_catalog.strpos(p.prosrc, 'app_private.lock_property_for_share_for_agreement')
+          < pg_catalog.strpos(p.prosrc, 'app_private.lock_stay_for_share_for_agreement')
     FROM pg_catalog.pg_proc AS p
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE n.nspname = 'public'
       AND p.proname = 'create_rent_agreement'
   ),
   true,
-  'public.create_rent_agreement locks Tier 1 public.properties before querying Tier 7 public.tenant_stays'
+  'public.create_rent_agreement locks Tier 1 public.properties before locking Tier 7 public.tenant_stays'
 );
 
 -- ----------------------------------------------------------------------------
@@ -373,9 +383,11 @@ SELECT throws_ok(
   'Archival rejected when only an active rent agreement exists (defense-in-depth)'
 );
 
-UPDATE public.rent_agreements
-SET status = 'ended', end_date = DATE '2026-02-15'
-WHERE id = pg_catalog.current_setting('binro_test.s13_ag_iso', true)::uuid;
+SELECT * FROM public.end_rent_agreement(
+  'bb130000-0000-0000-0000-000000000001',
+  pg_catalog.current_setting('binro_test.s13_ag_iso', true)::uuid,
+  DATE '2026-02-15'
+);
 
 -- ----------------------------------------------------------------------------
 -- 4. Clean Archival, Cross-Property Isolation & Reactivation (16..20)

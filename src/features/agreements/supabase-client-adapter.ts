@@ -1,7 +1,6 @@
 import {
   initializeSupabaseClient,
   SupabaseConfigurationError,
-  type TableUpdate,
   type TypedSupabaseClient,
 } from '@/lib/supabase';
 
@@ -241,33 +240,20 @@ export function createAgreementDbClientFromSupabase(
     },
 
     async updateDraftAgreement(propertyId, agreementId, patch) {
-      const updatePatch: TableUpdate<'rent_agreements'> = {};
-      if (patch.agreement_number !== undefined) {
-        updatePatch.agreement_number = patch.agreement_number;
-      }
-      if (patch.billing_cycle !== undefined) {
-        updatePatch.billing_cycle = patch.billing_cycle;
-      }
-      if (patch.start_date !== undefined) {
-        updatePatch.start_date = patch.start_date;
-      }
-      if (patch.end_date !== undefined) {
-        updatePatch.end_date = patch.end_date;
-      }
-      if (patch.due_day !== undefined) {
-        updatePatch.due_day = patch.due_day;
-      }
-      if (patch.notes !== undefined) {
-        updatePatch.notes = patch.notes;
-      }
-
       const { data, error } = await supabase
-        .from('rent_agreements')
-        .update(updatePatch)
-        .eq('id', agreementId)
-        .eq('property_id', propertyId)
-        .eq('status', 'draft')
-        .select(AGREEMENT_COLUMNS)
+        .rpc('update_draft_rent_agreement', {
+          p_property_id: propertyId,
+          p_agreement_id: agreementId,
+          p_billing_cycle: patch.billing_cycle ?? null,
+          p_start_date: patch.start_date ?? null,
+          p_end_date: patch.end_date ?? null,
+          p_clear_end_date: patch.end_date === null,
+          p_due_day: patch.due_day ?? null,
+          p_agreement_number: patch.agreement_number ?? null,
+          p_clear_agreement_number: patch.agreement_number === null,
+          p_notes: patch.notes ?? null,
+          p_clear_notes: patch.notes === null,
+        })
         .single();
 
       return { data: data ?? null, error };
@@ -294,61 +280,63 @@ export function createAgreementDbClientFromSupabase(
         return { data: data ?? null, error };
       }
 
-      const updatePatch: TableUpdate<'rent_agreements'> = {
-        status: patch.status,
-      };
-      if (patch.end_date !== undefined) {
-        updatePatch.end_date = patch.end_date;
+      if (expectedCurrentStatus === 'draft' && patch.status === 'cancelled') {
+        const { data, error } = await supabase
+          .rpc('cancel_draft_rent_agreement', {
+            p_property_id: propertyId,
+            p_agreement_id: agreementId,
+          })
+          .single();
+
+        return { data: data ?? null, error };
       }
 
-      const { data, error } = await supabase
-        .from('rent_agreements')
-        .update(updatePatch)
-        .eq('id', agreementId)
-        .eq('property_id', propertyId)
-        .eq('status', expectedCurrentStatus)
-        .select(AGREEMENT_COLUMNS)
-        .single();
+      if (expectedCurrentStatus === 'active' && patch.status === 'ended') {
+        const { data, error } = await supabase
+          .rpc('end_rent_agreement', {
+            p_property_id: propertyId,
+            p_agreement_id: agreementId,
+            p_end_date: patch.end_date ?? null,
+          })
+          .single();
 
-      return { data: data ?? null, error };
+        return { data: data ?? null, error };
+      }
+
+      return {
+        data: null,
+        error: {
+          code: '23514',
+          message: 'Unsupported rent agreement transition',
+        },
+      };
     },
 
     async insertAgreementTerm(payload) {
       const { data, error } = await supabase
-        .from('rent_agreement_terms')
-        .insert({
-          property_id: payload.propertyId,
-          agreement_id: payload.agreementId,
-          effective_from: payload.effectiveFrom,
-          rent_amount_paise: payload.rentAmountPaise,
-          notes: payload.notes,
-          created_by: payload.createdBy,
+        .rpc('add_rent_agreement_term', {
+          p_property_id: payload.propertyId,
+          p_agreement_id: payload.agreementId,
+          p_effective_from: payload.effectiveFrom,
+          p_rent_amount_paise: payload.rentAmountPaise,
+          p_notes: payload.notes,
         })
-        .select(TERM_COLUMNS)
         .single();
 
       return { data: data ?? null, error };
     },
 
     async updateDraftAgreementTerm(propertyId, agreementId, termId, patch) {
-      const updatePatch: TableUpdate<'rent_agreement_terms'> = {};
-      if (patch.effective_from !== undefined) {
-        updatePatch.effective_from = patch.effective_from;
-      }
-      if (patch.rent_amount_paise !== undefined) {
-        updatePatch.rent_amount_paise = patch.rent_amount_paise;
-      }
-      if (patch.notes !== undefined) {
-        updatePatch.notes = patch.notes;
-      }
-
       const { data, error } = await supabase
-        .from('rent_agreement_terms')
-        .update(updatePatch)
-        .eq('id', termId)
-        .eq('agreement_id', agreementId)
-        .eq('property_id', propertyId)
-        .select(TERM_COLUMNS)
+        .rpc('update_draft_rent_agreement_term', {
+          p_property_id: propertyId,
+          p_agreement_id: agreementId,
+          p_term_id: termId,
+          p_effective_from: patch.effective_from ?? null,
+          p_rent_amount_paise: patch.rent_amount_paise ?? null,
+          p_notes: patch.notes ?? null,
+          p_clear_notes: patch.notes === null,
+        })
         .single();
 
       return { data: data ?? null, error };

@@ -116,7 +116,10 @@ interface RecordedTableUpdate {
 }
 
 function createSpySupabaseClient(options: {
-  rpcResult: () => Promise<{ data: unknown; error: unknown }>;
+  rpcResult: (
+    fn: string,
+    args: Record<string, unknown>
+  ) => Promise<{ data: unknown; error: unknown }>;
   tableUpdateResult?: () => Promise<{ data: unknown; error: unknown }>;
 }) {
   const rpcCalls: RecordedRpcCall[] = [];
@@ -126,7 +129,7 @@ function createSpySupabaseClient(options: {
     rpc(fn: string, args: Record<string, unknown>) {
       rpcCalls.push({ fn, args });
       return {
-        single: () => options.rpcResult(),
+        single: () => options.rpcResult(fn, args),
       };
     },
     from(table: string) {
@@ -164,7 +167,7 @@ function createSpySupabaseClient(options: {
 }
 
 describe('Stage 13A — Lock-Ordered Agreement Activation RPC & Adapter Routing', () => {
-  it('routes draft -> active through activate_rent_agreement RPC and keeps draft -> cancelled / active -> ended on table update', async () => {
+  it('routes draft -> active, draft -> cancelled, and active -> ended through Stage 13A/13B RPCs with zero table updates', async () => {
     const createAgreementDbClientFromSupabase =
       await loadCreateAgreementDbClientFromSupabase();
     const activatedRow = makeAgreementRow({
@@ -177,10 +180,19 @@ describe('Stage 13A — Lock-Ordered Agreement Activation RPC & Adapter Routing'
       end_date: '2026-12-10',
     });
 
-    let updateReturn = cancelledRow;
     const spy = createSpySupabaseClient({
-      rpcResult: async () => ({ data: activatedRow, error: null }),
-      tableUpdateResult: async () => ({ data: updateReturn, error: null }),
+      rpcResult: async (fn) => {
+        if (fn === 'activate_rent_agreement') {
+          return { data: activatedRow, error: null };
+        }
+        if (fn === 'cancel_draft_rent_agreement') {
+          return { data: cancelledRow, error: null };
+        }
+        if (fn === 'end_rent_agreement') {
+          return { data: endedRow, error: null };
+        }
+        return { data: null, error: { code: '42883', message: `Unexpected RPC: ${fn}` } };
+      },
     });
 
     const client = createAgreementDbClientFromSupabase(spy.supabase);
@@ -209,17 +221,14 @@ describe('Stage 13A — Lock-Ordered Agreement Activation RPC & Adapter Routing'
     );
     assert.equal(cancelRes.error, null);
     assert.equal(cancelRes.data?.status, 'cancelled');
-    assert.equal(spy.rpcCalls.length, 1);
-    assert.equal(spy.tableUpdates.length, 1);
-    assert.equal(spy.tableUpdates[0]?.table, 'rent_agreements');
-    assert.deepEqual(spy.tableUpdates[0]?.patch, { status: 'cancelled' });
-    assert.deepEqual(spy.tableUpdates[0]?.filters, {
-      id: AGR_1,
-      property_id: PROP_1,
-      status: 'draft',
+    assert.equal(spy.rpcCalls.length, 2);
+    assert.equal(spy.rpcCalls[1]?.fn, 'cancel_draft_rent_agreement');
+    assert.deepEqual(spy.rpcCalls[1]?.args, {
+      p_property_id: PROP_1,
+      p_agreement_id: AGR_1,
     });
+    assert.equal(spy.tableUpdates.length, 0);
 
-    updateReturn = endedRow;
     const endRes = await client.transitionAgreementStatus(
       PROP_1,
       AGR_1,
@@ -228,17 +237,28 @@ describe('Stage 13A — Lock-Ordered Agreement Activation RPC & Adapter Routing'
     );
     assert.equal(endRes.error, null);
     assert.equal(endRes.data?.status, 'ended');
-    assert.equal(spy.rpcCalls.length, 1);
-    assert.equal(spy.tableUpdates.length, 2);
-    assert.deepEqual(spy.tableUpdates[1]?.patch, {
-      status: 'ended',
-      end_date: '2026-12-10',
+    assert.equal(spy.rpcCalls.length, 3);
+    assert.equal(spy.rpcCalls[2]?.fn, 'end_rent_agreement');
+    assert.deepEqual(spy.rpcCalls[2]?.args, {
+      p_property_id: PROP_1,
+      p_agreement_id: AGR_1,
+      p_end_date: '2026-12-10',
     });
-    assert.deepEqual(spy.tableUpdates[1]?.filters, {
-      id: AGR_1,
-      property_id: PROP_1,
-      status: 'active',
+    assert.equal(spy.tableUpdates.length, 0);
+
+    const invalidRes = await client.transitionAgreementStatus(
+      PROP_1,
+      AGR_1,
+      'active',
+      { status: 'cancelled' }
+    );
+    assert.equal(invalidRes.data, null);
+    assert.deepEqual(invalidRes.error, {
+      code: '23514',
+      message: 'Unsupported rent agreement transition',
     });
+    assert.equal(spy.rpcCalls.length, 3);
+    assert.equal(spy.tableUpdates.length, 0);
   });
 
   it('activates draft agreement via controller using RPC and surfaces permission, stay_conflict, and concurrent-checkout stale_record cleanly', async () => {

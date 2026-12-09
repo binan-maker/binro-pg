@@ -35,14 +35,15 @@ SELECT is(
     FROM pg_catalog.pg_proc AS p
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE (
-      (n.nspname = 'app_private' AND p.proname IN ('is_active_property_owner', 'sync_rent_agreement_on_stay_close'))
-      OR (n.nspname = 'public' AND p.proname = 'generate_rent_billing_periods')
+      (n.nspname = 'app_private' AND p.proname = 'is_active_property_owner' AND p.proowner::regrole::text = 'postgres')
+      OR (n.nspname = 'public' AND p.proname = 'generate_rent_billing_periods' AND p.proowner::regrole::text = 'postgres')
+      OR (n.nspname = 'public' AND p.proname = 'create_rent_agreement' AND p.proowner::regrole::text = 'binro_agreement_writer')
+      OR (n.nspname = 'app_private' AND p.proname = 'sync_rent_agreement_on_stay_close' AND p.proowner::regrole::text = 'binro_stay_close_sync')
     )
       AND p.prosecdef = true
-      AND p.proowner::regrole::text = 'postgres'
   ),
-  3,
-  'Stage 04 SECURITY DEFINER functions are explicitly owned by postgres'
+  4,
+  'Stage 04/13C SECURITY DEFINER functions match expected postgres and dedicated execution-role owners'
 );
 
 SELECT is(
@@ -52,12 +53,12 @@ SELECT is(
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE (
       (n.nspname = 'app_private' AND p.proname IN ('guard_rent_agreement_write', 'guard_rent_agreement_term_write'))
-      OR (n.nspname = 'public' AND p.proname IN ('calculate_rent_period_preview', 'preview_agreement_rent_schedule', 'create_rent_agreement'))
+      OR (n.nspname = 'public' AND p.proname IN ('calculate_rent_period_preview', 'preview_agreement_rent_schedule'))
     )
       AND p.prosecdef = false
   ),
-  5,
-  'Stage 04 guard triggers, calculators, and create_rent_agreement execute as SECURITY INVOKER'
+  4,
+  'Stage 04 guard triggers and preview calculators execute as SECURITY INVOKER'
 );
 
 -- ----------------------------------------------------------------------------
@@ -143,16 +144,31 @@ INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_da
 VALUES
   ('88100000-0000-0000-0000-000000000004', 'bb100000-0000-0000-0000-000000000002', '77100000-0000-0000-0000-000000000004', 'ff100000-0000-0000-0000-000000000004', DATE '2026-02-01', 'active', 'aa100000-0000-0000-0000-000000000002');
 
-INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
-VALUES ('99100000-0000-0000-0000-000000000099', 'bb100000-0000-0000-0000-000000000002', '77100000-0000-0000-0000-000000000004', '88100000-0000-0000-0000-000000000004', 'PB-AGR-01', 'monthly', DATE '2026-02-01', 5, 'draft', 'aa100000-0000-0000-0000-000000000002', 'aa100000-0000-0000-0000-000000000002');
-
-INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise, created_by)
-VALUES ('bb100000-0000-0000-0000-000000000002', '99100000-0000-0000-0000-000000000099', DATE '2026-02-01', 1100000, 'aa100000-0000-0000-0000-000000000002');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000002","role":"authenticated"}';
+DO $seed_pb_agr$
+DECLARE
+  v_pb_ag_id uuid;
+BEGIN
+  v_pb_ag_id := public.create_rent_agreement(
+    'bb100000-0000-0000-0000-000000000002',
+    '88100000-0000-0000-0000-000000000004',
+    'monthly',
+    DATE '2026-02-01',
+    1100000,
+    5,
+    NULL,
+    'PB-AGR-01',
+    false
+  );
+  PERFORM pg_catalog.set_config('binro_test.pb_agr_01', v_pb_ag_id::text, true);
+END $seed_pb_agr$;
 
 SELECT lives_ok(
-  $$UPDATE public.rent_agreements SET status = 'active' WHERE id = '99100000-0000-0000-0000-000000000099'$$,
-  'Owner B creates Property B agreement fixture cleanly'
+  $$SELECT * FROM public.activate_rent_agreement('bb100000-0000-0000-0000-000000000002', pg_catalog.current_setting('binro_test.pb_agr_01', true)::uuid)$$,
+  'Owner B activates Property B agreement fixture cleanly via RPC'
 );
+RESET ROLE;
 
 -- Seed stay on PG A3 as Owner A while property is active, close it cleanly,
 -- then archive PG A3 for archived-property negative tests.
@@ -186,7 +202,7 @@ SELECT throws_ok(
   'anon cannot execute create_rent_agreement()'
 );
 SELECT throws_ok(
-  $$SELECT public.generate_rent_billing_periods('99100000-0000-0000-0000-000000000099', DATE '2026-03-01')$$,
+  $$SELECT public.generate_rent_billing_periods(pg_catalog.current_setting('binro_test.pb_agr_01', true)::uuid, DATE '2026-03-01')$$,
   '42501',
   NULL,
   'anon cannot execute generate_rent_billing_periods()'
@@ -199,47 +215,58 @@ SELECT throws_ok(
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
 
--- Direct INSERT in active status must fail (must start as draft)
+-- Direct client INSERT into rent_agreements is blocked by privilege revocation (42501)
 SELECT throws_ok(
   $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status)
     VALUES ('bb100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'monthly', DATE '2026-01-15', 'active')$$,
-  '23514',
+  '42501',
   NULL,
-  'Cannot insert rent_agreements directly in active status'
+  'Owner cannot directly INSERT into rent_agreements (42501)'
 );
 
--- Agreement start_date before stay check_in_date fails
+-- Agreement start_date before stay check_in_date fails via create_rent_agreement RPC (23514)
 SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status)
-    VALUES ('bb100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'monthly', DATE '2026-01-10', 'draft')$$,
+  $$SELECT public.create_rent_agreement('bb100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'monthly', DATE '2026-01-10', 1200000, 5, NULL, NULL, false)$$,
   '23514',
   NULL,
   'Agreement start_date cannot precede stay check_in_date'
 );
 
--- Draft agreement without term cannot be activated
-INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status)
-VALUES ('99100000-0000-0000-0000-000000000001', 'bb100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'PA-AGR-01', 'monthly', DATE '2026-01-15', 5, 'draft');
+-- Seed draft agreement without term under agreement-writer test role to test trigger invariant via RPC
+RESET ROLE;
+SET LOCAL ROLE binro_agreement_writer;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
+INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
+VALUES ('99100000-0000-0000-0000-000000000001', 'bb100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'PA-AGR-01', 'monthly', DATE '2026-01-15', 5, 'draft', 'aa100000-0000-0000-0000-000000000001', 'aa100000-0000-0000-0000-000000000001');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
 
 SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'active' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  $$SELECT * FROM public.activate_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001')$$,
   '23514',
   NULL,
   'Draft agreement without initial rent term at start_date cannot be activated'
 );
 
--- Draft term insertion + draft edit works before activation
-INSERT INTO public.rent_agreement_terms (id, property_id, agreement_id, effective_from, rent_amount_paise)
-VALUES ('99200000-0000-0000-0000-000000000001', 'bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-15', 1150000);
+-- Draft term insertion + draft edit works before activation via RPC
+RESET ROLE;
+SET LOCAL ROLE binro_agreement_writer;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
+INSERT INTO public.rent_agreement_terms (id, property_id, agreement_id, effective_from, rent_amount_paise, created_by)
+VALUES ('99200000-0000-0000-0000-000000000001', 'bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-15', 1150000, 'aa100000-0000-0000-0000-000000000001');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
 
 SELECT lives_ok(
-  $$UPDATE public.rent_agreement_terms SET rent_amount_paise = 1200000 WHERE id = '99200000-0000-0000-0000-000000000001'$$,
+  $$SELECT * FROM public.update_draft_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', '99200000-0000-0000-0000-000000000001', NULL, 1200000)$$,
   'Owner can correct a rent term while agreement is still draft'
 );
 
 -- Moving draft start_date past existing term fails
 SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET start_date = DATE '2026-01-20' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  $$SELECT * FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL, DATE '2026-01-20')$$,
   '23514',
   NULL,
   'Cannot move draft start_date after existing term effective_from'
@@ -247,46 +274,41 @@ SELECT throws_ok(
 
 -- Overlapping second draft on same stay is blocked
 SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status)
-    VALUES ('bb100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'monthly', DATE '2026-01-15', 'draft')$$,
+  $$SELECT public.create_rent_agreement('bb100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'monthly', DATE '2026-01-15', 1200000, 1, NULL, NULL, false)$$,
   '23514',
   NULL,
   'Cannot create a second simultaneous draft/active agreement on the same stay'
 );
 
--- Activate draft agreement
+-- Activate draft agreement via RPC
 SELECT lives_ok(
-  $$UPDATE public.rent_agreements SET status = 'active' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  $$SELECT * FROM public.activate_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001')$$,
   'Owner activates draft agreement once initial term covers start_date'
 );
 
--- Active agreement immutable core fields cannot be altered
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET start_date = DATE '2026-01-16' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
-  '23514',
-  NULL,
-  'Active agreement cannot change start_date'
+-- Active agreement immutable core fields cannot be altered via update_draft_rent_agreement / cancel_draft_rent_agreement
+SELECT is(
+  (SELECT count(*)::text || '|' || (SELECT start_date::text FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL, DATE '2026-01-16')),
+  '0|2026-01-15',
+  'Active agreement cannot change start_date via update_draft_rent_agreement'
+);
+SELECT is(
+  (SELECT count(*)::text || '|' || (SELECT billing_cycle FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', 'daily')),
+  '0|monthly',
+  'Active agreement cannot change billing_cycle via update_draft_rent_agreement'
+);
+SELECT is(
+  (SELECT count(*)::text || '|' || (SELECT due_day::text FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL, NULL, NULL, false, 10)),
+  '0|5',
+  'Active agreement cannot change due_day via update_draft_rent_agreement'
+);
+SELECT is(
+  (SELECT count(*)::text || '|' || (SELECT status FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.cancel_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001')),
+  '0|active',
+  'Active agreement cannot transition to cancelled via cancel_draft_rent_agreement'
 );
 SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET billing_cycle = 'daily' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
-  '23514',
-  NULL,
-  'Active agreement cannot change billing_cycle'
-);
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET due_day = 10 WHERE id = '99100000-0000-0000-0000-000000000001'$$,
-  '23514',
-  NULL,
-  'Active agreement cannot change due_day'
-);
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'cancelled' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
-  '23514',
-  NULL,
-  'Active agreement cannot transition to cancelled'
-);
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'ended' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  $$SELECT * FROM public.end_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL)$$,
   '23514',
   NULL,
   'Ending active agreement requires non-null end_date'
@@ -294,7 +316,7 @@ SELECT throws_ok(
 
 -- Historical rent terms are immutable post-activation
 SELECT throws_ok(
-  $$UPDATE public.rent_agreement_terms SET rent_amount_paise = 999900 WHERE id = '99200000-0000-0000-0000-000000000001'$$,
+  $$SELECT * FROM public.update_draft_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', '99200000-0000-0000-0000-000000000001', NULL, 999900)$$,
   '23514',
   NULL,
   'Historical rent term cannot be updated after agreement activation'
@@ -302,8 +324,7 @@ SELECT throws_ok(
 
 -- Duplicate effective_from date on active agreement rejected (23505)
 SELECT throws_ok(
-  $$INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise)
-    VALUES ('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-15', 1300000)$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-15', 1300000)$$,
   '23505',
   NULL,
   'Cannot insert duplicate effective_from rent term'
@@ -311,8 +332,7 @@ SELECT throws_ok(
 
 -- Term before agreement start_date rejected (23514)
 SELECT throws_ok(
-  $$INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise)
-    VALUES ('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-14', 1300000)$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-14', 1300000)$$,
   '23514',
   NULL,
   'Cannot insert rent term preceding agreement start_date'
@@ -338,8 +358,7 @@ SELECT is(
 
 -- Add mid-February rent hike (effective 2026-02-15 -> ₹13,500 = 1,350,000 paise)
 SELECT lives_ok(
-  $$INSERT INTO public.rent_agreement_terms (id, property_id, agreement_id, effective_from, rent_amount_paise)
-    VALUES ('99200000-0000-0000-0000-000000000002', 'bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-02-15', 1350000)$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-02-15', 1350000)$$,
   'Owner inserts mid-period rent change term effective 2026-02-15'
 );
 
@@ -450,12 +469,12 @@ SELECT is(
   'Historical backfill calculates exact 10/30 * 1,500,000 = 500,000 paise'
 );
 
--- Ended agreement is immutable
+-- Ended agreement cannot accept additional rent terms or edits
 SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET notes = 'tamper' WHERE agreement_number = 'PA-HIST-03'$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', (SELECT id FROM public.rent_agreements WHERE agreement_number = 'PA-HIST-03'), DATE '2026-04-15', 1600000)$$,
   '23514',
   NULL,
-  'Ended agreement cannot be modified'
+  'Ended agreement cannot accept additional rent terms or modifications'
 );
 
 -- Case-insensitive duplicate agreement_number within same property fails (23505)
@@ -512,17 +531,16 @@ SELECT throws_ok(
   'Owner A cannot create agreement on Property B'
 );
 SELECT throws_ok(
-  $$SELECT public.generate_rent_billing_periods('99100000-0000-0000-0000-000000000099', DATE '2026-03-01')$$,
+  $$SELECT public.generate_rent_billing_periods(pg_catalog.current_setting('binro_test.pb_agr_01', true)::uuid, DATE '2026-03-01')$$,
   '42501',
   NULL,
   'Owner A cannot generate billing periods for Property B agreement'
 );
 SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date)
-    VALUES ('bb100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000004', '88100000-0000-0000-0000-000000000004', 'monthly', DATE '2026-02-01')$$,
+  $$SELECT public.create_rent_agreement('bb100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000004', 'monthly', DATE '2026-02-01', 1100000)$$,
   '23503',
   NULL,
-  'Owner A cannot link Property A agreement to Property B stay/tenant via composite FK'
+  'Owner A cannot link Property A agreement to Property B stay via create_rent_agreement'
 );
 
 -- ----------------------------------------------------------------------------
@@ -565,23 +583,11 @@ SELECT throws_ok(
   NULL,
   'Warden cannot INSERT rent_agreements'
 );
-DO $$
-DECLARE
-  v_rows integer;
-BEGIN
-  UPDATE public.rent_agreements
-  SET notes = 'warden edit'
-  WHERE id = '99100000-0000-0000-0000-000000000001';
-  GET DIAGNOSTICS v_rows = ROW_COUNT;
-  PERFORM pg_catalog.set_config('binro_test.ra_upd_rows', v_rows::text, true);
-END $$;
-
-SELECT is(
-  pg_catalog.current_setting('binro_test.ra_upd_rows', true)
-  || '|'
-  || COALESCE((SELECT notes FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001'), '<null>'),
-  '0|<null>',
-  'Warden UPDATE on rent_agreements affects 0 rows and leaves agreement unchanged'
+SELECT throws_ok(
+  $$UPDATE public.rent_agreements SET notes = 'warden edit' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  '42501',
+  NULL,
+  'Warden cannot UPDATE rent_agreements'
 );
 
 SELECT throws_ok(
@@ -598,23 +604,11 @@ SELECT throws_ok(
   'Warden cannot INSERT rent_agreement_terms'
 );
 
-DO $$
-DECLARE
-  v_rows integer;
-BEGIN
-  UPDATE public.rent_agreement_terms
-  SET rent_amount_paise = 1
-  WHERE id = '99200000-0000-0000-0000-000000000001';
-  GET DIAGNOSTICS v_rows = ROW_COUNT;
-  PERFORM pg_catalog.set_config('binro_test.rat_upd_rows', v_rows::text, true);
-END $$;
-
-SELECT is(
-  pg_catalog.current_setting('binro_test.rat_upd_rows', true)
-  || '|'
-  || (SELECT rent_amount_paise::text FROM public.rent_agreement_terms WHERE id = '99200000-0000-0000-0000-000000000001'),
-  '0|1200000',
-  'Warden UPDATE on rent_agreement_terms affects 0 rows and leaves term unchanged'
+SELECT throws_ok(
+  $$UPDATE public.rent_agreement_terms SET rent_amount_paise = 1 WHERE id = '99200000-0000-0000-0000-000000000001'$$,
+  '42501',
+  NULL,
+  'Warden cannot UPDATE rent_agreement_terms'
 );
 SELECT throws_ok(
   $$SELECT public.create_rent_agreement('bb100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000002', 'monthly', DATE '2026-03-01', 1000000)$$,
