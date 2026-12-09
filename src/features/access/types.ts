@@ -17,7 +17,7 @@ export interface AuthorizedProperty {
   name: string;
   role: PropertyRole;
   status: 'active';
-  ownerUserId: string;
+  ownerUserId: string | null;
   city: string;
   state: string;
   currencyCode: string;
@@ -68,7 +68,7 @@ export interface AccessFetchResult {
 
 export interface PropertyAccessRow {
   id: string;
-  owner_user_id: string;
+  owner_user_id: string | null;
   name: string;
   city: string | null;
   state: string | null;

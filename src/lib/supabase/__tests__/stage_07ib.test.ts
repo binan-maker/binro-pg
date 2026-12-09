@@ -55,7 +55,7 @@ type Exact<A, B> =
     : false;
 
 // ----------------------------------------------------------------------------
-// Compile-time Schema Reconciliation Assertions (Stage 02 -> Stage 07F)
+// Compile-time Schema Reconciliation Assertions (Stage 02 -> Stage 14C)
 // ----------------------------------------------------------------------------
 
 type _NoAppPrivateSchema = Assert<
@@ -85,9 +85,16 @@ type ExpectedPublicTables =
   | 'payment_allocations'
   | 'security_deposits'
   | 'security_deposit_transactions'
-  | 'financial_audit_logs';
+  | 'financial_audit_logs'
+  | 'businesses'
+  | 'business_properties'
+  | 'pending_owner_registrations'
+  | 'subscription_plans'
+  | 'subscriptions'
+  | 'subscription_payments'
+  | 'property_member_permissions';
 
-type _All18TablesPresent = Assert<Exact<PublicTableName, ExpectedPublicTables>>;
+type _All25TablesPresent = Assert<Exact<PublicTableName, ExpectedPublicTables>>;
 
 type ExpectedPublicFunctions =
   | 'transfer_tenant_bed'
@@ -121,9 +128,37 @@ type ExpectedPublicFunctions =
   | 'list_property_warden_roster'
   | 'suspend_warden_membership'
   | 'reactivate_warden_membership'
-  | 'revoke_warden_membership';
+  | 'revoke_warden_membership'
+  | 'get_my_pending_owner_registrations'
+  | 'claim_pending_owner_business'
+  | 'reject_pending_owner_business'
+  | 'update_my_business_profile'
+  | 'get_business_entitlement'
+  | 'get_property_entitlement'
+  | 'submit_subscription_payment_reference'
+  | 'set_warden_permission'
+  | 'list_property_warden_permissions'
+  | 'get_my_property_permissions'
+  | 'list_property_staff_summary'
+  | 'get_property_operational_report'
+  | 'create_property_room'
+  | 'update_property_room'
+  | 'create_property_bed'
+  | 'update_property_bed'
+  | 'admin_create_business_with_owner'
+  | 'admin_mark_owner_onboarding_sent'
+  | 'admin_cancel_pending_owner_registration'
+  | 'admin_assign_warden_to_property'
+  | 'admin_add_property_to_business'
+  | 'admin_update_business_status'
+  | 'admin_list_platform_audit_logs'
+  | 'admin_create_subscription'
+  | 'admin_update_subscription_status'
+  | 'admin_record_subscription_payment'
+  | 'admin_verify_subscription_payment'
+  | 'admin_reject_or_reverse_subscription_payment';
 
-type _All32FunctionsPresent = Assert<
+type _All60FunctionsPresent = Assert<
   Exact<PublicFunctionName, ExpectedPublicFunctions>
 >;
 
@@ -157,6 +192,23 @@ type _RentAgreementTermsInsertNever = Assert<
 type _FinancialAuditLogsInsertNever = Assert<
   IsNever<TableInsert<'financial_audit_logs'>>
 >;
+type _BusinessesInsertNever = Assert<IsNever<TableInsert<'businesses'>>>;
+type _BusinessPropertiesInsertNever = Assert<
+  IsNever<TableInsert<'business_properties'>>
+>;
+type _PendingOwnerRegInsertNever = Assert<
+  IsNever<TableInsert<'pending_owner_registrations'>>
+>;
+type _SubscriptionPlansInsertNever = Assert<
+  IsNever<TableInsert<'subscription_plans'>>
+>;
+type _SubscriptionsInsertNever = Assert<IsNever<TableInsert<'subscriptions'>>>;
+type _SubscriptionPaymentsInsertNever = Assert<
+  IsNever<TableInsert<'subscription_payments'>>
+>;
+type _MemberPermissionsInsertNever = Assert<
+  IsNever<TableInsert<'property_member_permissions'>>
+>;
 
 // Read-only / RPC-only tables must NEVER permit direct client updates:
 type _RentAgreementsUpdateNever = Assert<
@@ -184,6 +236,23 @@ type _SecurityDepositTxUpdateNever = Assert<
 type _FinancialAuditLogsUpdateNever = Assert<
   IsNever<TableUpdate<'financial_audit_logs'>>
 >;
+type _BusinessesUpdateNever = Assert<IsNever<TableUpdate<'businesses'>>>;
+type _BusinessPropertiesUpdateNever = Assert<
+  IsNever<TableUpdate<'business_properties'>>
+>;
+type _PendingOwnerRegUpdateNever = Assert<
+  IsNever<TableUpdate<'pending_owner_registrations'>>
+>;
+type _SubscriptionPlansUpdateNever = Assert<
+  IsNever<TableUpdate<'subscription_plans'>>
+>;
+type _SubscriptionsUpdateNever = Assert<IsNever<TableUpdate<'subscriptions'>>>;
+type _SubscriptionPaymentsUpdateNever = Assert<
+  IsNever<TableUpdate<'subscription_payments'>>
+>;
+type _MemberPermissionsUpdateNever = Assert<
+  IsNever<TableUpdate<'property_member_permissions'>>
+>;
 
 // Restricted column-level UPDATE grants:
 type _ProfilesUpdateOnlyFullName = Assert<
@@ -196,12 +265,18 @@ type _PropertyMembersUpdateOnlyStatus = Assert<
   >
 >;
 
-// Nullable SQL columns on public.properties:
+// Nullable SQL columns on public.properties & public.property_members:
+type _PropertiesOwnerNullable = Assert<
+  Exact<TableRow<'properties'>['owner_user_id'], string | null>
+>;
 type _PropertiesCityNullable = Assert<
   Exact<TableRow<'properties'>['city'], string | null>
 >;
 type _PropertiesStateNullable = Assert<
   Exact<TableRow<'properties'>['state'], string | null>
+>;
+type _PropertyMembersInvitedByNullable = Assert<
+  Exact<TableRow<'property_members'>['invited_by'], string | null>
 >;
 
 // Zero-argument & VOID RPC contracts:
@@ -221,8 +296,8 @@ const _typeCheckRefs: [
   _NoViews,
   _NoEnums,
   _NoCompositeTypes,
-  _All18TablesPresent,
-  _All32FunctionsPresent,
+  _All25TablesPresent,
+  _All60FunctionsPresent,
   _ProfilesInsertNever,
   _PropertyMembersInsertNever,
   _BillingPeriodsInsertNever,
@@ -234,6 +309,13 @@ const _typeCheckRefs: [
   _RentAgreementsInsertNever,
   _RentAgreementTermsInsertNever,
   _FinancialAuditLogsInsertNever,
+  _BusinessesInsertNever,
+  _BusinessPropertiesInsertNever,
+  _PendingOwnerRegInsertNever,
+  _SubscriptionPlansInsertNever,
+  _SubscriptionsInsertNever,
+  _SubscriptionPaymentsInsertNever,
+  _MemberPermissionsInsertNever,
   _RentAgreementsUpdateNever,
   _RentAgreementTermsUpdateNever,
   _BillingPeriodsUpdateNever,
@@ -243,14 +325,39 @@ const _typeCheckRefs: [
   _SecurityDepositsUpdateNever,
   _SecurityDepositTxUpdateNever,
   _FinancialAuditLogsUpdateNever,
+  _BusinessesUpdateNever,
+  _BusinessPropertiesUpdateNever,
+  _PendingOwnerRegUpdateNever,
+  _SubscriptionPlansUpdateNever,
+  _SubscriptionsUpdateNever,
+  _SubscriptionPaymentsUpdateNever,
+  _MemberPermissionsUpdateNever,
   _ProfilesUpdateOnlyFullName,
   _PropertyMembersUpdateOnlyStatus,
+  _PropertiesOwnerNullable,
   _PropertiesCityNullable,
   _PropertiesStateNullable,
+  _PropertyMembersInvitedByNullable,
   _OnboardingStatusEmptyArgs,
   _ReverseAllocationVoidReturn,
   _SettleDepositVoidReturn,
 ] = [
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,

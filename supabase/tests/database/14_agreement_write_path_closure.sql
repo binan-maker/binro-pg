@@ -328,27 +328,45 @@ VALUES
   ('1113b000-0000-0000-0000-000000000003', 'bb13b000-0000-0000-0000-000000000002', 'Tenant 13B-Sec', '9813200003', 'aa13b000-0000-0000-0000-000000000001'),
   ('1113b000-0000-0000-0000-000000000004', 'bb13b000-0000-0000-0000-000000000003', 'Tenant 13B-Arch', '9813200004', 'aa13b000-0000-0000-0000-000000000001');
 
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa13b000-0000-0000-0000-000000000001","role":"authenticated"}';
+
 INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, status, created_by)
 VALUES
   ('2213b000-0000-0000-0000-000000000001', 'bb13b000-0000-0000-0000-000000000001', '1113b000-0000-0000-0000-000000000001', 'ff13b000-0000-0000-0000-000000000001', DATE '2026-02-01', 'active', 'aa13b000-0000-0000-0000-000000000001'),
   ('2213b000-0000-0000-0000-000000000002', 'bb13b000-0000-0000-0000-000000000001', '1113b000-0000-0000-0000-000000000002', 'ff13b000-0000-0000-0000-000000000002', DATE '2026-02-01', 'active', 'aa13b000-0000-0000-0000-000000000001'),
-  ('2213b000-0000-0000-0000-000000000003', 'bb13b000-0000-0000-0000-000000000002', '1113b000-0000-0000-0000-000000000003', 'ff13b000-0000-0000-0000-000000000003', DATE '2026-02-01', 'active', 'aa13b000-0000-0000-0000-000000000001');
+  ('2213b000-0000-0000-0000-000000000003', 'bb13b000-0000-0000-0000-000000000002', '1113b000-0000-0000-0000-000000000003', 'ff13b000-0000-0000-0000-000000000003', DATE '2026-02-01', 'active', 'aa13b000-0000-0000-0000-000000000001'),
+  ('2213b000-0000-0000-0000-000000000004', 'bb13b000-0000-0000-0000-000000000003', '1113b000-0000-0000-0000-000000000004', 'ff13b000-0000-0000-0000-000000000004', DATE '2026-01-01', 'active', 'aa13b000-0000-0000-0000-000000000001');
 
--- Vacated stay + draft agreement seeded under binro_agreement_writer before archiving PG 13B Archived
-INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, check_out_date, status, created_by, closed_by)
-VALUES
-  ('2213b000-0000-0000-0000-000000000004', 'bb13b000-0000-0000-0000-000000000003', '1113b000-0000-0000-0000-000000000004', 'ff13b000-0000-0000-0000-000000000004', DATE '2026-01-01', DATE '2026-01-20', 'vacated', 'aa13b000-0000-0000-0000-000000000001', 'aa13b000-0000-0000-0000-000000000001');
+-- Vacate historical stay via supported checkout workflow before seeding draft agreement and archiving PG 13B Archived
+UPDATE public.tenant_stays
+SET status = 'vacated', check_out_date = DATE '2026-01-20'
+WHERE id = '2213b000-0000-0000-0000-000000000004';
 
-SET LOCAL ROLE binro_agreement_writer;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13b000-0000-0000-0000-000000000001","role":"authenticated"}';
+DO $seed_13b_arch_draft$
+DECLARE
+  v_ag_arch uuid;
+  v_term_arch uuid;
+BEGIN
+  v_ag_arch := public.create_rent_agreement(
+    'bb13b000-0000-0000-0000-000000000003',
+    '2213b000-0000-0000-0000-000000000004',
+    'monthly',
+    DATE '2026-01-01',
+    900000,
+    5,
+    NULL,
+    '13B-ARCH-DRAFT',
+    false
+  );
+  SELECT id INTO v_term_arch
+  FROM public.rent_agreement_terms
+  WHERE agreement_id = v_ag_arch
+  LIMIT 1;
 
-INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
-VALUES
-  ('3313b000-0000-0000-0000-000000000099', 'bb13b000-0000-0000-0000-000000000003', '1113b000-0000-0000-0000-000000000004', '2213b000-0000-0000-0000-000000000004', '13B-ARCH-DRAFT', 'monthly', DATE '2026-01-01', 5, 'draft', 'aa13b000-0000-0000-0000-000000000001', 'aa13b000-0000-0000-0000-000000000001');
-
-INSERT INTO public.rent_agreement_terms (id, property_id, agreement_id, effective_from, rent_amount_paise, created_by)
-VALUES
-  ('4413b000-0000-0000-0000-000000000099', 'bb13b000-0000-0000-0000-000000000003', '3313b000-0000-0000-0000-000000000099', DATE '2026-01-01', 900000, 'aa13b000-0000-0000-0000-000000000001');
+  PERFORM pg_catalog.set_config('binro_test.s13b_ag_arch', v_ag_arch::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s13b_term_arch', v_term_arch::text, true);
+END $seed_13b_arch_draft$;
 
 RESET ROLE;
 
@@ -860,7 +878,7 @@ SELECT throws_ok(
 
 -- 49
 SELECT throws_ok(
-  $$SELECT * FROM public.update_draft_rent_agreement('bb13b000-0000-0000-0000-000000000003', '3313b000-0000-0000-0000-000000000099', NULL, NULL, NULL, false, 8)$$,
+  $$SELECT * FROM public.update_draft_rent_agreement('bb13b000-0000-0000-0000-000000000003', pg_catalog.current_setting('binro_test.s13b_ag_arch', true)::uuid, NULL, NULL, NULL, false, 8)$$,
   '42501',
   'Only the owner of an active property may manage rent agreements',
   'Archived property owner rejected on update_draft_rent_agreement (42501)'
@@ -868,7 +886,7 @@ SELECT throws_ok(
 
 -- 50
 SELECT throws_ok(
-  $$SELECT * FROM public.activate_rent_agreement('bb13b000-0000-0000-0000-000000000003', '3313b000-0000-0000-0000-000000000099')$$,
+  $$SELECT * FROM public.activate_rent_agreement('bb13b000-0000-0000-0000-000000000003', pg_catalog.current_setting('binro_test.s13b_ag_arch', true)::uuid)$$,
   '42501',
   'Only the owner of an active property may manage rent agreements',
   'Archived property owner rejected on activate_rent_agreement (42501)'
@@ -876,7 +894,7 @@ SELECT throws_ok(
 
 -- 51
 SELECT throws_ok(
-  $$SELECT * FROM public.cancel_draft_rent_agreement('bb13b000-0000-0000-0000-000000000003', '3313b000-0000-0000-0000-000000000099')$$,
+  $$SELECT * FROM public.cancel_draft_rent_agreement('bb13b000-0000-0000-0000-000000000003', pg_catalog.current_setting('binro_test.s13b_ag_arch', true)::uuid)$$,
   '42501',
   'Only the owner of an active property may manage rent agreements',
   'Archived property owner rejected on cancel_draft_rent_agreement (42501)'
@@ -884,7 +902,7 @@ SELECT throws_ok(
 
 -- 52
 SELECT throws_ok(
-  $$SELECT * FROM public.end_rent_agreement('bb13b000-0000-0000-0000-000000000003', '3313b000-0000-0000-0000-000000000099', DATE '2026-01-15')$$,
+  $$SELECT * FROM public.end_rent_agreement('bb13b000-0000-0000-0000-000000000003', pg_catalog.current_setting('binro_test.s13b_ag_arch', true)::uuid, DATE '2026-01-15')$$,
   '42501',
   'Only the owner of an active property may manage rent agreements',
   'Archived property owner rejected on end_rent_agreement (42501)'
@@ -892,7 +910,7 @@ SELECT throws_ok(
 
 -- 53
 SELECT throws_ok(
-  $$SELECT * FROM public.add_rent_agreement_term('bb13b000-0000-0000-0000-000000000003', '3313b000-0000-0000-0000-000000000099', DATE '2026-01-10', 950000)$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb13b000-0000-0000-0000-000000000003', pg_catalog.current_setting('binro_test.s13b_ag_arch', true)::uuid, DATE '2026-01-10', 950000)$$,
   '42501',
   'Only the owner of an active property may manage rent agreement terms',
   'Archived property owner rejected on add_rent_agreement_term (42501)'
@@ -900,7 +918,7 @@ SELECT throws_ok(
 
 -- 54
 SELECT throws_ok(
-  $$SELECT * FROM public.update_draft_rent_agreement_term('bb13b000-0000-0000-0000-000000000003', '3313b000-0000-0000-0000-000000000099', '4413b000-0000-0000-0000-000000000099', NULL, 950000)$$,
+  $$SELECT * FROM public.update_draft_rent_agreement_term('bb13b000-0000-0000-0000-000000000003', pg_catalog.current_setting('binro_test.s13b_ag_arch', true)::uuid, pg_catalog.current_setting('binro_test.s13b_term_arch', true)::uuid, NULL, 950000)$$,
   '42501',
   'Only the owner of an active property may manage rent agreement terms',
   'Archived property owner rejected on update_draft_rent_agreement_term (42501)'

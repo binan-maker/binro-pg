@@ -367,27 +367,70 @@ BEGIN
 END $iso_ag$;
 
 RESET ROLE;
-ALTER TABLE public.tenant_stays DISABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
-UPDATE public.tenant_stays
-SET status = 'vacated', check_out_date = DATE '2026-02-15', closed_by = 'aa130000-0000-0000-0000-000000000001'
-WHERE id = '22130000-0000-0000-0000-000000000002';
-ALTER TABLE public.tenant_stays ENABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
+CREATE FUNCTION pg_temp.s12_isolated_agreement_archival_guard()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $fn_s12_guard$
+DECLARE
+  v_can_disable_trg boolean;
+BEGIN
+  SELECT (
+    COALESCE(r.rolsuper, false)
+    OR EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_class AS c
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'
+        AND c.relname = 'tenant_stays'
+        AND pg_catalog.pg_has_role(current_user, c.relowner, 'USAGE')
+    )
+  )
+  INTO v_can_disable_trg
+  FROM pg_catalog.pg_roles AS r
+  WHERE r.rolname = current_user;
+
+  IF v_can_disable_trg THEN
+    ALTER TABLE public.tenant_stays DISABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
+    UPDATE public.tenant_stays
+    SET status = 'vacated', check_out_date = DATE '2026-02-15', closed_by = 'aa130000-0000-0000-0000-000000000001'
+    WHERE id = '22130000-0000-0000-0000-000000000002';
+    ALTER TABLE public.tenant_stays ENABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
+
+    SET LOCAL ROLE authenticated;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa130000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+    RETURN NEXT extensions.throws_ok(
+      $$UPDATE public.properties SET status = 'archived' WHERE id = 'bb130000-0000-0000-0000-000000000001'$$,
+      '23514',
+      'Cannot archive property while active rent agreements exist',
+      'Archival rejected when only an active rent agreement exists (defense-in-depth)'
+    );
+
+    PERFORM * FROM public.end_rent_agreement(
+      'bb130000-0000-0000-0000-000000000001',
+      pg_catalog.current_setting('binro_test.s13_ag_iso', true)::uuid,
+      DATE '2026-02-15'
+    );
+  ELSE
+    SET LOCAL ROLE authenticated;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa130000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+    UPDATE public.tenant_stays
+    SET status = 'vacated', check_out_date = DATE '2026-02-15'
+    WHERE id = '22130000-0000-0000-0000-000000000002';
+
+    RETURN NEXT extensions.skip(
+      'Defense-in-depth isolated active-agreement staging requires tenant_stays owner or superuser',
+      1
+    );
+  END IF;
+END;
+$fn_s12_guard$;
+
+SELECT * FROM pg_temp.s12_isolated_agreement_archival_guard();
 
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"aa130000-0000-0000-0000-000000000001","role":"authenticated"}';
-
-SELECT throws_ok(
-  $$UPDATE public.properties SET status = 'archived' WHERE id = 'bb130000-0000-0000-0000-000000000001'$$,
-  '23514',
-  'Cannot archive property while active rent agreements exist',
-  'Archival rejected when only an active rent agreement exists (defense-in-depth)'
-);
-
-SELECT * FROM public.end_rent_agreement(
-  'bb130000-0000-0000-0000-000000000001',
-  pg_catalog.current_setting('binro_test.s13_ag_iso', true)::uuid,
-  DATE '2026-02-15'
-);
 
 -- ----------------------------------------------------------------------------
 -- 4. Clean Archival, Cross-Property Isolation & Reactivation (16..20)
@@ -400,7 +443,39 @@ SELECT lives_ok(
   'Owner archives PG 13 Alpha after closing stays/agreements and settling deposits despite active records on other properties'
 );
 
--- 17: Cross-property active records remain completely untouched
+-- 17: Cross-property active records remain completely untouched (inspecting Owner B13's stay under Owner B13's authenticated JWT context while verifying Owner A13 cannot read it)
+DO $s12_inspect_beta$
+DECLARE
+  v_owner_a_hidden boolean;
+  v_beta_stay_status text;
+BEGIN
+  SELECT (SELECT status FROM public.tenant_stays WHERE id = '22130000-0000-0000-0000-000000000003') IS NULL
+  INTO v_owner_a_hidden;
+
+  IF NOT COALESCE(v_owner_a_hidden, false) THEN
+    RAISE EXCEPTION 'RLS isolation check failed: Owner A13 saw Owner B13 stay';
+  END IF;
+
+  PERFORM pg_catalog.set_config(
+    'request.jwt.claims',
+    '{"sub":"aa130000-0000-0000-0000-000000000002","role":"authenticated"}',
+    true
+  );
+
+  SELECT status
+  INTO v_beta_stay_status
+  FROM public.tenant_stays
+  WHERE id = '22130000-0000-0000-0000-000000000003';
+
+  PERFORM pg_catalog.set_config(
+    'request.jwt.claims',
+    '{"sub":"aa130000-0000-0000-0000-000000000001","role":"authenticated"}',
+    true
+  );
+
+  PERFORM pg_catalog.set_config('binro_test.s12_beta_stay_status', COALESCE(v_beta_stay_status, 'NULL'), true);
+END $s12_inspect_beta$;
+
 SELECT is(
   (
     SELECT
@@ -409,7 +484,7 @@ SELECT is(
       || '|' || (SELECT status FROM public.tenant_stays WHERE id = '22130000-0000-0000-0000-000000000004')
       || '|' || (SELECT status FROM public.rent_agreements WHERE property_id = 'bb130000-0000-0000-0000-000000000003')
       || '|' || (SELECT status FROM public.security_deposits WHERE property_id = 'bb130000-0000-0000-0000-000000000003')
-      || '|' || (SELECT status FROM public.tenant_stays WHERE id = '22130000-0000-0000-0000-000000000003')
+      || '|' || pg_catalog.current_setting('binro_test.s12_beta_stay_status', true)
   ),
   'archived|active|active|active|open|active',
   'PG 13 Alpha is archived while PG 13 Alpha Secondary and PG 13 Beta remain active with active operational records'
@@ -495,16 +570,42 @@ UPDATE public.tenant_stays
 SET status = 'vacated', check_out_date = DATE '2026-03-02'
 WHERE id = '22130000-0000-0000-0000-000000000005';
 
--- 25: Unrelated Owner B13 cannot archive PG 13 Alpha
+-- 25: Unrelated Owner B13 cannot archive or read PG 13 Alpha; inspect untouched property under Owner A13's authenticated JWT context
 SET LOCAL "request.jwt.claims" = '{"sub":"aa130000-0000-0000-0000-000000000002","role":"authenticated"}';
-WITH updated AS (
-  UPDATE public.properties
-  SET status = 'archived'
-  WHERE id = 'bb130000-0000-0000-0000-000000000001'
-  RETURNING id
-)
+DO $s12_owner_b_archive_attempt$
+DECLARE
+  v_updated_count integer;
+  v_owner_b_hidden boolean;
+BEGIN
+  WITH updated AS (
+    UPDATE public.properties
+    SET status = 'archived'
+    WHERE id = 'bb130000-0000-0000-0000-000000000001'
+    RETURNING id
+  )
+  SELECT count(*)::int INTO v_updated_count FROM updated;
+
+  SELECT (SELECT owner_user_id FROM public.properties WHERE id = 'bb130000-0000-0000-0000-000000000001') IS NULL
+  INTO v_owner_b_hidden;
+
+  IF NOT COALESCE(v_owner_b_hidden, false) THEN
+    RAISE EXCEPTION 'RLS isolation check failed: Owner B13 saw Owner A13 property';
+  END IF;
+
+  PERFORM pg_catalog.set_config('binro_test.s12_t25_updated_count', v_updated_count::text, true);
+END $s12_owner_b_archive_attempt$;
+
+SET LOCAL "request.jwt.claims" = '{"sub":"aa130000-0000-0000-0000-000000000001","role":"authenticated"}';
 SELECT is(
-  (SELECT count(*)::text || '|' || (SELECT owner_user_id = 'aa130000-0000-0000-0000-000000000001' FROM public.properties WHERE id = 'bb130000-0000-0000-0000-000000000001') FROM updated),
+  (
+    SELECT
+      pg_catalog.current_setting('binro_test.s12_t25_updated_count', true)
+      || '|' || (
+        SELECT (owner_user_id = 'aa130000-0000-0000-0000-000000000001' AND status = 'active')::text
+        FROM public.properties
+        WHERE id = 'bb130000-0000-0000-0000-000000000001'
+      )
+  ),
   '0|true',
   'Unrelated Owner B13 cannot archive PG 13 Alpha'
 );

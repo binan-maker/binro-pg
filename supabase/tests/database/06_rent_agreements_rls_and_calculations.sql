@@ -232,41 +232,57 @@ SELECT throws_ok(
   'Agreement start_date cannot precede stay check_in_date'
 );
 
--- Seed draft agreement without term under agreement-writer test role to test trigger invariant via RPC
-RESET ROLE;
-SET LOCAL ROLE binro_agreement_writer;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
-INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
-VALUES ('99100000-0000-0000-0000-000000000001', 'bb100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', 'PA-AGR-01', 'monthly', DATE '2026-01-15', 5, 'draft', 'aa100000-0000-0000-0000-000000000001', 'aa100000-0000-0000-0000-000000000001');
-RESET ROLE;
-SET LOCAL ROLE authenticated;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
+-- Seed draft agreement via approved RPC at 2026-01-16, move start_date to 2026-01-15
+-- so no initial term covers start_date yet, then verify trigger invariant via RPC.
+DO $seed_pa_agr_01$
+DECLARE
+  v_ag_id uuid;
+  v_term_id uuid;
+BEGIN
+  v_ag_id := public.create_rent_agreement(
+    'bb100000-0000-0000-0000-000000000001',
+    '88100000-0000-0000-0000-000000000001',
+    'monthly',
+    DATE '2026-01-16',
+    1150000,
+    5,
+    NULL,
+    'PA-AGR-01',
+    false
+  );
+  SELECT id INTO v_term_id
+  FROM public.rent_agreement_terms
+  WHERE agreement_id = v_ag_id
+  LIMIT 1;
+
+  PERFORM *
+  FROM public.update_draft_rent_agreement(
+    'bb100000-0000-0000-0000-000000000001',
+    v_ag_id,
+    NULL,
+    DATE '2026-01-15'
+  );
+
+  PERFORM pg_catalog.set_config('binro_test.pa_agr_01', v_ag_id::text, true);
+  PERFORM pg_catalog.set_config('binro_test.pa_term_01', v_term_id::text, true);
+END $seed_pa_agr_01$;
 
 SELECT throws_ok(
-  $$SELECT * FROM public.activate_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001')$$,
+  $$SELECT * FROM public.activate_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid)$$,
   '23514',
   NULL,
   'Draft agreement without initial rent term at start_date cannot be activated'
 );
 
--- Draft term insertion + draft edit works before activation via RPC
-RESET ROLE;
-SET LOCAL ROLE binro_agreement_writer;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
-INSERT INTO public.rent_agreement_terms (id, property_id, agreement_id, effective_from, rent_amount_paise, created_by)
-VALUES ('99200000-0000-0000-0000-000000000001', 'bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-15', 1150000, 'aa100000-0000-0000-0000-000000000001');
-RESET ROLE;
-SET LOCAL ROLE authenticated;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
-
+-- Draft term date + amount correction works before activation via RPC
 SELECT lives_ok(
-  $$SELECT * FROM public.update_draft_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', '99200000-0000-0000-0000-000000000001', NULL, 1200000)$$,
+  $$SELECT * FROM public.update_draft_rent_agreement_term('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, pg_catalog.current_setting('binro_test.pa_term_01', true)::uuid, DATE '2026-01-15', 1200000)$$,
   'Owner can correct a rent term while agreement is still draft'
 );
 
 -- Moving draft start_date past existing term fails
 SELECT throws_ok(
-  $$SELECT * FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL, DATE '2026-01-20')$$,
+  $$SELECT * FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, NULL, DATE '2026-01-20')$$,
   '23514',
   NULL,
   'Cannot move draft start_date after existing term effective_from'
@@ -282,33 +298,33 @@ SELECT throws_ok(
 
 -- Activate draft agreement via RPC
 SELECT lives_ok(
-  $$SELECT * FROM public.activate_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001')$$,
+  $$SELECT * FROM public.activate_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid)$$,
   'Owner activates draft agreement once initial term covers start_date'
 );
 
 -- Active agreement immutable core fields cannot be altered via update_draft_rent_agreement / cancel_draft_rent_agreement
 SELECT is(
-  (SELECT count(*)::text || '|' || (SELECT start_date::text FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL, DATE '2026-01-16')),
+  (SELECT count(*)::text || '|' || (SELECT start_date::text FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid) FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, NULL, DATE '2026-01-16')),
   '0|2026-01-15',
   'Active agreement cannot change start_date via update_draft_rent_agreement'
 );
 SELECT is(
-  (SELECT count(*)::text || '|' || (SELECT billing_cycle FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', 'daily')),
+  (SELECT count(*)::text || '|' || (SELECT billing_cycle FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid) FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, 'daily')),
   '0|monthly',
   'Active agreement cannot change billing_cycle via update_draft_rent_agreement'
 );
 SELECT is(
-  (SELECT count(*)::text || '|' || (SELECT due_day::text FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL, NULL, NULL, false, 10)),
+  (SELECT count(*)::text || '|' || (SELECT due_day::text FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid) FROM public.update_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, NULL, NULL, NULL, false, 10)),
   '0|5',
   'Active agreement cannot change due_day via update_draft_rent_agreement'
 );
 SELECT is(
-  (SELECT count(*)::text || '|' || (SELECT status FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001') FROM public.cancel_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001')),
+  (SELECT count(*)::text || '|' || (SELECT status FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid) FROM public.cancel_draft_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid)),
   '0|active',
   'Active agreement cannot transition to cancelled via cancel_draft_rent_agreement'
 );
 SELECT throws_ok(
-  $$SELECT * FROM public.end_rent_agreement('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', NULL)$$,
+  $$SELECT * FROM public.end_rent_agreement('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, NULL)$$,
   '23514',
   NULL,
   'Ending active agreement requires non-null end_date'
@@ -316,7 +332,7 @@ SELECT throws_ok(
 
 -- Historical rent terms are immutable post-activation
 SELECT throws_ok(
-  $$SELECT * FROM public.update_draft_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', '99200000-0000-0000-0000-000000000001', NULL, 999900)$$,
+  $$SELECT * FROM public.update_draft_rent_agreement_term('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, pg_catalog.current_setting('binro_test.pa_term_01', true)::uuid, NULL, 999900)$$,
   '23514',
   NULL,
   'Historical rent term cannot be updated after agreement activation'
@@ -324,7 +340,7 @@ SELECT throws_ok(
 
 -- Duplicate effective_from date on active agreement rejected (23505)
 SELECT throws_ok(
-  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-15', 1300000)$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-01-15', 1300000)$$,
   '23505',
   NULL,
   'Cannot insert duplicate effective_from rent term'
@@ -332,7 +348,7 @@ SELECT throws_ok(
 
 -- Term before agreement start_date rejected (23514)
 SELECT throws_ok(
-  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-01-14', 1300000)$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-01-14', 1300000)$$,
   '23514',
   NULL,
   'Cannot insert rent term preceding agreement start_date'
@@ -340,7 +356,7 @@ SELECT throws_ok(
 
 -- Generate billing periods BEFORE mid-month hike (Jan 15..Mar 1 = Jan partial + Feb full)
 SELECT is(
-  public.generate_rent_billing_periods('99100000-0000-0000-0000-000000000001', DATE '2026-03-01'),
+  public.generate_rent_billing_periods(pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01'),
   2,
   'generate_rent_billing_periods generates 2 periods (Jan partial + Feb full)'
 );
@@ -349,7 +365,7 @@ SELECT is(
   (
     SELECT string_agg(period_start::text || ':' || calculated_amount_paise::text, '|' ORDER BY period_start)
     FROM public.rent_billing_periods
-    WHERE agreement_id = '99100000-0000-0000-0000-000000000001'
+    WHERE agreement_id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid
       AND status = 'calculated'
   ),
   '2026-01-15:658065|2026-02-01:1200000',
@@ -358,14 +374,14 @@ SELECT is(
 
 -- Add mid-February rent hike (effective 2026-02-15 -> ₹13,500 = 1,350,000 paise)
 SELECT lives_ok(
-  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-02-15', 1350000)$$,
+  $$SELECT * FROM public.add_rent_agreement_term('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-02-15', 1350000)$$,
   'Owner inserts mid-period rent change term effective 2026-02-15'
 );
 
 -- Re-generate billing periods: Feb period supersedes cleanly and stores 2 slices!
 -- Feb 1..15 (14d) @ 1,200,000 + Feb 15..Mar 1 (14d) @ 1,350,000 = (16,800,000 + 18,900,000) / 28 = 1,275,000 paise
 SELECT is(
-  public.generate_rent_billing_periods('99100000-0000-0000-0000-000000000001', DATE '2026-03-01'),
+  public.generate_rent_billing_periods(pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01'),
   2,
   'Re-running generate_rent_billing_periods refreshes periods cleanly'
 );
@@ -374,7 +390,7 @@ SELECT is(
   (
     SELECT count(*)::int
     FROM public.rent_billing_periods
-    WHERE agreement_id = '99100000-0000-0000-0000-000000000001'
+    WHERE agreement_id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid
       AND status = 'superseded'
       AND period_start = DATE '2026-02-01'
   ),
@@ -386,7 +402,7 @@ SELECT is(
   (
     SELECT calculated_amount_paise || '|' || pg_catalog.jsonb_array_length(term_slices)
     FROM public.rent_billing_periods
-    WHERE agreement_id = '99100000-0000-0000-0000-000000000001'
+    WHERE agreement_id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid
       AND status = 'calculated'
       AND period_start = DATE '2026-02-01'
   ),
@@ -397,31 +413,31 @@ SELECT is(
 -- Direct client INSERT / UPDATE / DELETE on rent_billing_periods must fail (42501)
 SELECT throws_ok(
   $$INSERT INTO public.rent_billing_periods (property_id, agreement_id, stay_id, tenant_id, billing_cycle, period_start, period_end_exclusive, due_date, occupied_days, denominator_days, calculated_amount_paise, term_slices, created_by)
-    VALUES ('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', '88100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', 'monthly', DATE '2026-03-01', DATE '2026-04-01', DATE '2026-03-05', 31, 31, 100, '[]'::jsonb, 'aa100000-0000-0000-0000-000000000001')$$,
+    VALUES ('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, '88100000-0000-0000-0000-000000000001', '77100000-0000-0000-0000-000000000001', 'monthly', DATE '2026-03-01', DATE '2026-04-01', DATE '2026-03-05', 31, 31, 100, '[]'::jsonb, 'aa100000-0000-0000-0000-000000000001')$$,
   '42501',
   NULL,
   'Owner cannot directly INSERT fabricated rows into rent_billing_periods'
 );
 SELECT throws_ok(
-  $$UPDATE public.rent_billing_periods SET calculated_amount_paise = 1 WHERE agreement_id = '99100000-0000-0000-0000-000000000001'$$,
+  $$UPDATE public.rent_billing_periods SET calculated_amount_paise = 1 WHERE agreement_id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid$$,
   '42501',
   NULL,
   'Owner cannot directly UPDATE rent_billing_periods'
 );
 SELECT throws_ok(
-  $$DELETE FROM public.rent_billing_periods WHERE agreement_id = '99100000-0000-0000-0000-000000000001'$$,
+  $$DELETE FROM public.rent_billing_periods WHERE agreement_id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid$$,
   '42501',
   NULL,
   'Owner cannot DELETE rent_billing_periods'
 );
 SELECT throws_ok(
-  $$DELETE FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  $$DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid$$,
   '42501',
   NULL,
   'Owner cannot DELETE rent_agreements'
 );
 SELECT throws_ok(
-  $$DELETE FROM public.rent_agreement_terms WHERE id = '99200000-0000-0000-0000-000000000001'$$,
+  $$DELETE FROM public.rent_agreement_terms WHERE id = pg_catalog.current_setting('binro_test.pa_term_01', true)::uuid$$,
   '42501',
   NULL,
   'Owner cannot DELETE rent_agreement_terms'
@@ -563,7 +579,7 @@ SELECT ok(
   'Active Warden A can SELECT rent_billing_periods for Property A'
 );
 SELECT is(
-  (SELECT count(*)::int FROM public.preview_agreement_rent_schedule('99100000-0000-0000-0000-000000000001', DATE '2026-03-01')),
+  (SELECT count(*)::int FROM public.preview_agreement_rent_schedule(pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01')),
   2,
   'Active Warden A can preview rent schedule for Property A agreement'
 );
@@ -584,28 +600,28 @@ SELECT throws_ok(
   'Warden cannot INSERT rent_agreements'
 );
 SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET notes = 'warden edit' WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  $$UPDATE public.rent_agreements SET notes = 'warden edit' WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid$$,
   '42501',
   NULL,
   'Warden cannot UPDATE rent_agreements'
 );
 
 SELECT throws_ok(
-  $$DELETE FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001'$$,
+  $$DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid$$,
   '42501',
   NULL,
   'Warden cannot DELETE rent_agreements'
 );
 SELECT throws_ok(
   $$INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise)
-    VALUES ('bb100000-0000-0000-0000-000000000001', '99100000-0000-0000-0000-000000000001', DATE '2026-03-01', 1400000)$$,
+    VALUES ('bb100000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01', 1400000)$$,
   '42501',
   NULL,
   'Warden cannot INSERT rent_agreement_terms'
 );
 
 SELECT throws_ok(
-  $$UPDATE public.rent_agreement_terms SET rent_amount_paise = 1 WHERE id = '99200000-0000-0000-0000-000000000001'$$,
+  $$UPDATE public.rent_agreement_terms SET rent_amount_paise = 1 WHERE id = pg_catalog.current_setting('binro_test.pa_term_01', true)::uuid$$,
   '42501',
   NULL,
   'Warden cannot UPDATE rent_agreement_terms'
@@ -617,7 +633,7 @@ SELECT throws_ok(
   'Warden cannot execute create_rent_agreement()'
 );
 SELECT throws_ok(
-  $$SELECT public.generate_rent_billing_periods('99100000-0000-0000-0000-000000000001', DATE '2026-03-01')$$,
+  $$SELECT public.generate_rent_billing_periods(pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01')$$,
   '42501',
   NULL,
   'Warden cannot execute generate_rent_billing_periods()'
@@ -638,7 +654,7 @@ SELECT lives_ok(
 );
 
 SELECT is(
-  (SELECT status || '|' || end_date::text FROM public.rent_agreements WHERE id = '99100000-0000-0000-0000-000000000001'),
+  (SELECT status || '|' || end_date::text FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid),
   'ended|2026-02-20',
   'Active agreement PA-AGR-01 automatically ended at stay checkout date 2026-02-20'
 );
@@ -675,7 +691,7 @@ SELECT is(
 -- Owner re-runs generate_rent_billing_periods after checkout to ensure Feb supersedes cleanly from 28d to 19d
 SET LOCAL "request.jwt.claims" = '{"sub":"aa100000-0000-0000-0000-000000000001","role":"authenticated"}';
 SELECT is(
-  public.generate_rent_billing_periods('99100000-0000-0000-0000-000000000001', DATE '2026-03-01'),
+  public.generate_rent_billing_periods(pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01'),
   2,
   'Owner regenerates billing periods on ended agreement after checkout'
 );
@@ -683,7 +699,7 @@ SELECT is(
   (
     SELECT occupied_days || '|' || period_end_exclusive::text || '|' || calculated_amount_paise
     FROM public.rent_billing_periods
-    WHERE agreement_id = '99100000-0000-0000-0000-000000000001'
+    WHERE agreement_id = pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid
       AND status = 'calculated'
       AND period_start = DATE '2026-02-01'
   ),
@@ -701,7 +717,7 @@ SELECT is((SELECT count(*)::int FROM public.rent_agreements), 0, 'Suspended ward
 SELECT is((SELECT count(*)::int FROM public.rent_agreement_terms), 0, 'Suspended warden reads 0 rent_agreement_terms');
 SELECT is((SELECT count(*)::int FROM public.rent_billing_periods), 0, 'Suspended warden reads 0 rent_billing_periods');
 SELECT throws_ok(
-  $$SELECT * FROM public.preview_agreement_rent_schedule('99100000-0000-0000-0000-000000000001', DATE '2026-03-01')$$,
+  $$SELECT * FROM public.preview_agreement_rent_schedule(pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01')$$,
   '42501',
   NULL,
   'Suspended warden cannot preview_agreement_rent_schedule()'
@@ -725,7 +741,7 @@ SELECT throws_ok(
   'Outsider cannot call create_rent_agreement()'
 );
 SELECT throws_ok(
-  $$SELECT public.generate_rent_billing_periods('99100000-0000-0000-0000-000000000001', DATE '2026-03-01')$$,
+  $$SELECT public.generate_rent_billing_periods(pg_catalog.current_setting('binro_test.pa_agr_01', true)::uuid, DATE '2026-03-01')$$,
   '42501',
   NULL,
   'Outsider cannot call generate_rent_billing_periods()'

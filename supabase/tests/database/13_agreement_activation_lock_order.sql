@@ -158,16 +158,36 @@ VALUES
   ('1113a000-0000-0000-0000-000000000004', 'bb13a000-0000-0000-0000-000000000002', 'Tenant 13A-Sec', '9813100004', 'aa13a000-0000-0000-0000-000000000001'),
   ('1113a000-0000-0000-0000-000000000005', 'bb13a000-0000-0000-0000-000000000003', 'Tenant 13A-Arch', '9813100005', 'aa13a000-0000-0000-0000-000000000001');
 
--- Historical vacated stay + draft agreement seeded via RPC before archiving PG 13A Archived
-INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, check_out_date, status, created_by, closed_by)
-VALUES
-  ('2213a000-0000-0000-0000-000000000005', 'bb13a000-0000-0000-0000-000000000003', '1113a000-0000-0000-0000-000000000005', 'ff13a000-0000-0000-0000-000000000005', DATE '2026-01-01', DATE '2026-01-20', 'vacated', 'aa13a000-0000-0000-0000-000000000001', 'aa13a000-0000-0000-0000-000000000001');
-
-SET LOCAL ROLE binro_agreement_writer;
+-- Historical vacated stay + draft agreement seeded via supported active -> checkout
+-- occupancy lifecycle and create_rent_agreement() RPC before archiving PG 13A Archived
+SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"aa13a000-0000-0000-0000-000000000001","role":"authenticated"}';
-INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
+
+INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, status, created_by)
 VALUES
-  ('3313a000-0000-0000-0000-000000000099', 'bb13a000-0000-0000-0000-000000000003', '1113a000-0000-0000-0000-000000000005', '2213a000-0000-0000-0000-000000000005', '13A-ARCH-DRAFT', 'monthly', DATE '2026-01-01', 5, 'draft', 'aa13a000-0000-0000-0000-000000000001', 'aa13a000-0000-0000-0000-000000000001');
+  ('2213a000-0000-0000-0000-000000000005', 'bb13a000-0000-0000-0000-000000000003', '1113a000-0000-0000-0000-000000000005', 'ff13a000-0000-0000-0000-000000000005', DATE '2026-01-01', 'active', 'aa13a000-0000-0000-0000-000000000001');
+
+UPDATE public.tenant_stays
+SET status = 'vacated', check_out_date = DATE '2026-01-20'
+WHERE id = '2213a000-0000-0000-0000-000000000005';
+
+DO $seed_arch_draft$
+DECLARE
+  v_ag_arch uuid;
+BEGIN
+  v_ag_arch := public.create_rent_agreement(
+    'bb13a000-0000-0000-0000-000000000003',
+    '2213a000-0000-0000-0000-000000000005',
+    'monthly',
+    DATE '2026-01-01',
+    900000,
+    5,
+    NULL,
+    '13A-ARCH-DRAFT',
+    false
+  );
+  PERFORM pg_catalog.set_config('binro_test.s13a_ag_arch', v_ag_arch::text, true);
+END $seed_arch_draft$;
 RESET ROLE;
 
 UPDATE public.properties
@@ -217,29 +237,38 @@ BEGIN
   PERFORM pg_catalog.set_config('binro_test.s13a_ag_sec', v_ag_sec::text, true);
 END $seed_agreements$;
 
--- Draft without initial rent term (tests guard_rent_agreement_write_trg inside RPC)
-RESET ROLE;
-SET LOCAL ROLE binro_agreement_writer;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13a000-0000-0000-0000-000000000001","role":"authenticated"}';
-INSERT INTO public.rent_agreements (id, property_id, tenant_id, stay_id, agreement_number, billing_cycle, start_date, due_day, status, created_by, updated_by)
-VALUES (
-  '3313a000-0000-0000-0000-000000000002',
-  'bb13a000-0000-0000-0000-000000000001',
-  '1113a000-0000-0000-0000-000000000002',
-  '2213a000-0000-0000-0000-000000000002',
-  '13A-NO-TERM',
-  'monthly',
-  DATE '2026-02-01',
-  5,
-  'draft',
-  'aa13a000-0000-0000-0000-000000000001',
-  'aa13a000-0000-0000-0000-000000000001'
-);
-RESET ROLE;
-SET LOCAL ROLE authenticated;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13a000-0000-0000-0000-000000000001","role":"authenticated"}';
+-- Draft without initial rent term matching start_date (created at 2026-02-02,
+-- then moved earlier to 2026-02-01 via approved RPC to exercise guard_rent_agreement_write_trg)
+DO $seed_no_term_draft$
+DECLARE
+  v_ag_noterm uuid;
+BEGIN
+  v_ag_noterm := public.create_rent_agreement(
+    'bb13a000-0000-0000-0000-000000000001',
+    '2213a000-0000-0000-0000-000000000002',
+    'monthly',
+    DATE '2026-02-02',
+    1100000,
+    5,
+    NULL,
+    '13A-NO-TERM',
+    false
+  );
+  PERFORM *
+  FROM public.update_draft_rent_agreement(
+    'bb13a000-0000-0000-0000-000000000001',
+    v_ag_noterm,
+    NULL,
+    DATE '2026-02-01'
+  );
+  PERFORM pg_catalog.set_config('binro_test.s13a_ag_noterm', v_ag_noterm::text, true);
+END $seed_no_term_draft$;
 
--- Defensive vacated-stay draft (disabling checkout sync trigger only for setup)
+-- Vacated stay + draft agreement seeded cleanly via approved RPC after checkout (zero trigger bypass)
+UPDATE public.tenant_stays
+SET status = 'vacated', check_out_date = DATE '2026-02-15'
+WHERE id = '2213a000-0000-0000-0000-000000000003';
+
 DO $seed_vacated_draft$
 DECLARE
   v_ag_vac uuid;
@@ -257,13 +286,6 @@ BEGIN
   );
   PERFORM pg_catalog.set_config('binro_test.s13a_ag_vac', v_ag_vac::text, true);
 END $seed_vacated_draft$;
-
-RESET ROLE;
-ALTER TABLE public.tenant_stays DISABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
-UPDATE public.tenant_stays
-SET status = 'vacated', check_out_date = DATE '2026-02-15', closed_by = 'aa13a000-0000-0000-0000-000000000001'
-WHERE id = '2213a000-0000-0000-0000-000000000003';
-ALTER TABLE public.tenant_stays ENABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
 
 -- ----------------------------------------------------------------------------
 -- 3. Parameter Validation & Authorization Checks (3..12)
@@ -370,7 +392,7 @@ SET LOCAL "request.jwt.claims" = '{"sub":"aa13a000-0000-0000-0000-000000000001",
 
 -- 13: Archived property blocks activation even for its owner (42501)
 SELECT throws_ok(
-  $$SELECT * FROM public.activate_rent_agreement('bb13a000-0000-0000-0000-000000000003', '3313a000-0000-0000-0000-000000000099')$$,
+  $$SELECT * FROM public.activate_rent_agreement('bb13a000-0000-0000-0000-000000000003', pg_catalog.current_setting('binro_test.s13a_ag_arch', true)::uuid)$$,
   '42501',
   'Only the owner of an active property may manage rent agreements',
   'Owner cannot activate a draft agreement on an archived property (42501)'
@@ -408,7 +430,7 @@ SELECT is(
 
 -- 16: Missing initial rent term matching start_date still rejected by guard_rent_agreement_write_trg (23514)
 SELECT throws_ok(
-  $$SELECT * FROM public.activate_rent_agreement('bb13a000-0000-0000-0000-000000000001', '3313a000-0000-0000-0000-000000000002')$$,
+  $$SELECT * FROM public.activate_rent_agreement('bb13a000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.s13a_ag_noterm', true)::uuid)$$,
   '23514',
   'Rent agreement requires an initial rent term with effective_from equal to start_date',
   'Draft missing initial rent term is rejected by guard_rent_agreement_write_trg (23514)'

@@ -341,10 +341,24 @@ SELECT is(
       pg_catalog.has_function_privilege('binro_agreement_writer', 'auth.uid()', 'EXECUTE')::text || '|' ||
       pg_catalog.has_function_privilege('binro_stay_close_sync', 'auth.uid()', 'EXECUTE')::text || '|' ||
       (
-        NOT COALESCE((SELECT r.rolsuper FROM pg_catalog.pg_roles AS r WHERE r.rolname = current_user), false)
-        OR (
-          pg_catalog.has_schema_privilege('binro_agreement_writer', 'auth', 'USAGE')
-          AND pg_catalog.has_schema_privilege('binro_stay_close_sync', 'auth', 'USAGE')
+        pg_catalog.has_schema_privilege('postgres', 'auth', 'USAGE')
+        AND pg_catalog.has_function_privilege('postgres', 'auth.uid()', 'EXECUTE')
+        AND NOT pg_catalog.has_schema_privilege('binro_agreement_writer', 'auth', 'CREATE')
+        AND NOT pg_catalog.has_schema_privilege('binro_stay_close_sync', 'auth', 'CREATE')
+        AND (
+          NOT (
+            COALESCE((SELECT r.rolsuper FROM pg_catalog.pg_roles AS r WHERE r.rolname = 'postgres'), false)
+            OR EXISTS (
+              SELECT 1
+              FROM pg_catalog.pg_namespace AS n
+              WHERE n.nspname = 'auth'
+                AND pg_catalog.pg_has_role('postgres', n.nspowner, 'MEMBER')
+            )
+          )
+          OR (
+            pg_catalog.has_schema_privilege('binro_agreement_writer', 'auth', 'USAGE')
+            AND pg_catalog.has_schema_privilege('binro_stay_close_sync', 'auth', 'USAGE')
+          )
         )
       )::text
   ),
@@ -542,25 +556,32 @@ VALUES
 --   8: warden checkout (draft agreement with planned end_date > check_out_date)
 --   9: active stay used for status-forgery & null-auth writer negative tests
 --  99: Property B active agreement
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+
 INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, status, created_by)
 VALUES
   ('2213c000-0000-0000-0000-000000000001', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000001', 'ff13c000-0000-0000-0000-000000000001', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
   ('2213c000-0000-0000-0000-000000000002', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000002', 'ff13c000-0000-0000-0000-000000000002', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
   ('2213c000-0000-0000-0000-000000000003', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000003', 'ff13c000-0000-0000-0000-000000000003', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
   ('2213c000-0000-0000-0000-000000000004', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000004', 'ff13c000-0000-0000-0000-000000000004', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
+  ('2213c000-0000-0000-0000-000000000005', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000005', 'ff13c000-0000-0000-0000-000000000005', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
   ('2213c000-0000-0000-0000-000000000006', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000006', 'ff13c000-0000-0000-0000-000000000006', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
   ('2213c000-0000-0000-0000-000000000007', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000007', 'ff13c000-0000-0000-0000-000000000007', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
   ('2213c000-0000-0000-0000-000000000008', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000008', 'ff13c000-0000-0000-0000-000000000009', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
-  ('2213c000-0000-0000-0000-000000000009', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000009', 'ff13c000-0000-0000-0000-000000000010', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001'),
+  ('2213c000-0000-0000-0000-000000000009', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000009', 'ff13c000-0000-0000-0000-000000000010', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001');
+
+UPDATE public.tenant_stays
+SET status = 'vacated', check_out_date = DATE '2026-02-20'
+WHERE id = '2213c000-0000-0000-0000-000000000005';
+
+-- Property B stay seeded under Owner B13C JWT claims
+SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000002","role":"authenticated"}';
+INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, status, created_by)
+VALUES
   ('2213c000-0000-0000-0000-000000000099', 'bb13c000-0000-0000-0000-000000000002', '1113c000-0000-0000-0000-000000000099', 'ff13c000-0000-0000-0000-000000000099', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000002');
 
-INSERT INTO public.tenant_stays (id, property_id, tenant_id, bed_id, check_in_date, check_out_date, status, created_by, closed_by)
-VALUES
-  ('2213c000-0000-0000-0000-000000000005', 'bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000005', 'ff13c000-0000-0000-0000-000000000005', DATE '2026-02-01', DATE '2026-02-20', 'vacated', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001');
-
 -- Seed agreements via approved RPCs (executes through postgres-owned FOR SHARE helpers)
-SET LOCAL ROLE authenticated;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000002","role":"authenticated"}';
 DO $seed_13c_b$
 DECLARE
   v_ag_b uuid;
@@ -606,23 +627,60 @@ END $seed_13c_a$;
 -- ----------------------------------------------------------------------------
 
 RESET ROLE;
-SET LOCAL ROLE binro_agreement_writer;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+CREATE FUNCTION pg_temp.s15_writer_rls_isolation()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $fn_s15_writer_rls$
+DECLARE
+  v_can_set_writer boolean;
+  v_prop_b_count int;
+  v_null_auth_count int;
+BEGIN
+  SELECT (
+    COALESCE(r.rolsuper, false)
+    OR pg_catalog.pg_has_role(current_user, 'binro_agreement_writer', 'MEMBER')
+  )
+  INTO v_can_set_writer
+  FROM pg_catalog.pg_roles AS r
+  WHERE r.rolname = current_user;
 
--- 17
-SELECT is(
-  (SELECT count(*)::int FROM public.rent_agreements WHERE property_id = 'bb13c000-0000-0000-0000-000000000002'),
-  0,
-  'binro_agreement_writer RLS hides Property B rows when request JWT belongs to Owner A'
-);
+  IF v_can_set_writer THEN
+    SET LOCAL ROLE binro_agreement_writer;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+    SELECT count(*)::int
+    INTO v_prop_b_count
+    FROM public.rent_agreements
+    WHERE property_id = 'bb13c000-0000-0000-0000-000000000002';
 
--- 18
-SET LOCAL "request.jwt.claims" = '{}';
-SELECT is(
-  (SELECT count(*)::int FROM public.rent_agreements) + (SELECT count(*)::int FROM public.tenant_stays),
-  0,
-  'binro_agreement_writer RLS exposes 0 rows when auth.uid() is NULL'
-);
+    SET LOCAL "request.jwt.claims" = '{}';
+    SELECT (SELECT count(*)::int FROM public.rent_agreements) + (SELECT count(*)::int FROM public.tenant_stays)
+    INTO v_null_auth_count;
+
+    RESET ROLE;
+
+    -- 17
+    RETURN NEXT extensions.is(
+      v_prop_b_count,
+      0,
+      'binro_agreement_writer RLS hides Property B rows when request JWT belongs to Owner A'
+    );
+
+    -- 18
+    RETURN NEXT extensions.is(
+      v_null_auth_count,
+      0,
+      'binro_agreement_writer RLS exposes 0 rows when auth.uid() is NULL'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'Direct SET ROLE binro_agreement_writer requires superuser (membership isolated in Stage 13C)',
+      2
+    );
+  END IF;
+END;
+$fn_s15_writer_rls$;
+
+SELECT * FROM pg_temp.s15_writer_rls_isolation();
 
 -- Helper direct-execution denials from authenticated & anon (19..22)
 RESET ROLE;
@@ -669,106 +727,201 @@ SELECT throws_ok(
 -- ----------------------------------------------------------------------------
 
 RESET ROLE;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+CREATE FUNCTION pg_temp.s15_format_rethrow(p_state text, p_msg text)
+RETURNS text
+LANGUAGE sql
+AS $fn_s15_format_rethrow$
+  SELECT CASE
+    WHEN p_state = 'NO_ERROR' THEN 'SELECT 1'
+    ELSE pg_catalog.format(
+      $fmt$DO $rethrow$ BEGIN RAISE EXCEPTION '%%', %L USING ERRCODE = %L; END $rethrow$ $fmt$,
+      COALESCE(p_msg, ''),
+      p_state
+    )
+  END;
+$fn_s15_format_rethrow$;
 
--- 23
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000007', '2213c000-0000-0000-0000-000000000007', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001')$$,
-  '42501',
-  'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
-  'Direct postgres INSERT into rent_agreements is rejected (42501)'
-);
-
--- 24
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET notes = 'postgres direct bypass' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid$$,
-  '42501',
-  'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
-  'Direct postgres UPDATE on rent_agreements is rejected (42501)'
-);
-
--- 25
-SELECT throws_ok(
-  $$DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid$$,
-  '42501',
-  'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
-  'Direct postgres DELETE on rent_agreements is rejected (42501)'
-);
-
--- 26
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise, created_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid, DATE '2026-03-01', 1400000, 'aa13c000-0000-0000-0000-000000000001')$$,
-  '42501',
-  'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
-  'Direct postgres INSERT into rent_agreement_terms is rejected (42501)'
-);
-
--- 27
-SELECT throws_ok(
-  $$UPDATE public.rent_agreement_terms SET rent_amount_paise = 1 WHERE id = pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid$$,
-  '42501',
-  'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
-  'Direct postgres UPDATE on rent_agreement_terms is rejected (42501)'
-);
-
--- 28
-SELECT throws_ok(
-  $$DELETE FROM public.rent_agreement_terms WHERE id = pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid$$,
-  '42501',
-  'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
-  'Direct postgres DELETE on rent_agreement_terms is rejected (42501)'
-);
-
--- Unrelated postgres-owned SECURITY DEFINER functions (rolled back at end of test)
-CREATE FUNCTION app_private._stage13c_test_postgres_ag_bypass(p_ag_id uuid)
-RETURNS void
+CREATE FUNCTION pg_temp.s15_direct_postgres_and_secdef_denials()
+RETURNS SETOF text
 LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
+AS $fn_s15_direct_denials$
+DECLARE
+  v_is_super boolean;
+  v_is_postgres_or_super boolean;
+  v_can_create_secdef boolean;
+  v_sqlstate text;
+  v_msg text;
+  v_t29_state text;
+  v_t29_msg text;
+  v_t30_state text;
+  v_t30_msg text;
 BEGIN
-  PERFORM pg_catalog.set_config('app_private.agreement_write_rpc_in_progress', 'on', true);
-  PERFORM pg_catalog.set_config('app_private.stay_close_sync_in_progress', 'on', true);
-  UPDATE public.rent_agreements SET notes = 'unrelated secdef bypass' WHERE id = p_ag_id;
-END;
-$$;
-ALTER FUNCTION app_private._stage13c_test_postgres_ag_bypass(uuid) OWNER TO postgres;
-GRANT EXECUTE ON FUNCTION app_private._stage13c_test_postgres_ag_bypass(uuid) TO authenticated;
+  SELECT COALESCE(r.rolsuper, false)
+  INTO v_is_super
+  FROM pg_catalog.pg_roles AS r
+  WHERE r.rolname = current_user;
 
-CREATE FUNCTION app_private._stage13c_test_postgres_term_bypass(p_term_id uuid)
-RETURNS void
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-BEGIN
-  PERFORM pg_catalog.set_config('app_private.agreement_write_rpc_in_progress', 'on', true);
-  UPDATE public.rent_agreement_terms SET rent_amount_paise = 999999 WHERE id = p_term_id;
+  v_is_postgres_or_super := (v_is_super OR current_user = 'postgres');
+  v_can_create_secdef := (
+    v_is_postgres_or_super
+    AND pg_catalog.has_schema_privilege(current_user, 'app_private', 'CREATE')
+  );
+
+  SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+  IF v_is_postgres_or_super THEN
+    -- 23
+    RETURN NEXT extensions.throws_ok(
+      $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000007', '2213c000-0000-0000-0000-000000000007', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001')$$,
+      '42501',
+      'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
+      'Direct postgres INSERT into rent_agreements is rejected (42501)'
+    );
+
+    -- 24
+    RETURN NEXT extensions.throws_ok(
+      $$UPDATE public.rent_agreements SET notes = 'postgres direct bypass' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid$$,
+      '42501',
+      'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
+      'Direct postgres UPDATE on rent_agreements is rejected (42501)'
+    );
+
+    -- 25
+    RETURN NEXT extensions.throws_ok(
+      $$DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid$$,
+      '42501',
+      'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
+      'Direct postgres DELETE on rent_agreements is rejected (42501)'
+    );
+
+    -- 26
+    RETURN NEXT extensions.throws_ok(
+      $$INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise, created_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid, DATE '2026-03-01', 1400000, 'aa13c000-0000-0000-0000-000000000001')$$,
+      '42501',
+      'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
+      'Direct postgres INSERT into rent_agreement_terms is rejected (42501)'
+    );
+
+    -- 27
+    RETURN NEXT extensions.throws_ok(
+      $$UPDATE public.rent_agreement_terms SET rent_amount_paise = 1 WHERE id = pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid$$,
+      '42501',
+      'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
+      'Direct postgres UPDATE on rent_agreement_terms is rejected (42501)'
+    );
+
+    -- 28
+    RETURN NEXT extensions.throws_ok(
+      $$DELETE FROM public.rent_agreement_terms WHERE id = pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid$$,
+      '42501',
+      'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
+      'Direct postgres DELETE on rent_agreement_terms is rejected (42501)'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'Direct postgres trigger-message assertions require postgres or superuser runner',
+      6
+    );
+  END IF;
+
+  IF v_can_create_secdef THEN
+    -- Unrelated postgres-owned SECURITY DEFINER functions (rolled back at end of test)
+    EXECUTE $fn1$
+      CREATE FUNCTION app_private._stage13c_test_postgres_ag_bypass(p_ag_id uuid)
+      RETURNS void
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = ''
+      AS $body$
+      BEGIN
+        PERFORM pg_catalog.set_config('app_private.agreement_write_rpc_in_progress', 'on', true);
+        PERFORM pg_catalog.set_config('app_private.stay_close_sync_in_progress', 'on', true);
+        UPDATE public.rent_agreements SET notes = 'unrelated secdef bypass' WHERE id = p_ag_id;
+      END;
+      $body$;
+    $fn1$;
+    EXECUTE 'ALTER FUNCTION app_private._stage13c_test_postgres_ag_bypass(uuid) OWNER TO postgres';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION app_private._stage13c_test_postgres_ag_bypass(uuid) TO authenticated';
+
+    EXECUTE $fn2$
+      CREATE FUNCTION app_private._stage13c_test_postgres_term_bypass(p_term_id uuid)
+      RETURNS void
+      LANGUAGE plpgsql
+      SECURITY DEFINER
+      SET search_path = ''
+      AS $body$
+      BEGIN
+        PERFORM pg_catalog.set_config('app_private.agreement_write_rpc_in_progress', 'on', true);
+        UPDATE public.rent_agreement_terms SET rent_amount_paise = 999999 WHERE id = p_term_id;
+      END;
+      $body$;
+    $fn2$;
+    EXECUTE 'ALTER FUNCTION app_private._stage13c_test_postgres_term_bypass(uuid) OWNER TO postgres';
+    EXECUTE 'GRANT EXECUTE ON FUNCTION app_private._stage13c_test_postgres_term_bypass(uuid) TO authenticated';
+
+    SET LOCAL ROLE authenticated;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+    BEGIN
+      PERFORM app_private._stage13c_test_postgres_ag_bypass(pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid);
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t29_state := v_sqlstate;
+    v_t29_msg := v_msg;
+
+    BEGIN
+      PERFORM app_private._stage13c_test_postgres_term_bypass(pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid);
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t30_state := v_sqlstate;
+    v_t30_msg := v_msg;
+
+    RESET ROLE;
+
+    -- 29
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t29_state, v_t29_msg),
+      '42501',
+      'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
+      'Unrelated postgres-owned SECURITY DEFINER UPDATE on rent_agreements is rejected even with legacy GUCs on (42501)'
+    );
+
+    -- 30
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t30_state, v_t30_msg),
+      '42501',
+      'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
+      'Unrelated postgres-owned SECURITY DEFINER UPDATE on rent_agreement_terms is rejected even with legacy GUCs on (42501)'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'Temporary app_private SECURITY DEFINER probe requires postgres with app_private CREATE or superuser',
+      2
+    );
+  END IF;
 END;
-$$;
-ALTER FUNCTION app_private._stage13c_test_postgres_term_bypass(uuid) OWNER TO postgres;
-GRANT EXECUTE ON FUNCTION app_private._stage13c_test_postgres_term_bypass(uuid) TO authenticated;
+$fn_s15_direct_denials$;
+
+SELECT * FROM pg_temp.s15_direct_postgres_and_secdef_denials();
 
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
-
--- 29
-SELECT throws_ok(
-  $$SELECT app_private._stage13c_test_postgres_ag_bypass(pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid)$$,
-  '42501',
-  'Direct writes to public.rent_agreements are not permitted; use rent agreement RPCs',
-  'Unrelated postgres-owned SECURITY DEFINER UPDATE on rent_agreements is rejected even with legacy GUCs on (42501)'
-);
-
--- 30
-SELECT throws_ok(
-  $$SELECT app_private._stage13c_test_postgres_term_bypass(pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid)$$,
-  '42501',
-  'Direct writes to public.rent_agreement_terms are not permitted; use rent agreement RPCs',
-  'Unrelated postgres-owned SECURITY DEFINER UPDATE on rent_agreement_terms is rejected even with legacy GUCs on (42501)'
-);
 
 -- 31
 SELECT throws_ok(
@@ -815,249 +968,670 @@ SELECT throws_ok(
   'authenticated direct DELETE on rent_agreement_terms is rejected (42501)'
 );
 
--- True session_user role-switching isolation checks (35..39)
--- Note: SET LOCAL SESSION AUTHORIZATION sets session_user so PostgreSQL evaluates
--- member-based SET ROLE checks for the target role rather than superuser postgres.
+-- True session_user role-switching isolation (35..39), direct writer checks (40..45),
+-- and F-02 stay-close sync checks (46..59). Require superuser / role membership.
 RESET ROLE;
-SET LOCAL SESSION AUTHORIZATION authenticated;
+CREATE FUNCTION pg_temp.s15_session_auth_writer_and_sync_boundaries()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $fn_s15_session_sync$
+DECLARE
+  v_is_super boolean;
+  v_can_set_writer boolean;
+  v_can_set_sync boolean;
+  v_can_disable_trg boolean;
+  v_sqlstate text;
+  v_msg text;
+  v_t35_state text; v_t35_msg text;
+  v_t36_state text; v_t36_msg text;
+  v_t37_state text; v_t37_msg text;
+  v_t38_state text; v_t38_msg text;
+  v_t39_state text; v_t39_msg text;
+  v_t40_state text; v_t40_msg text;
+  v_t41_state text; v_t41_msg text;
+  v_t42_state text; v_t42_msg text;
+  v_t43_state text; v_t43_msg text;
+  v_t44_state text; v_t44_msg text;
+  v_t45_state text; v_t45_msg text;
+  v_t46_state text; v_t46_msg text;
+  v_t47_state text; v_t47_msg text;
+  v_t48_state text; v_t48_msg text;
+  v_t49_state text; v_t49_msg text;
+  v_t50_state text; v_t50_msg text;
+  v_t51_state text; v_t51_msg text;
+  v_t52_state text; v_t52_msg text;
+  v_t53_state text; v_t53_msg text;
+  v_t54_state text; v_t54_msg text;
+  v_t55_state text; v_t55_msg text;
+  v_t56_state text; v_t56_msg text;
+  v_t57_state text; v_t57_msg text;
+  v_t58_state text; v_t58_msg text;
+  v_t59_state text; v_t59_msg text;
+BEGIN
+  SELECT
+    COALESCE(r.rolsuper, false),
+    (COALESCE(r.rolsuper, false) OR pg_catalog.pg_has_role(current_user, 'binro_agreement_writer', 'MEMBER')),
+    (COALESCE(r.rolsuper, false) OR pg_catalog.pg_has_role(current_user, 'binro_stay_close_sync', 'MEMBER')),
+    (
+      COALESCE(r.rolsuper, false)
+      OR EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_class AS c
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public'
+          AND c.relname = 'tenant_stays'
+          AND pg_catalog.pg_has_role(current_user, c.relowner, 'USAGE')
+      )
+    )
+  INTO v_is_super, v_can_set_writer, v_can_set_sync, v_can_disable_trg
+  FROM pg_catalog.pg_roles AS r
+  WHERE r.rolname = current_user;
 
--- 35
-SELECT throws_ok(
-  $$SET LOCAL ROLE binro_agreement_writer$$,
-  '42501',
-  NULL,
-  'authenticated session_user cannot SET ROLE binro_agreement_writer (42501)'
-);
+  IF v_is_super THEN
+    SET LOCAL SESSION AUTHORIZATION authenticated;
 
--- 36
-SELECT throws_ok(
-  $$SET LOCAL ROLE binro_stay_close_sync$$,
-  '42501',
-  NULL,
-  'authenticated session_user cannot SET ROLE binro_stay_close_sync (42501)'
-);
+    BEGIN
+      SET LOCAL ROLE binro_agreement_writer;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t35_state := v_sqlstate; v_t35_msg := v_msg;
 
-RESET SESSION AUTHORIZATION;
-SET LOCAL SESSION AUTHORIZATION anon;
+    BEGIN
+      SET LOCAL ROLE binro_stay_close_sync;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t36_state := v_sqlstate; v_t36_msg := v_msg;
 
--- 37
-SELECT throws_ok(
-  $$SET LOCAL ROLE binro_agreement_writer$$,
-  '42501',
-  NULL,
-  'anon session_user cannot SET ROLE binro_agreement_writer (42501)'
-);
+    RESET SESSION AUTHORIZATION;
+    RESET ROLE;
+    SET LOCAL SESSION AUTHORIZATION anon;
 
-RESET SESSION AUTHORIZATION;
-SET LOCAL SESSION AUTHORIZATION binro_agreement_writer;
+    BEGIN
+      SET LOCAL ROLE binro_agreement_writer;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t37_state := v_sqlstate; v_t37_msg := v_msg;
 
--- 38
-SELECT throws_ok(
-  $$SET LOCAL ROLE binro_stay_close_sync$$,
-  '42501',
-  NULL,
-  'binro_agreement_writer session_user cannot SET ROLE binro_stay_close_sync (42501)'
-);
+    RESET SESSION AUTHORIZATION;
+    RESET ROLE;
+    SET LOCAL SESSION AUTHORIZATION binro_agreement_writer;
 
-RESET SESSION AUTHORIZATION;
-SET LOCAL SESSION AUTHORIZATION binro_stay_close_sync;
+    BEGIN
+      SET LOCAL ROLE binro_stay_close_sync;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t38_state := v_sqlstate; v_t38_msg := v_msg;
 
--- 39
-SELECT throws_ok(
-  $$SET LOCAL ROLE binro_agreement_writer$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync session_user cannot SET ROLE binro_agreement_writer (42501)'
-);
+    RESET SESSION AUTHORIZATION;
+    RESET ROLE;
+    SET LOCAL SESSION AUTHORIZATION binro_stay_close_sync;
 
--- Direct binro_agreement_writer negative boundary checks (40..45)
-RESET SESSION AUTHORIZATION;
-SET LOCAL ROLE binro_agreement_writer;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+    BEGIN
+      SET LOCAL ROLE binro_agreement_writer;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t39_state := v_sqlstate; v_t39_msg := v_msg;
 
--- 40
-SELECT throws_ok(
-  $$DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_agreement_writer cannot DELETE from rent_agreements (42501)'
-);
+    RESET SESSION AUTHORIZATION;
+    RESET ROLE;
 
--- 41
-SELECT throws_ok(
-  $$DELETE FROM public.rent_agreement_terms WHERE id = pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_agreement_writer cannot DELETE from rent_agreement_terms (42501)'
-);
+    -- 35
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t35_state, v_t35_msg),
+      '42501',
+      NULL,
+      'authenticated session_user cannot SET ROLE binro_agreement_writer (42501)'
+    );
 
--- 42: Cross-property write attempted as Owner A under binro_agreement_writer
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000002', '1113c000-0000-0000-0000-000000000099', '2213c000-0000-0000-0000-000000000099', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001')$$,
-  '42501',
-  'Only the owner of an active property may manage rent agreements',
-  'binro_agreement_writer rejects cross-property rent_agreements INSERT (42501)'
-);
+    -- 36
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t36_state, v_t36_msg),
+      '42501',
+      NULL,
+      'authenticated session_user cannot SET ROLE binro_stay_close_sync (42501)'
+    );
 
--- 43: Archived-property write attempted as Owner A under binro_agreement_writer
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000003', '1113c000-0000-0000-0000-000000000009', '2213c000-0000-0000-0000-000000000009', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001')$$,
-  '42501',
-  'Only the owner of an active property may manage rent agreements',
-  'binro_agreement_writer rejects archived-property rent_agreements INSERT (42501)'
-);
+    -- 37
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t37_state, v_t37_msg),
+      '42501',
+      NULL,
+      'anon session_user cannot SET ROLE binro_agreement_writer (42501)'
+    );
 
--- 44: Null-auth write attempted under binro_agreement_writer
-SET LOCAL "request.jwt.claims" = '{}';
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000009', '2213c000-0000-0000-0000-000000000009', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001')$$,
-  '42501',
-  'Authentication required to manage rent agreements',
-  'binro_agreement_writer rejects null-auth rent_agreements INSERT (42501)'
-);
+    -- 38
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t38_state, v_t38_msg),
+      '42501',
+      NULL,
+      'binro_agreement_writer session_user cannot SET ROLE binro_stay_close_sync (42501)'
+    );
 
--- 45: Status forgery (direct INSERT with status = active) under binro_agreement_writer
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000009', '2213c000-0000-0000-0000-000000000009', 'monthly', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001')$$,
-  '23514',
-  'New rent agreements must be created in draft status',
-  'binro_agreement_writer rejects status forgery (INSERT with status = active) (23514)'
-);
+    -- 39
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t39_state, v_t39_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync session_user cannot SET ROLE binro_agreement_writer (42501)'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'SET LOCAL SESSION AUTHORIZATION role-switch checks require SUPERUSER; catalog membership isolation verified in Tests 2-3',
+      5
+    );
+  END IF;
 
--- ----------------------------------------------------------------------------
--- 6. F-02 & Corrective Closure: Stay-Close Boundary Rejections (46..59)
--- ----------------------------------------------------------------------------
+  IF v_can_set_writer THEN
+    SET LOCAL ROLE binro_agreement_writer;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
 
-RESET ROLE;
--- Close Stay 6 with sync trigger briefly disabled solely to stage an active
--- agreement on a closed stay for F-02 guard trigger negative assertions (57..59).
-ALTER TABLE public.tenant_stays DISABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
-UPDATE public.tenant_stays
-SET status = 'vacated', check_out_date = DATE '2026-02-20', closed_by = 'aa13c000-0000-0000-0000-000000000001'
-WHERE id = '2213c000-0000-0000-0000-000000000006';
-ALTER TABLE public.tenant_stays ENABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
+    BEGIN
+      DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t40_state := v_sqlstate; v_t40_msg := v_msg;
 
-SET LOCAL ROLE binro_stay_close_sync;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+    BEGIN
+      DELETE FROM public.rent_agreement_terms WHERE id = pg_catalog.current_setting('binro_test.s13c_term3', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t41_state := v_sqlstate; v_t41_msg := v_msg;
 
--- 46
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000007', '2213c000-0000-0000-0000-000000000007', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001')$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot INSERT into rent_agreements (42501)'
-);
+    BEGIN
+      INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000002', '1113c000-0000-0000-0000-000000000099', '2213c000-0000-0000-0000-000000000099', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001');
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t42_state := v_sqlstate; v_t42_msg := v_msg;
 
--- 47
-SELECT throws_ok(
-  $$DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot DELETE from rent_agreements (42501)'
-);
+    BEGIN
+      INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000003', '1113c000-0000-0000-0000-000000000009', '2213c000-0000-0000-0000-000000000009', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001');
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t43_state := v_sqlstate; v_t43_msg := v_msg;
 
--- 48
-SELECT throws_ok(
-  $$INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise, created_by)
-    VALUES ('bb13c000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid, DATE '2026-03-01', 1500000, 'aa13c000-0000-0000-0000-000000000001')$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot INSERT into rent_agreement_terms (42501)'
-);
+    SET LOCAL "request.jwt.claims" = '{}';
+    BEGIN
+      INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000009', '2213c000-0000-0000-0000-000000000009', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001');
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t44_state := v_sqlstate; v_t44_msg := v_msg;
 
--- 49
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET notes = 'tampered' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot UPDATE notes due to column-level privileges (42501)'
-);
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+    BEGIN
+      INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000009', '2213c000-0000-0000-0000-000000000009', 'monthly', DATE '2026-02-01', 'active', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001');
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t45_state := v_sqlstate; v_t45_msg := v_msg;
 
--- 50
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET agreement_number = 'TAMPERED' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot UPDATE agreement_number due to column-level privileges (42501)'
-);
+    RESET ROLE;
 
--- 51
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET billing_cycle = 'daily' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot UPDATE billing_cycle due to column-level privileges (42501)'
-);
+    -- 40
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t40_state, v_t40_msg),
+      '42501',
+      NULL,
+      'binro_agreement_writer cannot DELETE from rent_agreements (42501)'
+    );
 
--- 52
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET start_date = DATE '2026-02-02' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot UPDATE start_date due to column-level privileges (42501)'
-);
+    -- 41
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t41_state, v_t41_msg),
+      '42501',
+      NULL,
+      'binro_agreement_writer cannot DELETE from rent_agreement_terms (42501)'
+    );
 
--- 53
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET due_day = 15 WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot UPDATE due_day due to column-level privileges (42501)'
-);
+    -- 42
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t42_state, v_t42_msg),
+      '42501',
+      'Only the owner of an active property may manage rent agreements',
+      'binro_agreement_writer rejects cross-property rent_agreements INSERT (42501)'
+    );
 
--- 54
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET property_id = 'bb13c000-0000-0000-0000-000000000002' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '42501',
-  NULL,
-  'binro_stay_close_sync cannot UPDATE property_id due to column-level privileges (42501)'
-);
+    -- 43
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t43_state, v_t43_msg),
+      '42501',
+      'Only the owner of an active property may manage rent agreements',
+      'binro_agreement_writer rejects archived-property rent_agreements INSERT (42501)'
+    );
 
--- 55
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-15' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid$$,
-  '23514',
-  'Stay-close synchronization requires a closed parent stay with non-null check_out_date',
-  'binro_stay_close_sync cannot end an agreement while parent stay is still active'
-);
+    -- 44
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t44_state, v_t44_msg),
+      '42501',
+      'Authentication required to manage rent agreements',
+      'binro_agreement_writer rejects null-auth rent_agreements INSERT (42501)'
+    );
 
--- 56
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-20' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag5_draft', true)::uuid$$,
-  '23514',
-  'Stay-close synchronization may only transition draft agreements to cancelled without altering end_date',
-  'binro_stay_close_sync cannot transition a draft agreement to ended'
-);
+    -- 45
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t45_state, v_t45_msg),
+      '23514',
+      'New rent agreements must be created in draft status',
+      'binro_agreement_writer rejects status forgery (INSERT with status = active) (23514)'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'Direct SET ROLE binro_agreement_writer requires superuser (membership isolated in Stage 13C)',
+      6
+    );
+  END IF;
 
--- 57
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'cancelled' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag6', true)::uuid$$,
-  '23514',
-  'Stay-close synchronization may only transition active agreements to ended at stay check_out_date',
-  'binro_stay_close_sync cannot transition an active agreement to cancelled'
-);
+  IF v_can_set_sync THEN
+    SET LOCAL ROLE binro_stay_close_sync;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
 
--- 58
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-18' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag6', true)::uuid$$,
-  '23514',
-  'Stay-close synchronization may only transition active agreements to ended at stay check_out_date',
-  'binro_stay_close_sync cannot end an active agreement with an end_date other than LEAST(OLD.end_date, check_out_date)'
-);
+    BEGIN
+      INSERT INTO public.rent_agreements (property_id, tenant_id, stay_id, billing_cycle, start_date, status, created_by, updated_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000001', '1113c000-0000-0000-0000-000000000007', '2213c000-0000-0000-0000-000000000007', 'monthly', DATE '2026-02-01', 'draft', 'aa13c000-0000-0000-0000-000000000001', 'aa13c000-0000-0000-0000-000000000001');
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t46_state := v_sqlstate; v_t46_msg := v_msg;
 
--- 59: Forged updated_by rejected under binro_stay_close_sync
-SELECT throws_ok(
-  $$UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-20', updated_by = 'aa13c000-0000-0000-0000-000000000002' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag6', true)::uuid$$,
-  '42501',
-  'Stay-close synchronization updated_by must match closing actor',
-  'binro_stay_close_sync rejects forged updated_by differing from closing actor (42501)'
-);
+    BEGIN
+      DELETE FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t47_state := v_sqlstate; v_t47_msg := v_msg;
+
+    BEGIN
+      INSERT INTO public.rent_agreement_terms (property_id, agreement_id, effective_from, rent_amount_paise, created_by)
+        VALUES ('bb13c000-0000-0000-0000-000000000001', pg_catalog.current_setting('binro_test.s13c_ag3', true)::uuid, DATE '2026-03-01', 1500000, 'aa13c000-0000-0000-0000-000000000001');
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t48_state := v_sqlstate; v_t48_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET notes = 'tampered' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t49_state := v_sqlstate; v_t49_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET agreement_number = 'TAMPERED' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t50_state := v_sqlstate; v_t50_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET billing_cycle = 'daily' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t51_state := v_sqlstate; v_t51_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET start_date = DATE '2026-02-02' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t52_state := v_sqlstate; v_t52_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET due_day = 15 WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t53_state := v_sqlstate; v_t53_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET property_id = 'bb13c000-0000-0000-0000-000000000002' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t54_state := v_sqlstate; v_t54_msg := v_msg;
+
+    RESET ROLE;
+
+    -- 46
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t46_state, v_t46_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot INSERT into rent_agreements (42501)'
+    );
+
+    -- 47
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t47_state, v_t47_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot DELETE from rent_agreements (42501)'
+    );
+
+    -- 48
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t48_state, v_t48_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot INSERT into rent_agreement_terms (42501)'
+    );
+
+    -- 49
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t49_state, v_t49_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot UPDATE notes due to column-level privileges (42501)'
+    );
+
+    -- 50
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t50_state, v_t50_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot UPDATE agreement_number due to column-level privileges (42501)'
+    );
+
+    -- 51
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t51_state, v_t51_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot UPDATE billing_cycle due to column-level privileges (42501)'
+    );
+
+    -- 52
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t52_state, v_t52_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot UPDATE start_date due to column-level privileges (42501)'
+    );
+
+    -- 53
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t53_state, v_t53_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot UPDATE due_day due to column-level privileges (42501)'
+    );
+
+    -- 54
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t54_state, v_t54_msg),
+      '42501',
+      NULL,
+      'binro_stay_close_sync cannot UPDATE property_id due to column-level privileges (42501)'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'Direct SET ROLE binro_stay_close_sync requires superuser or role membership (membership isolated in Stage 13C)',
+      9
+    );
+  END IF;
+
+  IF v_can_set_sync AND v_can_disable_trg THEN
+    -- Close Stay 6 with sync trigger briefly disabled solely to stage an active
+    -- agreement on a closed stay for F-02 guard trigger negative assertions (57..59).
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+    ALTER TABLE public.tenant_stays DISABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
+    UPDATE public.tenant_stays
+    SET status = 'vacated', check_out_date = DATE '2026-02-20', closed_by = 'aa13c000-0000-0000-0000-000000000001'
+    WHERE id = '2213c000-0000-0000-0000-000000000006';
+    ALTER TABLE public.tenant_stays ENABLE TRIGGER sync_rent_agreement_on_stay_close_trg;
+
+    SET LOCAL ROLE binro_stay_close_sync;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+    BEGIN
+      UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-15' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t55_state := v_sqlstate; v_t55_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-20' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag5_draft', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t56_state := v_sqlstate; v_t56_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET status = 'cancelled' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag6', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t57_state := v_sqlstate; v_t57_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-18' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag6', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t58_state := v_sqlstate; v_t58_msg := v_msg;
+
+    BEGIN
+      UPDATE public.rent_agreements SET status = 'ended', end_date = DATE '2026-02-20', updated_by = 'aa13c000-0000-0000-0000-000000000002' WHERE id = pg_catalog.current_setting('binro_test.s13c_ag6', true)::uuid;
+      RAISE EXCEPTION 'binro_test_unexpected_success' USING ERRCODE = 'P0001';
+    EXCEPTION
+      WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_sqlstate = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+        IF v_sqlstate = 'P0001' AND v_msg = 'binro_test_unexpected_success' THEN
+          v_sqlstate := 'NO_ERROR';
+          v_msg := NULL;
+        END IF;
+    END;
+    v_t59_state := v_sqlstate; v_t59_msg := v_msg;
+
+    RESET ROLE;
+
+    -- 55
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t55_state, v_t55_msg),
+      '23514',
+      'Stay-close synchronization requires a closed parent stay with non-null check_out_date',
+      'binro_stay_close_sync cannot end an agreement while parent stay is still active'
+    );
+
+    -- 56
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t56_state, v_t56_msg),
+      '23514',
+      'Stay-close synchronization may only transition draft agreements to cancelled without altering end_date',
+      'binro_stay_close_sync cannot transition a draft agreement to ended'
+    );
+
+    -- 57
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t57_state, v_t57_msg),
+      '23514',
+      'Stay-close synchronization may only transition active agreements to ended at stay check_out_date',
+      'binro_stay_close_sync cannot transition an active agreement to cancelled'
+    );
+
+    -- 58
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t58_state, v_t58_msg),
+      '23514',
+      'Stay-close synchronization may only transition active agreements to ended at stay check_out_date',
+      'binro_stay_close_sync cannot end an active agreement with an end_date other than LEAST(OLD.end_date, check_out_date)'
+    );
+
+    -- 59: Forged updated_by rejected under binro_stay_close_sync
+    RETURN NEXT extensions.throws_ok(
+      pg_temp.s15_format_rethrow(v_t59_state, v_t59_msg),
+      '42501',
+      'Stay-close synchronization updated_by must match closing actor',
+      'binro_stay_close_sync rejects forged updated_by differing from closing actor (42501)'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'Direct SET ROLE binro_stay_close_sync and tenant_stays trigger-disable staging require sync-role access and table ownership/superuser (membership isolated in Stage 13C)',
+      5
+    );
+  END IF;
+END;
+$fn_s15_session_sync$;
+
+SELECT * FROM pg_temp.s15_session_auth_writer_and_sync_boundaries();
 
 -- ----------------------------------------------------------------------------
 -- 7. Warden Checkout, Transfer, Planned-End Draft Cancel, Owner Checkout & Null-Auth Sync (60..70)
@@ -1182,27 +1756,57 @@ SELECT is(
 );
 
 -- 70: Closed agreements (ended / cancelled) cannot be mutated by binro_stay_close_sync
-SET LOCAL ROLE binro_stay_close_sync;
-SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000003","role":"authenticated"}';
-WITH closed_attempt AS (
-  UPDATE public.rent_agreements
-  SET status = 'cancelled', end_date = DATE '2026-02-19', updated_by = 'aa13c000-0000-0000-0000-000000000003'
-  WHERE id IN (
-    pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid,
-    pg_catalog.current_setting('binro_test.s13c_ag8_planned', true)::uuid
+CREATE FUNCTION pg_temp.s15_closed_agreements_sync_immutability()
+RETURNS SETOF text
+LANGUAGE plpgsql
+AS $fn_s15_closed_sync$
+DECLARE
+  v_can_set_sync boolean;
+  v_closed_sync_result text;
+BEGIN
+  SELECT (
+    COALESCE(r.rolsuper, false)
+    OR pg_catalog.pg_has_role(current_user, 'binro_stay_close_sync', 'MEMBER')
   )
-  RETURNING id
-)
-SELECT is(
-  (
+  INTO v_can_set_sync
+  FROM pg_catalog.pg_roles AS r
+  WHERE r.rolname = current_user;
+
+  IF v_can_set_sync THEN
+    SET LOCAL ROLE binro_stay_close_sync;
+    SET LOCAL "request.jwt.claims" = '{"sub":"aa13c000-0000-0000-0000-000000000003","role":"authenticated"}';
+    WITH closed_attempt AS (
+      UPDATE public.rent_agreements
+      SET status = 'cancelled', end_date = DATE '2026-02-19', updated_by = 'aa13c000-0000-0000-0000-000000000003'
+      WHERE id IN (
+        pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid,
+        pg_catalog.current_setting('binro_test.s13c_ag8_planned', true)::uuid
+      )
+      RETURNING id
+    )
     SELECT
       (SELECT count(*)::int FROM closed_attempt)::text || '|' ||
       (SELECT status FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag1', true)::uuid) || '|' ||
       (SELECT status FROM public.rent_agreements WHERE id = pg_catalog.current_setting('binro_test.s13c_ag8_planned', true)::uuid)
-  ),
-  '0|ended|cancelled',
-  'binro_stay_close_sync cannot mutate closed (ended or cancelled) rent agreements'
-);
+    INTO v_closed_sync_result;
+
+    RESET ROLE;
+
+    RETURN NEXT extensions.is(
+      v_closed_sync_result,
+      '0|ended|cancelled',
+      'binro_stay_close_sync cannot mutate closed (ended or cancelled) rent agreements'
+    );
+  ELSE
+    RETURN QUERY SELECT * FROM extensions.skip(
+      'Direct SET ROLE binro_stay_close_sync requires superuser (membership isolated in Stage 13C)',
+      1
+    );
+  END IF;
+END;
+$fn_s15_closed_sync$;
+
+SELECT * FROM pg_temp.s15_closed_agreements_sync_immutability();
 
 -- ----------------------------------------------------------------------------
 -- 8. F-03 Closure, Non-Cancelled Bound Enforcement, Lifecycle Parity & updated_at (71..74)
@@ -1219,21 +1823,29 @@ SELECT * FROM public.cancel_draft_rent_agreement(
 );
 
 -- 71: F-03 historical vacated-stay activation via create_rent_agreement
+DO $f03_hist_13c$
+DECLARE
+  v_ag5_hist uuid;
+BEGIN
+  v_ag5_hist := public.create_rent_agreement(
+    'bb13c000-0000-0000-0000-000000000001',
+    '2213c000-0000-0000-0000-000000000005',
+    'monthly',
+    DATE '2026-02-01',
+    1200000,
+    5,
+    DATE '2026-02-20',
+    '13C-F03-HIST',
+    true
+  );
+  PERFORM pg_catalog.set_config('binro_test.s13c_ag5_hist', v_ag5_hist::text, true);
+END $f03_hist_13c$;
+
 SELECT is(
   (
     SELECT ra.status || '|' || ra.property_id::text
     FROM public.rent_agreements AS ra
-    WHERE ra.id = public.create_rent_agreement(
-      'bb13c000-0000-0000-0000-000000000001',
-      '2213c000-0000-0000-0000-000000000005',
-      'monthly',
-      DATE '2026-02-01',
-      1200000,
-      5,
-      DATE '2026-02-20',
-      '13C-F03-HIST',
-      true
-    )
+    WHERE ra.id = pg_catalog.current_setting('binro_test.s13c_ag5_hist', true)::uuid
   ),
   'ended|bb13c000-0000-0000-0000-000000000001',
   'F-03: create_rent_agreement(..., p_activate => true) on closed stay cleanly scopes activation UPDATE to id + property_id'
@@ -1266,6 +1878,14 @@ BEGIN
   );
   SELECT id INTO v_t7 FROM public.rent_agreement_terms WHERE agreement_id = v_ag7 LIMIT 1;
 
+  PERFORM * FROM public.update_draft_rent_agreement_term(
+    'bb13c000-0000-0000-0000-000000000001',
+    v_ag7,
+    v_t7,
+    DATE '2026-02-02',
+    1150000,
+    'Adjusted before activation'
+  );
   PERFORM * FROM public.update_draft_rent_agreement(
     'bb13c000-0000-0000-0000-000000000001',
     v_ag7,
@@ -1274,14 +1894,6 @@ BEGIN
     NULL,
     false,
     10
-  );
-  PERFORM * FROM public.update_draft_rent_agreement_term(
-    'bb13c000-0000-0000-0000-000000000001',
-    v_ag7,
-    v_t7,
-    DATE '2026-02-02',
-    1150000,
-    'Adjusted before activation'
   );
   PERFORM * FROM public.activate_rent_agreement('bb13c000-0000-0000-0000-000000000001', v_ag7);
   PERFORM * FROM public.add_rent_agreement_term(

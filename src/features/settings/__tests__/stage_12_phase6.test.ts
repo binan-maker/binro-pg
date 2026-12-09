@@ -336,7 +336,12 @@ function createMockAccessClient(options: {
           if (ownerFilter && row.owner_user_id !== ownerFilter) return false;
           if (idFilter && row.id !== idFilter) return false;
           if (inIds && !inIds.includes(row.id)) return false;
-          if (inOwners && !inOwners.includes(row.owner_user_id)) return false;
+          if (
+            inOwners &&
+            (row.owner_user_id === null || !inOwners.includes(row.owner_user_id))
+          ) {
+            return false;
+          }
           return true;
         })
         .sort((a, b) => a.created_at.localeCompare(b.created_at))

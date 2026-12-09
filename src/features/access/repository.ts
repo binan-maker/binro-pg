@@ -54,9 +54,16 @@ function parsePropertyRow(row: unknown): PropertyAccessRow | null {
   const currencyCode = readRowField(row, 'currency_code');
   const createdAt = readRowField(row, 'created_at');
 
+  const parsedOwnerUserId =
+    ownerUserId === null
+      ? null
+      : isNonEmptyString(ownerUserId)
+        ? ownerUserId
+        : undefined;
+
   if (
     !isNonEmptyString(id) ||
-    !isNonEmptyString(ownerUserId) ||
+    parsedOwnerUserId === undefined ||
     !isNonEmptyString(name) ||
     !isNonEmptyString(status) ||
     !isNonEmptyString(createdAt)
@@ -66,7 +73,7 @@ function parsePropertyRow(row: unknown): PropertyAccessRow | null {
 
   return {
     id,
-    owner_user_id: ownerUserId,
+    owner_user_id: parsedOwnerUserId,
     name,
     city: typeof city === 'string' ? city : '',
     state: typeof state === 'string' ? state : '',

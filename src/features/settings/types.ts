@@ -109,7 +109,7 @@ export interface ProfileRowRaw {
 
 export interface PropertyRowRaw {
   id: string;
-  owner_user_id: string;
+  owner_user_id: string | null;
   name: string;
   address_line: string | null;
   locality: string | null;
