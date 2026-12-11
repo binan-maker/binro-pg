@@ -21,6 +21,7 @@ import type {
   TenantStayAvailabilityStatus,
   TenantStayRecord,
 } from '@/features/tenants/types';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import type { SemanticTone } from '@/types/common';
 import { formatIsoDateToIndian } from '@/utils/format';
@@ -77,6 +78,7 @@ export function StayRentAgreementSection({
   onRefresh,
 }: StayRentAgreementSectionProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const {
     mutation,
     tenantAgreements,
@@ -555,17 +557,21 @@ export function StayRentAgreementSection({
                       <AppText variant="caption" color="textSecondary">
                         Current Rate
                       </AppText>
-                      <AppText variant="bodyMedium" color="textPrimary">
+                      <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                         {currentTerm
                           ? `${formatPaiseInr(currentTerm.rentAmountPaise)} / ${agreement.billingCycle === 'monthly' ? 'month' : 'day'}`
                           : 'No rate defined'}
                       </AppText>
                     </View>
-                    <View style={styles.amountCol}>
+                    <View
+                      style={[
+                        styles.amountCol,
+                        layout.isSmallPhone && styles.amountColSmall,
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Saved Calculated Rent
                       </AppText>
-                      <AppText variant="subheading" color="primary">
+                      <AppText variant="subheading" color="primary" tabularNums>
                         {formatPaiseInr(
                           bundle.billingSummary.totalCalculatedPaise
                         )}
@@ -828,12 +834,14 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   flex: {
     flex: 1,
+    minWidth: 140,
   },
   noticeBanner: {
     flexDirection: 'row',
@@ -891,6 +899,9 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     gap: Spacing.xxs,
   },
+  amountColSmall: {
+    alignItems: 'flex-start',
+  },
   termsSection: {
     gap: Spacing.xs,
   },
@@ -904,5 +915,6 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     flexGrow: 1,
+    minWidth: 120,
   },
 });

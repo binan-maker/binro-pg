@@ -54,6 +54,7 @@ import {
   formatTenantPhoneDisplay,
   resolveSingletonTenantClient,
 } from '@/features/tenants';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import {
   APP_ROUTES,
@@ -82,6 +83,7 @@ function parseOptionalUuidParam(raw: string | string[] | undefined): {
 
 export default function RecordPaymentScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const params = useLocalSearchParams<{
     tenantId?: string | string[];
     stayId?: string | string[];
@@ -1164,17 +1166,21 @@ export default function RecordPaymentScreen() {
                   <AppText variant="caption" color="textSecondary">
                     Allocated to Rent
                   </AppText>
-                  <AppText variant="subheading" color="success">
+                  <AppText variant="subheading" color="success" tabularNums>
                     {formatPaiseInr(summary.activeAllocatedPaise)}
                   </AppText>
                 </View>
-                <View style={styles.rightAlign}>
+                <View
+                  style={
+                    layout.isSmallPhone ? styles.flex : styles.rightAlign
+                  }>
                   <AppText variant="caption" color="textSecondary">
                     Unallocated Advance
                   </AppText>
                   <AppText
                     variant="subheading"
-                    color={summary.unallocatedPaise > 0 ? 'info' : 'textPrimary'}>
+                    color={summary.unallocatedPaise > 0 ? 'info' : 'textPrimary'}
+                    tabularNums>
                     {formatPaiseInr(summary.unallocatedPaise)}
                   </AppText>
                 </View>
@@ -1195,7 +1201,7 @@ export default function RecordPaymentScreen() {
                             )
                           : 'Billing Period'}
                       </AppText>
-                      <AppText variant="caption" color="primary">
+                      <AppText variant="caption" color="primary" tabularNums>
                         {formatPaiseInr(alloc.amountPaise)}
                       </AppText>
                     </View>
@@ -1218,7 +1224,7 @@ export default function RecordPaymentScreen() {
                     <AppText variant="caption" color="textSecondary">
                       Confirmed Amount
                     </AppText>
-                    <AppText variant="title" color="primary">
+                    <AppText variant="title" color="primary" tabularNums>
                       {formatPaiseInr(fallback.amountPaise)}
                     </AppText>
                   </View>
@@ -1740,32 +1746,47 @@ export default function RecordPaymentScreen() {
                         borderColor: colors.border,
                       },
                     ]}>
-                    <View style={styles.stayStatCell}>
+                    <View
+                      style={[
+                        styles.stayStatCell,
+                        layout.isSmallPhone && styles.smallPhoneHalfCell,
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Stay Rent Due
                       </AppText>
-                      <AppText variant="bodyMedium" color="textPrimary">
+                      <AppText
+                        variant="bodyMedium"
+                        color="textPrimary"
+                        tabularNums>
                         {formatPaiseInr(
                           stayPayments.financialSummary.calculatedRentTotalPaise
                         )}
                       </AppText>
                     </View>
-                    <View style={styles.stayStatCell}>
+                    <View
+                      style={[
+                        styles.stayStatCell,
+                        layout.isSmallPhone && styles.smallPhoneHalfCell,
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Outstanding
                       </AppText>
-                      <AppText variant="bodyMedium" color="warning">
+                      <AppText variant="bodyMedium" color="warning" tabularNums>
                         {formatPaiseInr(
                           stayPayments.financialSummary
                             .calculatedRentOutstandingPaise
                         )}
                       </AppText>
                     </View>
-                    <View style={styles.stayStatCell}>
+                    <View
+                      style={[
+                        styles.stayStatCell,
+                        layout.isSmallPhone && styles.smallPhoneHalfCell,
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Existing Advance
                       </AppText>
-                      <AppText variant="bodyMedium" color="info">
+                      <AppText variant="bodyMedium" color="info" tabularNums>
                         {formatPaiseInr(
                           stayPayments.financialSummary.unallocatedAdvancePaise
                         )}
@@ -1898,6 +1919,7 @@ export default function RecordPaymentScreen() {
                             }}
                             style={[
                               styles.methodChip,
+                              layout.isSmallPhone && styles.smallPhoneHalfCell,
                               {
                                 borderColor: isSelected
                                   ? colors.primary
@@ -2031,13 +2053,19 @@ export default function RecordPaymentScreen() {
                 </SurfaceCard>
               ) : null}
 
-              <View style={styles.submitRow}>
+              <View
+                style={[
+                  styles.submitRow,
+                  layout.isSmallPhone && styles.submitRowStacked,
+                ]}>
                 <AppButton
                   label="Cancel"
                   variant="outline"
                   disabled={busy}
                   onPress={handleBack}
-                  style={styles.cancelBtn}
+                  style={
+                    layout.isSmallPhone ? styles.fullWidthBtn : styles.cancelBtn
+                  }
                 />
                 <AppButton
                   label={
@@ -2060,7 +2088,9 @@ export default function RecordPaymentScreen() {
                     (hasUnresolvedAmbiguous && !unresolvedPending)
                   }
                   onPress={handleReviewBeforeSubmit}
-                  style={styles.submitBtn}
+                  style={
+                    layout.isSmallPhone ? styles.fullWidthBtn : styles.submitBtn
+                  }
                 />
               </View>
             </>
@@ -2096,6 +2126,7 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -2135,6 +2166,9 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     minWidth: 96,
     gap: Spacing.xxs,
+  },
+  smallPhoneHalfCell: {
+    minWidth: '45%',
   },
   fieldGroup: {
     gap: Spacing.xs,
@@ -2178,6 +2212,12 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
     marginBottom: Spacing.xl,
   },
+  submitRowStacked: {
+    flexDirection: 'column-reverse',
+  },
+  fullWidthBtn: {
+    width: '100%',
+  },
   cancelBtn: {
     flex: 1,
   },
@@ -2207,6 +2247,7 @@ const styles = StyleSheet.create({
   },
   summarySplitRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -2222,6 +2263,7 @@ const styles = StyleSheet.create({
   },
   createdAllocRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },

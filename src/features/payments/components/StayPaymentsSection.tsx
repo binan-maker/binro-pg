@@ -20,6 +20,7 @@ import type {
   TenantStayAvailabilityStatus,
   TenantStayRecord,
 } from '@/features/tenants/types';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import {
   buildPaymentDetailRoute,
@@ -64,6 +65,7 @@ export function StayPaymentsSection({
   onRefreshParent,
 }: StayPaymentsSectionProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { stayPayments, loadStayPayments } = usePayments();
 
   const defaultStayId = activeStay?.id ?? stays[0]?.id ?? null;
@@ -284,33 +286,46 @@ export function StayPaymentsSection({
                   />
 
                   <View style={styles.statsGrid}>
-                    <View style={styles.statCell}>
+                    <View
+                      style={[
+                        styles.statCell,
+                        { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Calculated Rent
                       </AppText>
-                      <AppText variant="bodyMedium" color="textPrimary">
+                      <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                         {formatPaiseInr(
                           stayPayments.financialSummary.calculatedRentTotalPaise
                         )}
                       </AppText>
                     </View>
-                    <View style={styles.statCell}>
+                    <View
+                      style={[
+                        styles.statCell,
+                        { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Allocated
                       </AppText>
-                      <AppText variant="bodyMedium" color="success">
+                      <AppText variant="bodyMedium" color="success" tabularNums>
                         {formatPaiseInr(
                           stayPayments.financialSummary
                             .activeAllocatedToCalculatedPeriodsPaise
                         )}
                       </AppText>
                     </View>
-                    <View style={styles.statCell}>
+                    <View
+                      style={[
+                        styles.statCell,
+                        { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Outstanding
                       </AppText>
                       <AppText
                         variant="bodyMedium"
+                        tabularNums
                         color={
                           stayPayments.financialSummary
                             .calculatedRentOutstandingPaise > 0
@@ -323,12 +338,17 @@ export function StayPaymentsSection({
                         )}
                       </AppText>
                     </View>
-                    <View style={styles.statCell}>
+                    <View
+                      style={[
+                        styles.statCell,
+                        { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Advance Credit
                       </AppText>
                       <AppText
                         variant="bodyMedium"
+                        tabularNums
                         color={
                           stayPayments.financialSummary.unallocatedAdvancePaise >
                           0
@@ -400,14 +420,14 @@ export function StayPaymentsSection({
                               borderBottomColor: colors.divider,
                             },
                           ]}>
-                          <View style={styles.flex}>
+                          <View style={styles.periodInfoCol}>
                             <AppText variant="bodyMedium" color="textPrimary">
                               {formatBillingPeriodRangeLabel(
                                 period.periodStart,
                                 period.periodEndExclusive
                               )}
                             </AppText>
-                            <AppText variant="caption" color="textSecondary">
+                            <AppText variant="caption" color="textSecondary" tabularNums>
                               Due {formatIsoDateToIndian(period.dueDate)} · Rent{' '}
                               {formatPaiseInr(period.calculatedAmountPaise)} ·
                               Paid{' '}
@@ -490,12 +510,14 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   flex: {
     flex: 1,
+    minWidth: 160,
   },
   infoBanner: {
     flexDirection: 'row',
@@ -520,7 +542,6 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   statCell: {
-    minWidth: 110,
     flexGrow: 1,
     gap: Spacing.xxs,
   },
@@ -529,11 +550,16 @@ const styles = StyleSheet.create({
   },
   periodRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
     paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
+  },
+  periodInfoCol: {
+    flex: 1,
+    minWidth: 160,
   },
   cardStack: {
     gap: Spacing.md,

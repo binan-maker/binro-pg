@@ -11,6 +11,7 @@ import {
 
 import { AppButton, AppIcon, AppInput, AppText } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import type {
@@ -93,6 +94,7 @@ function TenantFormModalContent({
   onUpdateTenant,
 }: TenantFormModalContentProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const submitGuardRef = useRef(false);
   const initial = getInitialValues(config);
 
@@ -195,7 +197,13 @@ function TenantFormModalContent({
         accessibilityRole="button"
         accessibilityLabel="Close tenant form"
         onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -203,6 +211,8 @@ function TenantFormModalContent({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: layout.modalMaxWidth,
+              padding: layout.modalCardPadding,
             },
           ]}>
           <View style={styles.headerRow}>
@@ -230,6 +240,7 @@ function TenantFormModalContent({
             style={styles.scrollArea}
             contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}>
             {submitError ? (
               <View
@@ -334,13 +345,18 @@ function TenantFormModalContent({
             />
           </ScrollView>
 
-          <View style={styles.actions}>
+          <View
+            style={[
+              styles.actions,
+              layout.isSmallPhone ? styles.actionsStacked : styles.actionsRow,
+            ]}>
             <AppButton
               label="Cancel"
               variant="outline"
               disabled={isSubmitting}
               onPress={handleRequestClose}
-              style={styles.actionButton}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.actionButton}
             />
             <AppButton
               label={config.mode === 'create' ? 'Save Tenant' : 'Save Changes'}
@@ -350,7 +366,8 @@ function TenantFormModalContent({
               onPress={() => {
                 void handleSave();
               }}
-              style={styles.actionButton}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.actionButton}
             />
           </View>
         </Pressable>
@@ -398,15 +415,12 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.lg,
   },
   card: {
     width: '100%',
-    maxWidth: 480,
     maxHeight: '88%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
-    padding: Spacing.xl,
     gap: Spacing.md,
   },
   headerRow: {
@@ -440,9 +454,14 @@ const styles = StyleSheet.create({
     borderWidth: LayoutConstants.borderWidth,
   },
   actions: {
-    flexDirection: 'row',
-    gap: Spacing.md,
+    gap: Spacing.sm,
     paddingTop: Spacing.xs,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+  },
+  actionsStacked: {
+    flexDirection: 'column-reverse',
   },
   actionButton: {
     flex: 1,

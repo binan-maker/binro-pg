@@ -163,3 +163,92 @@ export function normalizeIndianPhoneNumber(
     masked: maskIndianPhoneNumber(e164),
   };
 }
+
+export interface IndianPhoneTypingResult {
+  digits: string;
+  displayValue: string;
+  ignoredInvalidChars: boolean;
+  notice: string | null;
+}
+
+/**
+ * Formats up to 10 local Indian mobile digits cleanly as `XXXXX XXXXX` for field display
+ * without adding trailing whitespace at length 5 so Android backspace never sticks.
+ */
+export function formatLocalPhoneDigits(rawDigits: string): string {
+  const digits = rawDigits.replace(/\D/g, '').slice(0, 10);
+  if (digits.length <= 5) {
+    return digits;
+  }
+  return `${digits.slice(0, 5)} ${digits.slice(5)}`;
+}
+
+/**
+ * Sanitizes live typing and pasted phone numbers for the Indian (+91) mobile field.
+ * Strips `+91`, `0091`, `91` (12-digit paste), and leading `0` (11-digit paste) cleanly,
+ * rejects alphabetic input without letting letters enter the field, and flags unsupported
+ * non-Indian country prefixes immediately.
+ */
+export function sanitizeIndianPhoneInput(rawText: string): IndianPhoneTypingResult {
+  if (typeof rawText !== 'string' || rawText.length === 0) {
+    return {
+      digits: '',
+      displayValue: '',
+      ignoredInvalidChars: false,
+      notice: null,
+    };
+  }
+
+  const trimmed = rawText.trim();
+  const hasLetters = /[a-zA-Z]/.test(trimmed);
+
+  // Detect explicit non-Indian country code paste such as +44... or +1...
+  if (
+    trimmed.startsWith('+') &&
+    trimmed.length >= 2 &&
+    !trimmed.startsWith('+91') &&
+    trimmed !== '+9'
+  ) {
+    const cleaned = trimmed.replace(/\D/g, '').slice(0, 10);
+    return {
+      digits: cleaned,
+      displayValue: formatLocalPhoneDigits(cleaned),
+      ignoredInvalidChars: true,
+      notice: 'Only Indian mobile numbers (+91) are supported.',
+    };
+  }
+
+  let working = trimmed;
+  if (working.startsWith('+91')) {
+    working = working.slice(3);
+  } else if (working.startsWith('0091')) {
+    working = working.slice(4);
+  }
+
+  let digits = working.replace(/\D/g, '');
+
+  // Handle pasted 12-digit `91XXXXXXXXXX` or 11-digit `0XXXXXXXXXX` Indian mobile formats.
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+
+  const hadOverflow = digits.length > 10;
+  digits = digits.slice(0, 10);
+
+  let notice: string | null = null;
+  if (hasLetters) {
+    notice = 'Enter digits only for your 10-digit mobile number.';
+  } else if (hadOverflow) {
+    notice = 'Mobile number is limited to 10 digits after +91.';
+  }
+
+  return {
+    digits,
+    displayValue: formatLocalPhoneDigits(digits),
+    ignoredInvalidChars: hasLetters || hadOverflow,
+    notice,
+  };
+}
+

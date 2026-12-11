@@ -1068,12 +1068,14 @@ const styles = StyleSheet.create({
   },
   itemHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   flexText: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   blockedBox: {
@@ -1082,10 +1084,12 @@ const styles = StyleSheet.create({
   },
   inlineActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.sm,
   },
   flexBtn: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 120,
   },
   optionList: {
     gap: Spacing.sm,

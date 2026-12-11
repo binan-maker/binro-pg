@@ -364,7 +364,7 @@ export default function SecurityDepositRegisterScreen() {
                             {row.stayLabel}
                           </AppText>
                         </View>
-                        <AppText variant="heading" color="primary">
+                        <AppText variant="heading" color="primary" tabularNums>
                           {formatPaiseInr(row.heldBalancePaise)}
                         </AppText>
                       </View>
@@ -398,7 +398,10 @@ export default function SecurityDepositRegisterScreen() {
                           <AppText variant="caption" color="textMuted">
                             Expected Deposit
                           </AppText>
-                          <AppText variant="caption" color="textPrimary">
+                          <AppText
+                            variant="caption"
+                            color="textPrimary"
+                            tabularNums>
                             {row.expectedAmountPaise !== null
                               ? formatPaiseInr(row.expectedAmountPaise)
                               : 'Not specified'}
@@ -408,7 +411,10 @@ export default function SecurityDepositRegisterScreen() {
                           <AppText variant="caption" color="textMuted">
                             Receipts / Deductions / Refunds
                           </AppText>
-                          <AppText variant="caption" color="textPrimary">
+                          <AppText
+                            variant="caption"
+                            color="textPrimary"
+                            tabularNums>
                             {formatPaiseInr(row.receiptTotalPaise)} /{' '}
                             {formatPaiseInr(row.deductionTotalPaise)} /{' '}
                             {formatPaiseInr(row.refundTotalPaise)}
@@ -465,9 +471,10 @@ const styles = StyleSheet.create({
   },
   itemHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   badgeRow: {
     flexDirection: 'row',
@@ -481,8 +488,9 @@ const styles = StyleSheet.create({
   },
   detailRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
 });

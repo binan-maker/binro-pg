@@ -14,7 +14,7 @@ export default function RentPreviewScreen() {
           subtitle={
             activeProperty
               ? `${activeProperty.name} · Rent calculation preview`
-              : 'Stage 04 deterministic rent calculation'
+              : 'Deterministic rent calculation'
           }
           showBack
           rightAction={
@@ -22,7 +22,7 @@ export default function RentPreviewScreen() {
               label={
                 activeProperty?.role === 'warden'
                   ? 'Warden · Read-Only'
-                  : 'Stage 04 Preview'
+                  : 'Preview Only'
               }
               tone="info"
             />

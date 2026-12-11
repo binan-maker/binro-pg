@@ -39,6 +39,7 @@ import {
   usePayments,
 } from '@/features/payments';
 import { useStructure } from '@/features/structure';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import type { PaymentStatus } from '@/lib/supabase/types';
 import type { SemanticTone } from '@/types/common';
@@ -74,6 +75,7 @@ function statusTone(
 
 export default function PaymentsScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { activeProperty } = useAccess();
   const permissions = usePermissions();
   const { buildings, floors, rooms, beds } = useStructure();
@@ -488,21 +490,30 @@ export default function PaymentsScreen() {
           size="sm"
           variant={activeSection === 'payments' ? 'primary' : 'outline'}
           onPress={() => setActiveSection('payments')}
-          style={styles.sectionToggleBtn}
+          style={{
+            ...styles.sectionToggleBtn,
+            minWidth: layout.isSmallPhone ? '46%' : 100,
+          }}
         />
         <AppButton
           label={`Agreements${hub.agreements.length > 0 ? ` (${hub.agreements.length})` : ''}`}
           size="sm"
           variant={activeSection === 'agreements' ? 'primary' : 'outline'}
           onPress={() => setActiveSection('agreements')}
-          style={styles.sectionToggleBtn}
+          style={{
+            ...styles.sectionToggleBtn,
+            minWidth: layout.isSmallPhone ? '46%' : 100,
+          }}
         />
         <AppButton
           label={`Deposits${depositOverview.summary.totalDepositsCount > 0 ? ` (${depositOverview.summary.totalDepositsCount})` : ''}`}
           size="sm"
           variant={activeSection === 'deposits' ? 'primary' : 'outline'}
           onPress={() => setActiveSection('deposits')}
-          style={styles.sectionToggleBtn}
+          style={{
+            ...styles.sectionToggleBtn,
+            minWidth: layout.isSmallPhone ? '100%' : 100,
+          }}
         />
       </View>
 
@@ -560,7 +571,7 @@ export default function PaymentsScreen() {
                   <AppText variant="label" color="textSecondary">
                     Posted Collections
                   </AppText>
-                  <AppText variant="title" color="primary">
+                  <AppText variant="title" color="primary" tabularNums>
                     {formatPaiseInr(ledger.summary.postedTotalPaise)}
                   </AppText>
                 </View>
@@ -575,16 +586,24 @@ export default function PaymentsScreen() {
               />
 
               <View style={styles.statsGrid}>
-                <View style={styles.statCell}>
-                  <AppText variant="heading" color="success">
+                <View
+                  style={[
+                    styles.statCell,
+                    { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                  ]}>
+                  <AppText variant="heading" color="success" tabularNums>
                     {formatPaiseInr(ledger.summary.activeAllocatedTotalPaise)}
                   </AppText>
                   <AppText variant="caption" color="textSecondary">
                     Allocated to Rent
                   </AppText>
                 </View>
-                <View style={styles.statCell}>
-                  <AppText variant="heading" color="info">
+                <View
+                  style={[
+                    styles.statCell,
+                    { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                  ]}>
+                  <AppText variant="heading" color="info" tabularNums>
                     {formatPaiseInr(ledger.summary.unallocatedAdvanceTotalPaise)}
                   </AppText>
                   <AppText variant="caption" color="textSecondary">
@@ -763,7 +782,7 @@ export default function PaymentsScreen() {
                 <AppText variant="label" color="textSecondary">
                   Total Saved Calculated Rent
                 </AppText>
-                <AppText variant="title" color="primary">
+                <AppText variant="title" color="primary" tabularNums>
                   {formatPaiseInr(hub.totalCalculatedPaise)}
                 </AppText>
               </View>
@@ -778,32 +797,48 @@ export default function PaymentsScreen() {
             />
 
             <View style={styles.statsGrid}>
-              <View style={styles.statCell}>
-                <AppText variant="heading" color="textPrimary">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 72 },
+                ]}>
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {hub.activeAgreementCount}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
                   Active
                 </AppText>
               </View>
-              <View style={styles.statCell}>
-                <AppText variant="heading" color="textPrimary">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 72 },
+                ]}>
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {hub.draftAgreementCount}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
                   Drafts
                 </AppText>
               </View>
-              <View style={styles.statCell}>
-                <AppText variant="heading" color="textPrimary">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 72 },
+                ]}>
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {hub.endedAgreementCount}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
                   Ended
                 </AppText>
               </View>
-              <View style={styles.statCell}>
-                <AppText variant="heading" color="textPrimary">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 72 },
+                ]}>
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {hub.activeStaysWithoutAgreement.length}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
@@ -954,7 +989,7 @@ export default function PaymentsScreen() {
                       </View>
 
                       <View style={styles.rowBetween}>
-                        <AppText variant="caption" color="textSecondary">
+                        <AppText variant="caption" color="textSecondary" style={styles.flex}>
                           {latestTerm
                             ? `Rate: ${formatPaiseInr(latestTerm.rentAmountPaise)} / ${agreement.billingCycle === 'monthly' ? 'mo' : 'day'}`
                             : 'No rent term'}
@@ -964,7 +999,7 @@ export default function PaymentsScreen() {
                             ? ` → ${formatIsoDateToIndian(agreement.endDate)}`
                             : ' → Open'}
                         </AppText>
-                        <AppText variant="bodyMedium" color="primary">
+                        <AppText variant="bodyMedium" color="primary" tabularNums>
                           {formatPaiseInr(
                             item.billingSummary.totalCalculatedPaise
                           )}
@@ -1082,7 +1117,7 @@ export default function PaymentsScreen() {
                 <AppText variant="label" color="textSecondary">
                   Total Held Deposit Balance
                 </AppText>
-                <AppText variant="title" color="primary">
+                <AppText variant="title" color="primary" tabularNums>
                   {formatPaiseInr(depositOverview.summary.totalHeldBalancePaise)}
                 </AppText>
               </View>
@@ -1099,16 +1134,24 @@ export default function PaymentsScreen() {
             />
 
             <View style={styles.statsGrid}>
-              <View style={styles.statCell}>
-                <AppText variant="heading" color="success">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                ]}>
+                <AppText variant="heading" color="success" tabularNums>
                   {formatPaiseInr(depositOverview.summary.totalReceiptsPaise)}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
                   Received
                 </AppText>
               </View>
-              <View style={styles.statCell}>
-                <AppText variant="heading" color="textPrimary">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 110 },
+                ]}>
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {formatPaiseInr(
                     depositOverview.summary.totalDeductionsPaise +
                       depositOverview.summary.totalRefundsPaise
@@ -1232,7 +1275,6 @@ const styles = StyleSheet.create({
   },
   sectionToggleBtn: {
     flexGrow: 1,
-    flexBasis: '30%',
   },
   depositTopActions: {
     flexDirection: 'row',
@@ -1247,12 +1289,14 @@ const styles = StyleSheet.create({
   },
   flex: {
     flex: 1,
+    minWidth: 140,
   },
   overviewCard: {
     gap: Spacing.md,
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -1262,11 +1306,13 @@ const styles = StyleSheet.create({
   },
   statsGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   statCell: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 0,
     alignItems: 'center',
     gap: Spacing.xxs,
     paddingVertical: Spacing.xs,

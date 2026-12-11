@@ -990,12 +990,14 @@ const styles = StyleSheet.create({
   },
   itemHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   flexText: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   optionList: {

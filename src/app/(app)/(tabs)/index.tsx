@@ -14,7 +14,7 @@ import {
   StatusBadge,
   SurfaceCard,
 } from '@/components/ui';
-import { LayoutConstants, Radii, Spacing, TouchTargets } from '@/constants/theme';
+import { Radii, Spacing, TouchTargets } from '@/constants/theme';
 import { useAccess, usePermissions } from '@/features/access';
 import { formatPaiseInr } from '@/features/financial';
 import {
@@ -22,6 +22,7 @@ import {
   type HomeAlertTargetRoute,
   useHome,
 } from '@/features/home';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import type { SemanticTone } from '@/types/common';
 import {
@@ -71,6 +72,7 @@ function getAlertIcon(
 
 export default function HomeScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { activeProperty } = useAccess();
   const permissions = usePermissions();
   const {
@@ -277,15 +279,18 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 96,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Occupied / Beds
                 </AppText>
-                <AppText variant="heading" color="textPrimary">
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {`${metrics.occupiedBedsCount} / ${metrics.occupiableBedsCount}`}
                 </AppText>
-                <AppText variant="caption" color="textMuted">
+                <AppText variant="caption" color="textMuted" tabularNums>
                   {`${metrics.occupancyPercent}% occupancy`}
                 </AppText>
               </View>
@@ -293,13 +298,17 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 96,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Vacant Beds
                 </AppText>
                 <AppText
                   variant="heading"
+                  tabularNums
                   color={metrics.vacantBedsCount > 0 ? 'primary' : 'textPrimary'}>
                   {String(metrics.vacantBedsCount)}
                 </AppText>
@@ -311,12 +320,15 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '100%' : 96,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Residents
                 </AppText>
-                <AppText variant="heading" color="textPrimary">
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {String(metrics.activeResidentsCount)}
                 </AppText>
                 <AppText variant="caption" color="textMuted">
@@ -357,15 +369,18 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 120,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Collected ({currentMonthLabel ?? 'Month'})
                 </AppText>
-                <AppText variant="heading" color="success">
+                <AppText variant="heading" color="success" tabularNums>
                   {formatPaiseInr(metrics.monthAllocatedCollectedPaise)}
                 </AppText>
-                <AppText variant="caption" color="textMuted">
+                <AppText variant="caption" color="textMuted" tabularNums>
                   {metrics.monthPostedPaymentCount} posted payment
                   {metrics.monthPostedPaymentCount === 1 ? '' : 's'}
                 </AppText>
@@ -374,15 +389,18 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 120,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Pending Rent
                 </AppText>
-                <AppText variant="heading" color="textPrimary">
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {formatPaiseInr(metrics.pendingRentPaise)}
                 </AppText>
-                <AppText variant="caption" color="textMuted">
+                <AppText variant="caption" color="textMuted" tabularNums>
                   {metrics.pendingPeriodsCount} open period
                   {metrics.pendingPeriodsCount === 1 ? '' : 's'}
                 </AppText>
@@ -398,6 +416,7 @@ export default function HomeScreen() {
                       metrics.overdueRentPaise > 0
                         ? colors.errorSurface
                         : colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 120,
                   },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
@@ -405,10 +424,11 @@ export default function HomeScreen() {
                 </AppText>
                 <AppText
                   variant="heading"
+                  tabularNums
                   color={metrics.overdueRentPaise > 0 ? 'error' : 'textPrimary'}>
                   {formatPaiseInr(metrics.overdueRentPaise)}
                 </AppText>
-                <AppText variant="caption" color="textMuted">
+                <AppText variant="caption" color="textMuted" tabularNums>
                   {metrics.overduePeriodsCount > 0
                     ? `${metrics.overduePeriodsCount} period${metrics.overduePeriodsCount === 1 ? '' : 's'} · ${metrics.overdueTenantsCount} resident${metrics.overdueTenantsCount === 1 ? '' : 's'}`
                     : 'No overdue periods'}
@@ -418,15 +438,18 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 120,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Unallocated Advances
                 </AppText>
-                <AppText variant="heading" color="info">
+                <AppText variant="heading" color="info" tabularNums>
                   {formatPaiseInr(metrics.unallocatedAdvancesPaise)}
                 </AppText>
-                <AppText variant="caption" color="textMuted">
+                <AppText variant="caption" color="textMuted" tabularNums>
                   {metrics.paymentsWithAdvanceCount} payment
                   {metrics.paymentsWithAdvanceCount === 1 ? '' : 's'} with credit
                 </AppText>
@@ -435,7 +458,7 @@ export default function HomeScreen() {
 
             {metrics.monthPostedReceiptsPaise !==
             metrics.monthAllocatedCollectedPaise ? (
-              <AppText variant="caption" color="textMuted">
+              <AppText variant="caption" color="textMuted" tabularNums>
                 Total posted receipts in {currentMonthLabel ?? 'this month'}:{' '}
                 {formatPaiseInr(metrics.monthPostedReceiptsPaise)} (includes
                 unallocated advance portions).
@@ -454,15 +477,18 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 120,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Open Deposits
                 </AppText>
-                <AppText variant="heading" color="textPrimary">
+                <AppText variant="heading" color="textPrimary" tabularNums>
                   {String(metrics.openDepositsCount)}
                 </AppText>
-                <AppText variant="caption" color="textMuted">
+                <AppText variant="caption" color="textMuted" tabularNums>
                   {metrics.settledDepositsCount} settled
                 </AppText>
               </View>
@@ -470,15 +496,18 @@ export default function HomeScreen() {
               <View
                 style={[
                   styles.kpiTile,
-                  { backgroundColor: colors.surfaceSubtle },
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    minWidth: layout.isSmallPhone ? '45%' : 120,
+                  },
                 ]}>
                 <AppText variant="caption" color="textSecondary">
                   Held Balance
                 </AppText>
-                <AppText variant="heading" color="primary">
+                <AppText variant="heading" color="primary" tabularNums>
                   {formatPaiseInr(metrics.openDepositsHeldBalancePaise)}
                 </AppText>
-                <AppText variant="caption" color="textMuted">
+                <AppText variant="caption" color="textMuted" tabularNums>
                   {metrics.openDepositsRemainingToCollectPaise > 0
                     ? `${formatPaiseInr(metrics.openDepositsRemainingToCollectPaise)} expected pending`
                     : 'Across open stays'}
@@ -661,14 +690,15 @@ const styles = StyleSheet.create({
   },
   sectionCard: {
     gap: Spacing.md,
-    borderWidth: LayoutConstants.borderWidth,
   },
   kpiRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.sm,
   },
   kpiTile: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 0,
     borderRadius: Radii.md,
     padding: Spacing.md,
     gap: Spacing.xxs,

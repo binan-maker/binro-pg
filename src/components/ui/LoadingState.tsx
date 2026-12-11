@@ -1,6 +1,7 @@
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import { AppText } from './AppText';
@@ -16,9 +17,15 @@ export function LoadingState({
   description = 'Please wait a moment.',
 }: LoadingStateProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
 
   return (
-    <SurfaceCard style={styles.card}>
+    <SurfaceCard
+      style={{
+        ...styles.card,
+        paddingVertical: layout.isSmallPhone ? Spacing.xl : Spacing.xxl,
+        paddingHorizontal: layout.cardPadding,
+      }}>
       <ActivityIndicator size="large" color={colors.primary} />
       <View style={styles.textGroup}>
         <AppText variant="subheading" color="textPrimary" align="center">
@@ -37,12 +44,10 @@ export function LoadingState({
 const styles = StyleSheet.create({
   card: {
     alignItems: 'center',
-    paddingVertical: Spacing.xxl,
-    paddingHorizontal: Spacing.xl,
     gap: Spacing.md,
   },
   textGroup: {
     gap: Spacing.xs,
-    maxWidth: 320,
+    maxWidth: 360,
   },
 });

@@ -13,6 +13,7 @@ export interface AccessAuthState {
   isLoading: boolean;
   isAuthenticated: boolean;
   userId: string | null;
+  accessToken?: string | null;
 }
 
 export interface AccessControllerOptions {
@@ -88,6 +89,7 @@ export function createAccessController(
     isLoading: true,
     isAuthenticated: false,
     userId: null,
+    accessToken: null,
   };
 
   let authEpoch = 0;
@@ -335,7 +337,17 @@ export function createAccessController(
       !prevAuth.isAuthenticated ||
       prevAuth.isLoading;
 
-    if (userChanged || state.status === 'unauthenticated' || state.status === 'loading') {
+    const tokenRefreshedInErrorState =
+      Boolean(nextAuth.accessToken) &&
+      prevAuth.accessToken !== nextAuth.accessToken &&
+      state.status === 'error';
+
+    if (
+      userChanged ||
+      tokenRefreshedInErrorState ||
+      state.status === 'unauthenticated' ||
+      state.status === 'loading'
+    ) {
       if (prevAuth.userId !== nextAuth.userId) {
         authEpoch += 1;
         requestGeneration += 1;
@@ -348,7 +360,9 @@ export function createAccessController(
         emit(createEmptySnapshot('loading', nextAuth.userId));
       }
 
-      void resolveForUser(nextAuth.userId);
+      void resolveForUser(nextAuth.userId, {
+        forceFresh: tokenRefreshedInErrorState,
+      });
     }
   }
 

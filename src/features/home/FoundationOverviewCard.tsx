@@ -11,6 +11,7 @@ import {
 import { formatPaiseInr } from '@/features/financial';
 import { PaymentContext } from '@/features/payments/payment-context-core';
 import { StructureContext } from '@/features/structure/structure-context-core';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIndianDate, formatIndianDateTimeIst } from '@/utils/format';
 
@@ -19,6 +20,7 @@ import { resolveFoundationOverviewMetrics } from './overview-metrics';
 
 export function FoundationOverviewCard() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { activeProperty, hasMultipleProperties, permissions } = useAccess();
   const structure = useContext(StructureContext);
   const payments = useContext(PaymentContext);
@@ -123,31 +125,43 @@ export function FoundationOverviewCard() {
 
       <View style={styles.metricsGrid}>
         <View
-          style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+          style={[
+            styles.metricBox,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              minWidth: layout.isSmallPhone ? '46%' : 96,
+            },
+          ]}>
           <AppText variant="caption" color="textSecondary">
             Occupancy
           </AppText>
-          <AppText variant="title" color="primary">
+          <AppText variant="title" color="primary" tabularNums>
             {`${occupancyPercent}%`}
           </AppText>
-          <AppText variant="caption" color="textMuted">
+          <AppText variant="caption" color="textMuted" tabularNums>
             {`${occupiedCount}/${bedsCount} beds · ${roomsCount} rms`}
           </AppText>
         </View>
 
         <View
-          style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+          style={[
+            styles.metricBox,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              minWidth: layout.isSmallPhone ? '46%' : 96,
+            },
+          ]}>
           <AppText variant="caption" color="textSecondary">
             Active Residents
           </AppText>
-          <AppText variant="title" color="textPrimary">
+          <AppText variant="title" color="textPrimary" tabularNums>
             {String(
               isHomeReadyForProperty && home
                 ? home.metrics.activeResidentsCount
                 : occupiedCount
             )}
           </AppText>
-          <AppText variant="caption" color="textMuted">
+          <AppText variant="caption" color="textMuted" tabularNums>
             {isHomeReadyForProperty && home
               ? `${home.metrics.vacantBedsCount} vacant bed${home.metrics.vacantBedsCount === 1 ? '' : 's'}`
               : 'Active stays'}
@@ -155,14 +169,20 @@ export function FoundationOverviewCard() {
         </View>
 
         <View
-          style={[styles.metricBox, { backgroundColor: colors.surfaceSubtle }]}>
+          style={[
+            styles.metricBox,
+            {
+              backgroundColor: colors.surfaceSubtle,
+              minWidth: layout.isSmallPhone ? '100%' : 112,
+            },
+          ]}>
           <AppText variant="caption" color="textSecondary">
             {collectedLabel}
           </AppText>
-          <AppText variant="title" color="textPrimary">
+          <AppText variant="title" color="textPrimary" tabularNums>
             {formatPaiseInr(collectedMonthPaise)}
           </AppText>
-          <AppText variant="caption" color="textMuted">
+          <AppText variant="caption" color="textMuted" tabularNums>
             {isHomeReadyForProperty && home
               ? `Pending ${formatPaiseInr(home.metrics.pendingRentPaise)}`
               : 'Allocated rent'}
@@ -211,10 +231,12 @@ const styles = StyleSheet.create({
   },
   metricsGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.sm,
   },
   metricBox: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 0,
     borderRadius: Radii.md,
     padding: Spacing.md,
     gap: Spacing.xxs,

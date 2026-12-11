@@ -17,6 +17,7 @@ import {
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { useAccess, usePermissions } from '@/features/access';
 import { useAuth } from '@/features/auth';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import { useReports } from '../reports-context-core';
@@ -270,10 +271,15 @@ export function ReportDateRangeInputs({
   onChangeEndDate: (val: string) => void;
   errorText?: string | null;
 }) {
+  const layout = useResponsiveLayout();
   return (
     <View style={styles.filterGroup}>
-      <View style={styles.dateRow}>
-        <View style={styles.dateCol}>
+      <View
+        style={[
+          styles.dateRow,
+          layout.isSmallPhone && styles.dateRowStacked,
+        ]}>
+        <View style={!layout.isSmallPhone ? styles.dateCol : undefined}>
           <AppInput
             label={startLabel}
             value={startDate}
@@ -283,7 +289,7 @@ export function ReportDateRangeInputs({
             autoCorrect={false}
           />
         </View>
-        <View style={styles.dateCol}>
+        <View style={!layout.isSmallPhone ? styles.dateCol : undefined}>
           <AppInput
             label={endLabel}
             value={endDate}
@@ -313,6 +319,7 @@ export function ReportExportActionBar({
   disabledReason?: string | null;
 }) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const [isExporting, setIsExporting] = useState(false);
   const [shareOutcome, setShareOutcome] = useState<ReportShareOutcome | null>(
     null
@@ -387,8 +394,12 @@ export function ReportExportActionBar({
         </AppText>
       ) : null}
 
-      <View style={styles.exportButtonsRow}>
-        <View style={styles.flex}>
+      <View
+        style={[
+          styles.exportButtonsRow,
+          layout.isSmallPhone && styles.exportButtonsStacked,
+        ]}>
+        <View style={!layout.isSmallPhone ? styles.flex : undefined}>
           <AppButton
             label="Share / Export CSV"
             variant="primary"
@@ -406,6 +417,7 @@ export function ReportExportActionBar({
           label={previewCsv ? 'Hide Preview' : 'Preview CSV'}
           variant="outline"
           size="sm"
+          fullWidth={layout.isSmallPhone}
           disabled={isBlocked}
           onPress={handleTogglePreview}
         />
@@ -476,12 +488,17 @@ export function ReportSummaryMetric({
   sublabel?: string;
   tone?: 'textPrimary' | 'primary' | 'success' | 'warning' | 'error';
 }) {
+  const layout = useResponsiveLayout();
   return (
-    <View style={styles.metricItem}>
+    <View
+      style={[
+        styles.metricItem,
+        { minWidth: layout.isSmallPhone ? '45%' : 130 },
+      ]}>
       <AppText variant="caption" color="textMuted">
         {label}
       </AppText>
-      <AppText variant="heading" color={tone}>
+      <AppText variant="heading" color={tone} tabularNums>
         {value}
       </AppText>
       {sublabel ? (
@@ -546,6 +563,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.sm,
   },
+  dateRowStacked: {
+    flexDirection: 'column',
+  },
   dateCol: {
     flex: 1,
   },
@@ -560,8 +580,13 @@ const styles = StyleSheet.create({
   },
   exportButtonsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.sm,
+  },
+  exportButtonsStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
   outcomeBox: {
     padding: Spacing.sm,

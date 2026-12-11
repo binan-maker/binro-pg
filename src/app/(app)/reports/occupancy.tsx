@@ -309,18 +309,19 @@ export default function OccupancyReportScreen() {
                       />
                     </View>
                     <View style={styles.statsRow}>
-                      <AppText variant="caption" color="textPrimary">
+                      <AppText variant="caption" color="textPrimary" tabularNums>
                         Valid: {b.validBedsCount}
                       </AppText>
-                      <AppText variant="caption" color="textPrimary">
+                      <AppText variant="caption" color="textPrimary" tabularNums>
                         Occupied: {b.occupiedBedsCount}
                       </AppText>
-                      <AppText variant="caption" color="success">
+                      <AppText variant="caption" color="success" tabularNums>
                         Vacant: {b.vacantBedsCount}
                       </AppText>
                       {b.unavailableBedsCount + b.inactiveBedsCount > 0 ? (
-                        <AppText variant="caption" color="textMuted">
-                          Inactive/Unavail: {b.unavailableBedsCount + b.inactiveBedsCount}
+                        <AppText variant="caption" color="textMuted" tabularNums>
+                          Inactive/Unavail:{' '}
+                          {b.unavailableBedsCount + b.inactiveBedsCount}
                         </AppText>
                       ) : null}
                     </View>
@@ -383,8 +384,9 @@ export default function OccupancyReportScreen() {
                       <AppText variant="caption" color="textMuted">
                         Valid / Occupied / Vacant
                       </AppText>
-                      <AppText variant="caption" color="textPrimary">
-                        {room.validBedsCount} / {room.occupiedBedsCount} / {room.vacantBedsCount} ({room.occupancyPercent}%)
+                      <AppText variant="caption" color="textPrimary" tabularNums>
+                        {room.validBedsCount} / {room.occupiedBedsCount} /{' '}
+                        {room.vacantBedsCount} ({room.occupancyPercent}%)
                       </AppText>
                     </View>
                     {room.unavailableBedsCount + room.inactiveBedsCount > 0 ? (
@@ -392,7 +394,10 @@ export default function OccupancyReportScreen() {
                         <AppText variant="caption" color="textMuted">
                           Unavailable / Inactive Beds
                         </AppText>
-                        <AppText variant="caption" color="textSecondary">
+                        <AppText
+                          variant="caption"
+                          color="textSecondary"
+                          tabularNums>
                           {room.unavailableBedsCount + room.inactiveBedsCount}
                         </AppText>
                       </View>
@@ -436,9 +441,10 @@ const styles = StyleSheet.create({
   },
   itemHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   statsRow: {
     flexDirection: 'row',
@@ -452,8 +458,9 @@ const styles = StyleSheet.create({
   },
   detailRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
 });

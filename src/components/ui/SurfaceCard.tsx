@@ -1,7 +1,8 @@
 import { type ReactNode } from 'react';
 import { StyleSheet, View, type ViewStyle } from 'react-native';
 
-import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
+import { LayoutConstants, Radii } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 export interface SurfaceCardProps {
@@ -18,6 +19,7 @@ export function SurfaceCard({
   style,
 }: SurfaceCardProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
 
   return (
     <View
@@ -27,7 +29,7 @@ export function SurfaceCard({
           backgroundColor: subtle ? colors.surfaceSubtle : colors.surface,
           borderColor: colors.border,
         },
-        padded && styles.padded,
+        padded && { padding: layout.cardPadding },
         style,
       ]}>
       {children}
@@ -40,8 +42,5 @@ const styles = StyleSheet.create({
     borderRadius: Radii.lg,
     borderWidth: LayoutConstants.borderWidth,
     overflow: 'hidden',
-  },
-  padded: {
-    padding: Spacing.lg,
   },
 });

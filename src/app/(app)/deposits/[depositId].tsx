@@ -36,6 +36,7 @@ import {
 } from '@/features/payments';
 import { buildAuditCardDisplayModel } from '@/features/payments/audit-ui-helpers';
 import { useStructure } from '@/features/structure';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES, buildTenantDetailRoute } from '@/types/navigation';
 import { formatIndianDate, formatIsoDateToIndian } from '@/utils/format';
@@ -55,6 +56,7 @@ const STATUS_FILTERS: readonly DepositTransactionStatusFilter[] = [
 
 export default function DepositDetailScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const params = useLocalSearchParams<{ depositId?: string | string[] }>();
   const rawDepositId = Array.isArray(params.depositId)
     ? params.depositId[0] ?? ''
@@ -748,6 +750,7 @@ export default function DepositDetailScreen() {
                 </AppText>
                 <AppText
                   variant="title"
+                  tabularNums
                   color={
                     bundle.balance.heldBalancePaise > 0
                       ? 'primary'
@@ -771,7 +774,7 @@ export default function DepositDetailScreen() {
                 <AppText variant="caption" color="textMuted">
                   Expected
                 </AppText>
-                <AppText variant="bodyMedium" color="textPrimary">
+                <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                   {bundle.deposit.expectedAmountPaise !== null
                     ? formatPaiseInr(bundle.deposit.expectedAmountPaise)
                     : 'Not set'}
@@ -781,7 +784,7 @@ export default function DepositDetailScreen() {
                 <AppText variant="caption" color="textMuted">
                   Received
                 </AppText>
-                <AppText variant="bodyMedium" color="success">
+                <AppText variant="bodyMedium" color="success" tabularNums>
                   {formatPaiseInr(bundle.balance.receiptTotalPaise)}
                 </AppText>
               </View>
@@ -789,7 +792,7 @@ export default function DepositDetailScreen() {
                 <AppText variant="caption" color="textMuted">
                   Deducted
                 </AppText>
-                <AppText variant="bodyMedium" color="textPrimary">
+                <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                   {formatPaiseInr(bundle.balance.deductionTotalPaise)}
                 </AppText>
               </View>
@@ -797,7 +800,7 @@ export default function DepositDetailScreen() {
                 <AppText variant="caption" color="textMuted">
                   Refunded
                 </AppText>
-                <AppText variant="bodyMedium" color="textPrimary">
+                <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                   {formatPaiseInr(bundle.balance.refundTotalPaise)}
                 </AppText>
               </View>
@@ -963,7 +966,10 @@ export default function DepositDetailScreen() {
                     isMutationBlockedByNonIdempotentAmbiguity
                   }
                   onPress={() => openTransactionModal('receipt')}
-                  style={styles.actionCell}
+                  style={{
+                    ...styles.actionCell,
+                    minWidth: layout.isSmallPhone ? '100%' : '47%',
+                  }}
                 />
                 <AppButton
                   label="Record Deduction"
@@ -975,7 +981,10 @@ export default function DepositDetailScreen() {
                     isMutationBlockedByNonIdempotentAmbiguity
                   }
                   onPress={() => openTransactionModal('deduction')}
-                  style={styles.actionCell}
+                  style={{
+                    ...styles.actionCell,
+                    minWidth: layout.isSmallPhone ? '100%' : '47%',
+                  }}
                 />
                 <AppButton
                   label="Record Refund"
@@ -987,7 +996,10 @@ export default function DepositDetailScreen() {
                     isMutationBlockedByNonIdempotentAmbiguity
                   }
                   onPress={() => openTransactionModal('refund')}
-                  style={styles.actionCell}
+                  style={{
+                    ...styles.actionCell,
+                    minWidth: layout.isSmallPhone ? '100%' : '47%',
+                  }}
                 />
                 <AppButton
                   label="Settle Deposit"
@@ -1004,7 +1016,10 @@ export default function DepositDetailScreen() {
                     clearActionError();
                     setIsSettleModalVisible(true);
                   }}
-                  style={styles.actionCell}
+                  style={{
+                    ...styles.actionCell,
+                    minWidth: layout.isSmallPhone ? '100%' : '47%',
+                  }}
                 />
               </View>
             </SurfaceCard>
@@ -1135,7 +1150,7 @@ export default function DepositDetailScreen() {
                             />
                           </View>
                           {model.amountLabel ? (
-                            <AppText variant="heading" color="primary">
+                            <AppText variant="heading" color="primary" tabularNums>
                               {model.amountLabel}
                             </AppText>
                           ) : null}
@@ -1239,12 +1254,14 @@ export default function DepositDetailScreen() {
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+    minWidth: 160,
   },
   card: {
     gap: Spacing.md,
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -1258,7 +1275,7 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   statCell: {
-    minWidth: '42%',
+    minWidth: '45%',
     flex: 1,
     gap: Spacing.xxs,
   },
@@ -1288,7 +1305,6 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   actionCell: {
-    minWidth: '47%',
     flexGrow: 1,
   },
   sectionBlock: {

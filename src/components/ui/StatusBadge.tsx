@@ -56,7 +56,11 @@ export function StatusBadge({ label, tone = 'neutral' }: StatusBadgeProps) {
           borderColor: active.border,
         },
       ]}>
-      <AppText variant="badge" color={active.text} numberOfLines={1}>
+      <AppText
+        variant="badge"
+        color={active.text}
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.2}>
         {label}
       </AppText>
     </View>
@@ -66,6 +70,7 @@ export function StatusBadge({ label, tone = 'neutral' }: StatusBadgeProps) {
 const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
+    flexShrink: 0,
     paddingHorizontal: Spacing.sm,
     paddingVertical: Spacing.xs,
     borderRadius: Radii.sm,

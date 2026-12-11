@@ -19,6 +19,7 @@ export interface AuthSyncState {
   isLoading: boolean;
   isAuthenticated: boolean;
   userId: string | null;
+  accessToken?: string | null;
 }
 
 export interface OnboardingControllerOptions {
@@ -64,6 +65,7 @@ export function createOnboardingController(
   let state: OnboardingSnapshot = { ...UNAUTHENTICATED_SNAPSHOT };
   let disposed = false;
   let activeAuthUserId: string | null = null;
+  let activeAccessToken: string | null = null;
   let requestEpoch = 0;
 
   let submissionInFlight = false;
@@ -83,6 +85,7 @@ export function createOnboardingController(
   function resetToUnauthenticated(): void {
     requestEpoch += 1;
     activeAuthUserId = null;
+    activeAccessToken = null;
     submissionInFlight = false;
     pendingSignature = null;
     pendingIdempotencyKey = null;
@@ -173,6 +176,7 @@ export function createOnboardingController(
       if (state.status !== 'loading') {
         requestEpoch += 1;
         activeAuthUserId = null;
+        activeAccessToken = null;
         emit({
           status: 'loading',
           checkedUserId: null,
@@ -192,12 +196,25 @@ export function createOnboardingController(
       return;
     }
 
-    if (activeAuthUserId !== auth.userId || state.status === 'unauthenticated') {
+    const nextToken = auth.accessToken ?? null;
+    const tokenRefreshedInErrorState =
+      Boolean(nextToken) &&
+      activeAccessToken !== nextToken &&
+      (state.status === 'network_error' || state.status === 'config_error');
+
+    if (
+      activeAuthUserId !== auth.userId ||
+      tokenRefreshedInErrorState ||
+      state.status === 'unauthenticated'
+    ) {
       activeAuthUserId = auth.userId;
+      activeAccessToken = nextToken;
       submissionInFlight = false;
       pendingSignature = null;
       pendingIdempotencyKey = null;
       void startStatusCheckForUser(auth.userId);
+    } else if (nextToken) {
+      activeAccessToken = nextToken;
     }
   }
 

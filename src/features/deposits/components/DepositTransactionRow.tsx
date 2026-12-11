@@ -85,6 +85,7 @@ export function DepositTransactionRow({
         </View>
         <AppText
           variant="heading"
+          tabularNums
           color={
             isReversed
               ? 'textMuted'
@@ -191,9 +192,10 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   badgeRow: {
     flexDirection: 'row',
@@ -205,12 +207,14 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   metaValue: {
     flex: 1,
+    minWidth: 130,
     textAlign: 'right',
   },
   reversalBox: {
@@ -222,11 +226,13 @@ const styles = StyleSheet.create({
     borderTopWidth: LayoutConstants.borderWidth,
     paddingTop: Spacing.sm,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   flex: {
     flex: 1,
+    minWidth: 160,
   },
 });

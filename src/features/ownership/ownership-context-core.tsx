@@ -91,11 +91,13 @@ export function OwnershipProviderBase({
       isLoading: auth.isLoading,
       isAuthenticated: auth.isAuthenticated,
       userId: auth.userId,
+      accessToken: auth.accessToken ?? null,
     });
   }, [
     auth.isLoading,
     auth.isAuthenticated,
     auth.userId,
+    auth.accessToken,
     resolveRpcClient,
     resolveBusinessAdapter,
     onAccepted,

@@ -15,6 +15,7 @@ import {
   SurfaceCard,
 } from '@/components/ui';
 import { Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import type { SemanticTone, UserRole } from '@/types/common';
 import { formatIsoDateToIndian, formatPaiseInr } from '@/utils/format';
 
@@ -153,6 +154,7 @@ export interface RentCalculatorPreviewProps {
 export function RentCalculatorPreview({
   actualRole,
 }: RentCalculatorPreviewProps = {}) {
+  const layout = useResponsiveLayout();
   const initialPreset = PRESET_SCENARIOS[0];
   const isLockedToWarden = actualRole === 'warden';
 
@@ -322,10 +324,10 @@ export function RentCalculatorPreview({
 
   return (
     <View style={styles.root}>
-      <FoundationBanner message="Stage 04 local preview only — no Supabase persistence or payment ledger is connected. Figures shown are calculated rent due only, never recorded as paid." />
+      <FoundationBanner message="Local calculator preview only — no property records or payments are modified. Figures shown represent calculated rent due only." />
 
       <SectionHeader
-        title="Role Access Preview (Rule 8)"
+        title="Role Access Preview"
         subtitle="Owners manage agreements and terms; wardens have read-only visibility"
       />
       <SurfaceCard>
@@ -453,16 +455,16 @@ export function RentCalculatorPreview({
         />
         <ListRow
           title="Total Calculated Due"
-          subtitle="Rent due only — Stage 05 payment recording excluded"
+          subtitle="Calculated rent due only — recorded payments excluded"
           leadingIcon="rupee"
           trailingAccessory={
             <View style={styles.amountCol}>
-              <AppText variant="subheading" color="primary">
+              <AppText variant="subheading" color="primary" tabularNums>
                 {scheduleResult.schedule
                   ? formatPaiseInr(scheduleResult.schedule.totalAmountPaise)
                   : '—'}
               </AppText>
-              <AppText variant="caption" color="textSecondary">
+              <AppText variant="caption" color="textSecondary" tabularNums>
                 {scheduleResult.schedule
                   ? `${scheduleResult.schedule.totalOccupiedDays} chargeable days`
                   : 'Check inputs'}
@@ -539,7 +541,7 @@ export function RentCalculatorPreview({
         <>
           <SectionHeader
             title="Owner Lifecycle & Term Controls"
-            subtitle="Mirrors Stage 04 PostgreSQL triggers and immutability rules"
+            subtitle="Simulates rent agreement lifecycle and immutability rules"
           />
 
           {(permissions.canActivate ||
@@ -552,13 +554,17 @@ export function RentCalculatorPreview({
                   <AppText variant="subheading" color="textPrimary">
                     Add Versioned Rent Term
                   </AppText>
-                  <View style={styles.splitRow}>
+                  <View
+                    style={[
+                      styles.splitRow,
+                      layout.isSmallPhone && styles.splitRowStacked,
+                    ]}>
                     <AppInput
                       label="Effective From"
                       value={newTermDate}
                       onChangeText={setNewTermDate}
                       placeholder="YYYY-MM-DD"
-                      containerStyle={styles.flexButton}
+                      containerStyle={!layout.isSmallPhone ? styles.flexButton : undefined}
                     />
                     <AppInput
                       label="Rent (INR)"
@@ -566,7 +572,7 @@ export function RentCalculatorPreview({
                       onChangeText={setNewTermRupees}
                       placeholder="13500"
                       keyboardType="decimal-pad"
-                      containerStyle={styles.flexButton}
+                      containerStyle={!layout.isSmallPhone ? styles.flexButton : undefined}
                     />
                   </View>
                   <AppButton
@@ -647,36 +653,44 @@ export function RentCalculatorPreview({
                 style={styles.flexButton}
               />
             </View>
-            <View style={styles.splitRow}>
+            <View
+              style={[
+                styles.splitRow,
+                layout.isSmallPhone && styles.splitRowStacked,
+              ]}>
               <AppInput
                 label="Start Date"
                 value={draftStartDate}
                 onChangeText={setDraftStartDate}
                 placeholder="2026-05-01"
-                containerStyle={styles.flexButton}
+                containerStyle={!layout.isSmallPhone ? styles.flexButton : undefined}
               />
               <AppInput
                 label="End Date (Optional)"
                 value={draftEndDate}
                 onChangeText={setDraftEndDate}
                 placeholder="YYYY-MM-DD"
-                containerStyle={styles.flexButton}
+                containerStyle={!layout.isSmallPhone ? styles.flexButton : undefined}
               />
             </View>
-            <View style={styles.splitRow}>
+            <View
+              style={[
+                styles.splitRow,
+                layout.isSmallPhone && styles.splitRowStacked,
+              ]}>
               <AppInput
                 label="Due Day (1–31)"
                 value={draftDueDay}
                 onChangeText={setDraftDueDay}
                 keyboardType="number-pad"
-                containerStyle={styles.flexButton}
+                containerStyle={!layout.isSmallPhone ? styles.flexButton : undefined}
               />
               <AppInput
                 label="Initial Rent (INR)"
                 value={draftRentRupees}
                 onChangeText={setDraftRentRupees}
                 keyboardType="decimal-pad"
-                containerStyle={styles.flexButton}
+                containerStyle={!layout.isSmallPhone ? styles.flexButton : undefined}
               />
             </View>
             <AppButton
@@ -741,12 +755,14 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   flexText: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   buttonRow: {
@@ -758,8 +774,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.sm,
   },
+  splitRowStacked: {
+    flexDirection: 'column',
+  },
   flexButton: {
     flex: 1,
+    minWidth: 120,
   },
   presetGrid: {
     flexDirection: 'row',

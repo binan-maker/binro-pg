@@ -12,6 +12,7 @@ import {
 import { AppButton, AppIcon, AppInput, AppText } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import type { TenantStayRecord } from '@/features/tenants/types';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import type { StayActionResult, StayRecord, UpdateActiveStayNotesInput } from '../types';
@@ -45,6 +46,7 @@ function StayNotesModalContent({
   onSaved,
 }: StayNotesModalContentProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const submitGuardRef = useRef(false);
 
   const [notes, setNotes] = useState(stay.notes ?? '');
@@ -108,7 +110,13 @@ function StayNotesModalContent({
         accessibilityRole="button"
         accessibilityLabel="Close stay notes dialog"
         onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -116,10 +124,17 @@ function StayNotesModalContent({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: layout.modalMaxWidth,
             },
           ]}>
           <View
-            style={[styles.header, { borderBottomColor: colors.divider }]}>
+            style={[
+              styles.header,
+              {
+                borderBottomColor: colors.divider,
+                paddingHorizontal: layout.modalCardPadding,
+              },
+            ]}>
             <View style={styles.headerText}>
               <AppText variant="heading" color="textPrimary">
                 Edit Active Stay Notes
@@ -139,8 +154,12 @@ function StayNotesModalContent({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.body}
+            contentContainerStyle={[
+              styles.body,
+              { padding: layout.modalCardPadding },
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}>
             {submitError ? (
               <View
@@ -190,9 +209,11 @@ function StayNotesModalContent({
           <View
             style={[
               styles.footer,
+              layout.isSmallPhone ? styles.footerStacked : styles.footerRow,
               {
                 borderTopColor: colors.divider,
                 backgroundColor: colors.surfaceSubtle,
+                padding: layout.modalCardPadding,
               },
             ]}>
             <AppButton
@@ -200,7 +221,8 @@ function StayNotesModalContent({
               variant="outline"
               disabled={isSubmitting}
               onPress={handleRequestClose}
-              style={styles.footerBtn}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.footerBtn}
             />
             <AppButton
               label="Save Notes"
@@ -210,7 +232,8 @@ function StayNotesModalContent({
               onPress={() => {
                 void handleSave();
               }}
-              style={styles.footerBtn}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.footerBtn}
             />
           </View>
         </Pressable>
@@ -256,11 +279,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.lg,
   },
   dialog: {
     width: '100%',
-    maxWidth: 480,
     maxHeight: '85%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
@@ -270,7 +291,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     borderBottomWidth: LayoutConstants.borderWidth,
     gap: Spacing.md,
@@ -283,7 +303,6 @@ const styles = StyleSheet.create({
     padding: Spacing.xs,
   },
   body: {
-    padding: Spacing.lg,
     gap: Spacing.md,
   },
   errorBanner: {
@@ -298,11 +317,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   footer: {
+    gap: Spacing.sm,
+    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
-    padding: Spacing.lg,
-    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerStacked: {
+    flexDirection: 'column-reverse',
   },
   footerBtn: {
     flex: 1,

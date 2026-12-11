@@ -14,6 +14,7 @@ import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { compareIsoDates, isValidIsoDate } from '@/features/rent/dates';
 import { formatStayLocationLabel } from '@/features/tenants/repository';
 import type { TenantStayRecord } from '@/features/tenants/types';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIsoDateToIndian } from '@/utils/format';
 
@@ -82,6 +83,7 @@ function StayCheckoutModalContent({
   onCheckedOut,
 }: StayCheckoutModalContentProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const submitGuardRef = useRef(false);
   const initialNotes = stay.notes ?? '';
 
@@ -229,7 +231,13 @@ function StayCheckoutModalContent({
         accessibilityRole="button"
         accessibilityLabel="Close checkout dialog"
         onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -237,10 +245,17 @@ function StayCheckoutModalContent({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: layout.modalMaxWidth,
             },
           ]}>
           <View
-            style={[styles.header, { borderBottomColor: colors.divider }]}>
+            style={[
+              styles.header,
+              {
+                borderBottomColor: colors.divider,
+                paddingHorizontal: layout.modalCardPadding,
+              },
+            ]}>
             <View style={styles.headerText}>
               <AppText variant="heading" color="textPrimary">
                 {step === 'edit' ? 'Check Out Resident' : 'Confirm Stay Checkout'}
@@ -260,8 +275,12 @@ function StayCheckoutModalContent({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.body}
+            contentContainerStyle={[
+              styles.body,
+              { padding: layout.modalCardPadding },
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}>
             {submitError ? (
               <View
@@ -480,9 +499,11 @@ function StayCheckoutModalContent({
           <View
             style={[
               styles.footer,
+              layout.isSmallPhone ? styles.footerStacked : styles.footerRow,
               {
                 borderTopColor: colors.divider,
                 backgroundColor: colors.surfaceSubtle,
+                padding: layout.modalCardPadding,
               },
             ]}>
             {step === 'edit' ? (
@@ -492,14 +513,16 @@ function StayCheckoutModalContent({
                   variant="outline"
                   disabled={isSubmitting}
                   onPress={handleRequestClose}
-                  style={styles.footerBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.footerBtn}
                 />
                 <AppButton
                   label="Review Checkout"
                   variant="primary"
                   disabled={isSubmitting}
                   onPress={handleReviewStep}
-                  style={styles.footerBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.footerBtn}
                 />
               </>
             ) : (
@@ -509,7 +532,8 @@ function StayCheckoutModalContent({
                   variant="outline"
                   disabled={isSubmitting}
                   onPress={() => setStep('edit')}
-                  style={styles.footerBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.footerBtn}
                 />
                 <AppButton
                   label="Confirm Checkout"
@@ -519,7 +543,8 @@ function StayCheckoutModalContent({
                   onPress={() => {
                     void handleConfirmCheckout();
                   }}
-                  style={styles.footerBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.footerBtn}
                 />
               </>
             )}
@@ -575,11 +600,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.lg,
   },
   dialog: {
     width: '100%',
-    maxWidth: 520,
     maxHeight: '90%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
@@ -589,7 +612,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     borderBottomWidth: LayoutConstants.borderWidth,
     gap: Spacing.md,
@@ -602,7 +624,6 @@ const styles = StyleSheet.create({
     padding: Spacing.xs,
   },
   body: {
-    padding: Spacing.lg,
     gap: Spacing.md,
   },
   summaryBox: {
@@ -636,11 +657,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   footer: {
+    gap: Spacing.sm,
+    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
-    padding: Spacing.lg,
-    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerStacked: {
+    flexDirection: 'column-reverse',
   },
   footerBtn: {
     flex: 1,

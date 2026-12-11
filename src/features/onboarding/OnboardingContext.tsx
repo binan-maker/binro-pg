@@ -1,4 +1,5 @@
-import { type ReactNode, useCallback } from 'react';
+import { type ReactNode, useCallback, useEffect } from 'react';
+import { AppState } from 'react-native';
 
 import { useAuth } from '@/features/auth';
 import {
@@ -59,6 +60,29 @@ export interface OnboardingProviderProps {
   resolveClient?: () => OnboardingClientResolverResult;
 }
 
+function OnboardingForegroundRecovery() {
+  const { isLoading, isAuthenticated } = useAuth();
+  const { status, refreshStatus } = useOnboarding();
+
+  useEffect(() => {
+    if (isLoading || !isAuthenticated || status !== 'network_error') {
+      return undefined;
+    }
+
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        void refreshStatus();
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [isLoading, isAuthenticated, status, refreshStatus]);
+
+  return null;
+}
+
 /**
  * Application-wide OnboardingProvider wired to the Stage 07D AuthProvider
  * and the Stage 07C singleton Supabase client.
@@ -67,7 +91,7 @@ export function OnboardingProvider({
   children,
   resolveClient,
 }: OnboardingProviderProps) {
-  const { isLoading, isAuthenticated, user } = useAuth();
+  const { isLoading, isAuthenticated, user, session } = useAuth();
 
   const resolver = useCallback(
     () =>
@@ -81,8 +105,10 @@ export function OnboardingProvider({
         isLoading,
         isAuthenticated,
         userId: user?.id ?? null,
+        accessToken: session?.access_token ?? null,
       }}
       resolveClient={resolver}>
+      <OnboardingForegroundRecovery />
       {children}
     </OnboardingProviderBase>
   );

@@ -470,12 +470,14 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   cardTitleBlock: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   divider: {
@@ -483,6 +485,7 @@ const styles = StyleSheet.create({
   },
   metaRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,

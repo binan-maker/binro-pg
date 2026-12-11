@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { type ComponentRef, useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { router } from 'expo-router';
 
 import { ScreenContainer, ScreenHeader } from '@/components/layout';
@@ -23,6 +23,7 @@ import {
   validateOwnerOnboardingForm,
 } from '@/features/onboarding';
 import { useOwnership } from '@/features/ownership';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
@@ -58,6 +59,7 @@ function SummaryRow({ label, value }: SummaryRowProps) {
 
 export default function OwnerOnboardingScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const {
     user,
     isLoading: isAuthLoading,
@@ -101,8 +103,25 @@ export default function OwnerOnboardingScreen() {
   const [isSigningOut, setIsSigningOut] = useState(false);
 
   const actionBusyRef = useRef(false);
+  const mountedRef = useRef(true);
   const lastUserIdRef = useRef<string | null>(null);
   const prefilledForUserRef = useRef<string | null>(null);
+
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const fullNameRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const propertyNameRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const addressLineRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const localityRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const cityRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const stateRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const postalCodeRef = useRef<ComponentRef<typeof TextInput>>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const currentUserId = user?.id ?? null;
@@ -132,6 +151,17 @@ export default function OwnerOnboardingScreen() {
     );
   }, [user?.id, data?.fullName]);
 
+  useEffect(() => {
+    if (
+      status === 'completed' &&
+      accessStatus === 'owner' &&
+      !isSubmitting &&
+      !isConfirmingAccess
+    ) {
+      router.replace(APP_ROUTES.HOME);
+    }
+  }, [status, accessStatus, isSubmitting, isConfirmingAccess]);
+
   const updateField = (
     key: keyof OwnerOnboardingFormInput,
     value: string
@@ -154,6 +184,28 @@ export default function OwnerOnboardingScreen() {
     }
   };
 
+  const confirmOwnerAccessWithRetry = async (
+    preferredPropertyId: string | null
+  ) => {
+    let refreshRes = await refreshAccess({
+      forceFresh: true,
+      preferredPropertyId,
+    });
+
+    if ((!refreshRes.ok || refreshRes.status !== 'owner') && mountedRef.current) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (!mountedRef.current) {
+        return refreshRes;
+      }
+      refreshRes = await refreshAccess({
+        forceFresh: true,
+        preferredPropertyId,
+      });
+    }
+
+    return refreshRes;
+  };
+
   const handleReviewPress = () => {
     if (
       actionBusyRef.current ||
@@ -168,6 +220,7 @@ export default function OwnerOnboardingScreen() {
     if (!validation.isValid) {
       setFieldErrors(validation.errors);
       setSubmitBannerError(validation.summaryError);
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
@@ -184,6 +237,7 @@ export default function OwnerOnboardingScreen() {
     setSubmitBannerError(null);
     clearError();
     setStep('review');
+    scrollViewRef.current?.scrollTo({ y: 0, animated: false });
   };
 
   const handleSubmitOnboarding = async () => {
@@ -205,10 +259,16 @@ export default function OwnerOnboardingScreen() {
       if (!outcome.ok) {
         if (outcome.errorCategory === 'already_completed') {
           setIsConfirmingAccess(true);
-          const refreshRes = await refreshAccess({ forceFresh: true });
+          const refreshRes = await confirmOwnerAccessWithRetry(
+            data?.firstPropertyId ?? null
+          );
+          if (refreshRes.ok && refreshRes.status === 'owner') {
+            router.replace(APP_ROUTES.HOME);
+            return;
+          }
           if (!refreshRes.ok) {
             setPostSubmitAccessNotice(refreshRes.error);
-          } else if (refreshRes.status !== 'owner') {
+          } else {
             setPostSubmitAccessNotice(
               'Owner onboarding is already complete, and active property access could not be confirmed yet. Tap Verify Access & Continue to retry.'
             );
@@ -222,20 +282,25 @@ export default function OwnerOnboardingScreen() {
         setSubmitBannerError(outcome.error);
       } else {
         setIsConfirmingAccess(true);
-        const refreshRes = await refreshAccess({
-          forceFresh: true,
-          preferredPropertyId: outcome.result?.propertyId ?? null,
-        });
+        const refreshRes = await confirmOwnerAccessWithRetry(
+          outcome.result?.propertyId ?? null
+        );
+        if (refreshRes.ok && refreshRes.status === 'owner') {
+          router.replace(APP_ROUTES.HOME);
+          return;
+        }
         if (!refreshRes.ok) {
           setPostSubmitAccessNotice(refreshRes.error);
-        } else if (refreshRes.status !== 'owner') {
+        } else {
           setPostSubmitAccessNotice(
-            'Your PG property was created, and active owner access is not confirmed yet. Tap Verify Access & Continue to retry.'
+            'Your PG property was created, and active owner access is still syncing. Tap Verify Access & Continue to enter your workspace.'
           );
         }
       }
     } finally {
-      setIsConfirmingAccess(false);
+      if (mountedRef.current) {
+        setIsConfirmingAccess(false);
+      }
       actionBusyRef.current = false;
     }
   };
@@ -260,11 +325,9 @@ export default function OwnerOnboardingScreen() {
     setPostSubmitAccessNotice(null);
 
     try {
-      const res = await refreshAccess({
-        forceFresh: true,
-        preferredPropertyId:
-          completionResult?.propertyId ?? data?.firstPropertyId ?? null,
-      });
+      const res = await confirmOwnerAccessWithRetry(
+        completionResult?.propertyId ?? data?.firstPropertyId ?? null
+      );
       if (res.ok && res.status === 'owner') {
         router.replace(APP_ROUTES.HOME);
       } else if (!res.ok) {
@@ -275,7 +338,9 @@ export default function OwnerOnboardingScreen() {
         );
       }
     } finally {
-      setIsConfirmingAccess(false);
+      if (mountedRef.current) {
+        setIsConfirmingAccess(false);
+      }
       actionBusyRef.current = false;
     }
   };
@@ -293,21 +358,16 @@ export default function OwnerOnboardingScreen() {
         router.replace(APP_ROUTES.SIGN_IN);
       }
     } finally {
+      if (mountedRef.current) {
+        setIsSigningOut(false);
+      }
       actionBusyRef.current = false;
-      setIsSigningOut(false);
     }
   };
 
   if (isAuthLoading || status === 'loading') {
     return (
-      <ScreenContainer
-        header={
-          <ScreenHeader
-            title="Owner Setup"
-            subtitle="Checking account status"
-            showBack
-          />
-        }>
+      <ScreenContainer centered maxWidth={layout.authMaxWidth}>
         <LoadingState
           title="Checking owner setup..."
           description="Verifying your profile and first PG property status."
@@ -319,14 +379,17 @@ export default function OwnerOnboardingScreen() {
   if (!isAuthenticated || !user || status === 'unauthenticated') {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Owner Setup"
             subtitle="Mobile sign-in required"
-            showBack
+            showBrandMark
+            maxWidth={layout.authMaxWidth}
           />
         }>
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge label="Sign In Required" tone="warning" />
             <AppText variant="heading" color="textPrimary">
@@ -350,11 +413,14 @@ export default function OwnerOnboardingScreen() {
   if (status === 'network_error' || status === 'config_error') {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Owner Setup"
             subtitle="Unable to verify setup"
-            showBack
+            showBrandMark
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <ErrorState
@@ -403,13 +469,17 @@ export default function OwnerOnboardingScreen() {
 
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Setup Complete"
             subtitle="Owner account ready"
+            showBrandMark
+            maxWidth={layout.authMaxWidth}
           />
         }>
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge label="Owner Onboarded" tone="success" />
             <AppText variant="heading" color="textPrimary">
@@ -443,6 +513,7 @@ export default function OwnerOnboardingScreen() {
 
           {!isVerifyingOwnerAccess && activeAccessError ? (
             <View
+              accessibilityLiveRegion="polite"
               style={[
                 styles.errorBanner,
                 {
@@ -498,15 +569,19 @@ export default function OwnerOnboardingScreen() {
 
   return (
     <ScreenContainer
+      scrollViewRef={scrollViewRef}
+      maxWidth={layout.authMaxWidth}
       header={
         <ScreenHeader
-          title="Owner Onboarding"
+          title="Owner Setup"
           subtitle={
             step === 'form'
               ? 'Step 1 of 2 · Owner & property details'
               : 'Step 2 of 2 · Review & create'
           }
-          showBack
+          showBrandMark={step === 'form'}
+          showBack={step === 'review'}
+          maxWidth={layout.authMaxWidth}
           onBackPress={
             step === 'review' && !isSubmitting
               ? () => {
@@ -516,10 +591,59 @@ export default function OwnerOnboardingScreen() {
                 }
               : undefined
           }
+          rightAction={
+            step === 'form' ? (
+              <AppButton
+                label="Sign Out"
+                variant="ghost"
+                size="sm"
+                loading={isSigningOut}
+                disabled={isSubmitting || isSigningOut}
+                onPress={handleSignOut}
+              />
+            ) : undefined
+          }
         />
+      }
+      footer={
+        step === 'form' ? (
+          <View style={styles.footerStack}>
+            <AppButton
+              label="Review Details"
+              disabled={isSubmitting || isSigningOut}
+              fullWidth
+              onPress={handleReviewPress}
+            />
+          </View>
+        ) : (
+          <View style={styles.footerStack}>
+            <AppButton
+              label={
+                isSubmitting
+                  ? 'Creating Property...'
+                  : 'Create Owner Account & Property'
+              }
+              loading={isSubmitting}
+              disabled={isSubmitting || isSigningOut}
+              fullWidth
+              onPress={handleSubmitOnboarding}
+            />
+            <AppButton
+              label="Edit Details"
+              variant="outline"
+              disabled={isSubmitting || isSigningOut}
+              fullWidth
+              onPress={() => {
+                setSubmitBannerError(null);
+                clearError();
+                setStep('form');
+              }}
+            />
+          </View>
+        )
       }>
       {hasPendingIncomingTransfer && step === 'form' ? (
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge
               label={`${incomingTransfers.length} Pending Transfer`}
@@ -575,6 +699,7 @@ export default function OwnerOnboardingScreen() {
 
       {activeBannerError ? (
         <View
+          accessibilityLiveRegion="polite"
           style={[
             styles.errorBanner,
             {
@@ -591,14 +716,14 @@ export default function OwnerOnboardingScreen() {
 
       {step === 'form' ? (
         <>
-          <SurfaceCard style={styles.card}>
+          <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
             <View style={styles.headerBlock}>
               <StatusBadge label="Step 1 of 2" tone="info" />
               <AppText variant="heading" color="textPrimary">
                 Set up your owner profile
               </AppText>
               <AppText variant="body" color="textSecondary">
-                Tell us your name and the details of your first PG or hostel property.
+                Add your name and first PG or hostel details to open your workspace.
               </AppText>
             </View>
 
@@ -610,21 +735,24 @@ export default function OwnerOnboardingScreen() {
             </SurfaceCard>
 
             <AppInput
+              ref={fullNameRef}
               label="Owner Full Name"
               required
               autoCapitalize="words"
               autoComplete="name"
               textContentType="name"
               returnKeyType="next"
+              blurOnSubmit={false}
               editable={!isSubmitting && !isSigningOut}
               value={form.fullName}
               onChangeText={(text) => updateField('fullName', text)}
+              onSubmitEditing={() => propertyNameRef.current?.focus()}
               placeholder="Ramesh Kumar"
               errorText={fieldErrors.fullName}
             />
           </SurfaceCard>
 
-          <SurfaceCard style={styles.card}>
+          <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
             <View style={styles.headerBlock}>
               <AppText variant="subheading" color="textPrimary">
                 First PG / Hostel Property
@@ -635,111 +763,111 @@ export default function OwnerOnboardingScreen() {
             </View>
 
             <AppInput
+              ref={propertyNameRef}
               label="PG / Property Name"
               required
               autoCapitalize="words"
               returnKeyType="next"
+              blurOnSubmit={false}
               editable={!isSubmitting && !isSigningOut}
               value={form.propertyName}
               onChangeText={(text) => updateField('propertyName', text)}
+              onSubmitEditing={() => addressLineRef.current?.focus()}
               placeholder="Sri Sai Residency PG"
               errorText={fieldErrors.propertyName}
             />
 
             <AppInput
+              ref={addressLineRef}
               label="Street / Building Address"
               required
               autoCapitalize="sentences"
               autoComplete="street-address"
               returnKeyType="next"
+              blurOnSubmit={false}
               editable={!isSubmitting && !isSigningOut}
               value={form.addressLine}
               onChangeText={(text) => updateField('addressLine', text)}
+              onSubmitEditing={() => localityRef.current?.focus()}
               placeholder="42, 7th Cross, 16th Main Road"
               errorText={fieldErrors.addressLine}
             />
 
             <AppInput
+              ref={localityRef}
               label="Area / Locality"
               autoCapitalize="words"
               returnKeyType="next"
+              blurOnSubmit={false}
               editable={!isSubmitting && !isSigningOut}
               value={form.locality}
               onChangeText={(text) => updateField('locality', text)}
+              onSubmitEditing={() => cityRef.current?.focus()}
               placeholder="BTM Layout 2nd Stage"
               helperText="Optional neighborhood or landmark."
               errorText={fieldErrors.locality}
             />
 
             <AppInput
+              ref={cityRef}
               label="City"
               required
               autoCapitalize="words"
               returnKeyType="next"
+              blurOnSubmit={false}
               editable={!isSubmitting && !isSigningOut}
               value={form.city}
               onChangeText={(text) => updateField('city', text)}
+              onSubmitEditing={() => stateRef.current?.focus()}
               placeholder="Bengaluru"
               errorText={fieldErrors.city}
             />
 
             <AppInput
+              ref={stateRef}
               label="State"
               required
               autoCapitalize="words"
               returnKeyType="next"
+              blurOnSubmit={false}
               editable={!isSubmitting && !isSigningOut}
               value={form.state}
               onChangeText={(text) => updateField('state', text)}
+              onSubmitEditing={() => postalCodeRef.current?.focus()}
               placeholder="Karnataka"
               errorText={fieldErrors.state}
             />
 
             <AppInput
+              ref={postalCodeRef}
               label="PIN Code"
               required
               keyboardType="number-pad"
+              inputMode="numeric"
               autoComplete="postal-code"
               maxLength={6}
               returnKeyType="done"
               editable={!isSubmitting && !isSigningOut}
               value={form.postalCode}
               onChangeText={(text) =>
-                updateField('postalCode', text.replace(/[^0-9]/g, ''))
+                updateField('postalCode', text.replace(/[^0-9]/g, '').slice(0, 6))
               }
               onSubmitEditing={handleReviewPress}
               placeholder="560029"
               helperText="6-digit Indian postal PIN code."
               errorText={fieldErrors.postalCode}
             />
-
-            <View style={styles.actionStack}>
-              <AppButton
-                label="Review Details"
-                disabled={isSubmitting || isSigningOut}
-                fullWidth
-                onPress={handleReviewPress}
-              />
-              <AppButton
-                label="Sign Out"
-                variant="ghost"
-                loading={isSigningOut}
-                disabled={isSubmitting || isSigningOut}
-                fullWidth
-                onPress={handleSignOut}
-              />
-            </View>
           </SurfaceCard>
         </>
       ) : (
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge label="Step 2 of 2" tone="info" />
             <AppText variant="heading" color="textPrimary">
               Review & create property
             </AppText>
             <AppText variant="body" color="textSecondary">
-              Confirm your owner and PG property details before saving them to your account.
+              Confirm your owner and PG property details before creating your workspace.
             </AppText>
           </View>
 
@@ -783,27 +911,6 @@ export default function OwnerOnboardingScreen() {
               value="India (IN) · INR (₹) · Asia/Kolkata"
             />
           </SurfaceCard>
-
-          <View style={styles.actionStack}>
-            <AppButton
-              label="Create Owner Account & Property"
-              loading={isSubmitting}
-              disabled={isSubmitting || isSigningOut}
-              fullWidth
-              onPress={handleSubmitOnboarding}
-            />
-            <AppButton
-              label="Edit Details"
-              variant="outline"
-              disabled={isSubmitting || isSigningOut}
-              fullWidth
-              onPress={() => {
-                setSubmitBannerError(null);
-                clearError();
-                setStep('form');
-              }}
-            />
-          </View>
         </SurfaceCard>
       )}
     </ScreenContainer>
@@ -824,6 +931,9 @@ const styles = StyleSheet.create({
     gap: Spacing.xxs,
   },
   actionStack: {
+    gap: Spacing.sm,
+  },
+  footerStack: {
     gap: Spacing.sm,
   },
   errorBanner: {

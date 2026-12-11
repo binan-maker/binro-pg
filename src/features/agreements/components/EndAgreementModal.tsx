@@ -13,6 +13,7 @@ import { AppButton, AppIcon, AppText } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
 import type { TenantStayRecord } from '@/features/tenants/types';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIsoDateToIndian } from '@/utils/format';
 
@@ -52,6 +53,7 @@ function EndAgreementModalContent({
   onEnded,
 }: EndAgreementModalContentProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const submitGuardRef = useRef(false);
   const agreement = bundle.agreement;
   const todayIst = getTodayIndianIsoDate();
@@ -165,7 +167,13 @@ function EndAgreementModalContent({
         accessibilityRole="button"
         accessibilityLabel="Close end agreement dialog"
         onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -173,9 +181,17 @@ function EndAgreementModalContent({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: layout.modalMaxWidth,
             },
           ]}>
-          <View style={[styles.header, { borderBottomColor: colors.divider }]}>
+          <View
+            style={[
+              styles.header,
+              {
+                borderBottomColor: colors.divider,
+                paddingHorizontal: layout.modalCardPadding,
+              },
+            ]}>
             <View style={styles.headerText}>
               <AppText variant="heading" color="textPrimary">
                 {step === 'edit' ? 'End Rent Agreement' : 'Confirm Agreement End'}
@@ -196,8 +212,12 @@ function EndAgreementModalContent({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.body}
+            contentContainerStyle={[
+              styles.body,
+              { padding: layout.modalCardPadding },
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}>
             {submitError ? (
               <View
@@ -333,9 +353,11 @@ function EndAgreementModalContent({
           <View
             style={[
               styles.footer,
+              layout.isSmallPhone ? styles.footerStacked : styles.footerRow,
               {
                 borderTopColor: colors.divider,
                 backgroundColor: colors.surfaceSubtle,
+                padding: layout.modalCardPadding,
               },
             ]}>
             {step === 'edit' ? (
@@ -345,14 +367,16 @@ function EndAgreementModalContent({
                   variant="outline"
                   disabled={isSubmitting}
                   onPress={handleRequestClose}
-                  style={styles.flexBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.flexBtn}
                 />
                 <AppButton
                   label="Review End"
                   variant="primary"
                   disabled={isSubmitting}
                   onPress={handleReview}
-                  style={styles.flexBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.flexBtn}
                 />
               </>
             ) : (
@@ -362,7 +386,8 @@ function EndAgreementModalContent({
                   variant="outline"
                   disabled={isSubmitting}
                   onPress={() => setStep('edit')}
-                  style={styles.flexBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.flexBtn}
                 />
                 <AppButton
                   label="Confirm End"
@@ -372,7 +397,8 @@ function EndAgreementModalContent({
                   onPress={() => {
                     void handleConfirm();
                   }}
-                  style={styles.flexBtn}
+                  fullWidth={layout.isSmallPhone}
+                  style={layout.isSmallPhone ? undefined : styles.flexBtn}
                 />
               </>
             )}
@@ -422,11 +448,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.lg,
   },
   dialog: {
     width: '100%',
-    maxWidth: 500,
     maxHeight: '90%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
@@ -436,7 +460,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     borderBottomWidth: LayoutConstants.borderWidth,
     gap: Spacing.md,
@@ -449,7 +472,6 @@ const styles = StyleSheet.create({
     padding: Spacing.xs,
   },
   body: {
-    padding: Spacing.lg,
     gap: Spacing.md,
   },
   toggleCard: {
@@ -486,11 +508,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   footer: {
+    gap: Spacing.sm,
+    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
-    padding: Spacing.lg,
-    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerStacked: {
+    flexDirection: 'column-reverse',
   },
   flexBtn: {
     flex: 1,

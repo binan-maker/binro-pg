@@ -1,6 +1,7 @@
 import { ActivityIndicator, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { LayoutConstants, Radii, Spacing, TouchTargets } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import { AppIcon, AppIconName } from './AppIcon';
@@ -37,6 +38,7 @@ export function AppButton({
   style,
 }: AppButtonProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const isDisabled = disabled || loading;
 
   const paletteMap: Record<
@@ -89,6 +91,14 @@ export function AppButton({
   const activePalette = paletteMap[variant];
   const minHeight =
     size === 'sm' ? TouchTargets.compactButtonHeight : TouchTargets.buttonHeight;
+  const horizontalPadding =
+    size === 'sm'
+      ? layout.isSmallPhone
+        ? Spacing.sm
+        : Spacing.md
+      : layout.isSmallPhone
+        ? Spacing.md
+        : Spacing.lg;
 
   return (
     <Pressable
@@ -101,6 +111,7 @@ export function AppButton({
         styles.base,
         {
           minHeight,
+          paddingHorizontal: horizontalPadding,
           backgroundColor: pressed ? activePalette.pressedBackground : activePalette.background,
           borderColor: activePalette.borderColor,
           opacity: isDisabled ? 0.55 : pressed && variant === 'danger' ? 0.88 : 1,
@@ -115,7 +126,12 @@ export function AppButton({
           {leadingIcon ? (
             <AppIcon name={leadingIcon} size="sm" color={activePalette.iconColor} />
           ) : null}
-          <AppText variant="label" color={activePalette.textColor} numberOfLines={1}>
+          <AppText
+            variant="label"
+            color={activePalette.textColor}
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.25}
+            style={styles.labelText}>
             {label}
           </AppText>
           {trailingIcon ? (
@@ -131,7 +147,7 @@ const styles = StyleSheet.create({
   base: {
     borderRadius: Radii.md,
     borderWidth: LayoutConstants.borderWidth,
-    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.xs,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -142,6 +158,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.sm,
+    gap: Spacing.xs,
+  },
+  labelText: {
+    flexShrink: 1,
   },
 });

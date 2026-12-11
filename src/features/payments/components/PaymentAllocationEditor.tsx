@@ -10,6 +10,7 @@ import {
 } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { formatPaiseInr } from '@/features/financial';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIsoDateToIndian } from '@/utils/format';
 
@@ -45,6 +46,7 @@ export function PaymentAllocationEditor({
   onClearAll,
 }: PaymentAllocationEditorProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const canAutoFill =
     !disabled &&
     summary.paymentAmountPaise !== null &&
@@ -83,34 +85,48 @@ export function PaymentAllocationEditor({
         </View>
 
         <View style={styles.summaryGrid}>
-          <View style={styles.summaryItem}>
+          <View
+            style={[
+              styles.summaryItem,
+              { minWidth: layout.isSmallPhone ? '45%' : 96 },
+            ]}>
             <AppText variant="caption" color="textSecondary">
               Payment Amount
             </AppText>
-            <AppText variant="subheading" color="textPrimary">
+            <AppText variant="subheading" color="textPrimary" tabularNums>
               {summary.paymentAmountPaise !== null
                 ? formatPaiseInr(summary.paymentAmountPaise)
                 : 'Enter amount'}
             </AppText>
           </View>
 
-          <View style={styles.summaryItem}>
+          <View
+            style={[
+              styles.summaryItem,
+              { minWidth: layout.isSmallPhone ? '45%' : 96 },
+            ]}>
             <AppText variant="caption" color="textSecondary">
               Allocated Now
             </AppText>
             <AppText
               variant="subheading"
+              tabularNums
               color={summary.exceedsPaymentAmount ? 'error' : 'primary'}>
               {formatPaiseInr(summary.totalAllocatedPaise)}
             </AppText>
           </View>
 
-          <View style={styles.summaryItem}>
+          <View
+            style={[
+              styles.summaryItem,
+              { minWidth: layout.isSmallPhone ? '100%' : 96 },
+            ]}>
             <AppText variant="caption" color="textSecondary">
               Unallocated (Advance)
             </AppText>
             <AppText
               variant="subheading"
+              tabularNums
               color={
                 summary.exceedsPaymentAmount
                   ? 'error'
@@ -176,14 +192,19 @@ export function PaymentAllocationEditor({
         ) : null}
 
         {eligiblePeriods.length > 0 ? (
-          <View style={styles.toolbarRow}>
+          <View
+            style={[
+              styles.toolbarRow,
+              layout.isSmallPhone && styles.toolbarRowStacked,
+            ]}>
             <AppButton
               label="Auto-Fill Oldest First"
               size="sm"
               variant="secondary"
               disabled={!canAutoFill}
               onPress={onAutoFillFifo}
-              style={styles.toolbarBtn}
+              fullWidth={layout.isSmallPhone}
+              style={!layout.isSmallPhone ? styles.toolbarBtn : undefined}
             />
             <AppButton
               label="Clear All"
@@ -191,7 +212,8 @@ export function PaymentAllocationEditor({
               variant="outline"
               disabled={disabled || summary.totalAllocatedPaise === 0}
               onPress={onClearAll}
-              style={styles.toolbarBtn}
+              fullWidth={layout.isSmallPhone}
+              style={!layout.isSmallPhone ? styles.toolbarBtn : undefined}
             />
           </View>
         ) : null}
@@ -258,27 +280,39 @@ export function PaymentAllocationEditor({
                       borderColor: colors.border,
                     },
                   ]}>
-                  <View style={styles.amountCell}>
+                  <View
+                    style={[
+                      styles.amountCell,
+                      { minWidth: layout.isSmallPhone ? '44%' : 88 },
+                    ]}>
                     <AppText variant="caption" color="textSecondary">
                       Rent Due
                     </AppText>
-                    <AppText variant="bodyMedium" color="textPrimary">
+                    <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                       {formatPaiseInr(row.calculatedAmountPaise)}
                     </AppText>
                   </View>
-                  <View style={styles.amountCell}>
+                  <View
+                    style={[
+                      styles.amountCell,
+                      { minWidth: layout.isSmallPhone ? '44%' : 88 },
+                    ]}>
                     <AppText variant="caption" color="textSecondary">
                       Allocated
                     </AppText>
-                    <AppText variant="bodyMedium" color="textSecondary">
+                    <AppText variant="bodyMedium" color="textSecondary" tabularNums>
                       {formatPaiseInr(row.alreadyAllocatedPaise)}
                     </AppText>
                   </View>
-                  <View style={styles.amountCell}>
+                  <View
+                    style={[
+                      styles.amountCell,
+                      { minWidth: layout.isSmallPhone ? '100%' : 88 },
+                    ]}>
                     <AppText variant="caption" color="textSecondary">
                       Outstanding
                     </AppText>
-                    <AppText variant="bodyMedium" color="primary">
+                    <AppText variant="bodyMedium" color="primary" tabularNums>
                       {formatPaiseInr(row.remainingDuePaise)}
                     </AppText>
                   </View>
@@ -358,6 +392,7 @@ const styles = StyleSheet.create({
   },
   summaryHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -369,7 +404,6 @@ const styles = StyleSheet.create({
   },
   summaryItem: {
     flexGrow: 1,
-    minWidth: 96,
     gap: Spacing.xxs,
   },
   alertBox: {
@@ -385,7 +419,12 @@ const styles = StyleSheet.create({
   },
   toolbarRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.sm,
+  },
+  toolbarRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
   toolbarBtn: {
     flex: 1,
@@ -401,12 +440,14 @@ const styles = StyleSheet.create({
   },
   periodHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   amountsGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.sm,
     padding: Spacing.sm,
@@ -414,7 +455,7 @@ const styles = StyleSheet.create({
     borderWidth: LayoutConstants.borderWidth,
   },
   amountCell: {
-    flex: 1,
+    flexGrow: 1,
     gap: Spacing.xxs,
   },
   inputRow: {

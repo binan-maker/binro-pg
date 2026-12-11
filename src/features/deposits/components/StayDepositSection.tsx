@@ -181,7 +181,7 @@ export function StayDepositSection({
               <AppText variant="label" color="textSecondary">
                 Held Deposit Balance
               </AppText>
-              <AppText variant="title" color="primary">
+              <AppText variant="title" color="primary" tabularNums>
                 {formatPaiseInr(balance.heldBalancePaise)}
               </AppText>
             </View>
@@ -198,7 +198,7 @@ export function StayDepositSection({
               <AppText variant="caption" color="textMuted">
                 Expected
               </AppText>
-              <AppText variant="bodyMedium" color="textPrimary">
+              <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                 {deposit.expectedAmountPaise !== null
                   ? formatPaiseInr(deposit.expectedAmountPaise)
                   : 'Not set'}
@@ -208,7 +208,7 @@ export function StayDepositSection({
               <AppText variant="caption" color="textMuted">
                 Received
               </AppText>
-              <AppText variant="bodyMedium" color="success">
+              <AppText variant="bodyMedium" color="success" tabularNums>
                 {formatPaiseInr(balance.receiptTotalPaise)}
               </AppText>
             </View>
@@ -216,7 +216,7 @@ export function StayDepositSection({
               <AppText variant="caption" color="textMuted">
                 Deducted
               </AppText>
-              <AppText variant="bodyMedium" color="textPrimary">
+              <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                 {formatPaiseInr(balance.deductionTotalPaise)}
               </AppText>
             </View>
@@ -224,7 +224,7 @@ export function StayDepositSection({
               <AppText variant="caption" color="textMuted">
                 Refunded
               </AppText>
-              <AppText variant="bodyMedium" color="textPrimary">
+              <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                 {formatPaiseInr(balance.refundTotalPaise)}
               </AppText>
             </View>
@@ -255,12 +255,14 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   flex: {
     flex: 1,
+    minWidth: 160,
   },
   divider: {
     borderTopWidth: LayoutConstants.borderWidth,
@@ -271,7 +273,7 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   metricCell: {
-    minWidth: '42%',
+    minWidth: '45%',
     flex: 1,
     gap: Spacing.xxs,
   },

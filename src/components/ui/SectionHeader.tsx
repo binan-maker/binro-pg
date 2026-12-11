@@ -49,18 +49,21 @@ export function SectionHeader({
 const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   textGroup: {
     flex: 1,
+    minWidth: 180,
     gap: Spacing.xxs,
   },
   actionButton: {
     minHeight: TouchTargets.compactButtonHeight,
     justifyContent: 'center',
     paddingHorizontal: Spacing.xs,
+    flexShrink: 0,
   },
   pressed: {
     opacity: 0.7,

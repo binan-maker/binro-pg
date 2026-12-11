@@ -26,6 +26,7 @@ import {
   resolveSingletonSettingsAdapter,
   validateAdditionalPropertyForm,
 } from '@/features/settings';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
@@ -40,6 +41,7 @@ const EMPTY_FORM: PropertyFormInput = {
 
 export default function AddPropertyScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { user, isLoading: isAuthLoading, isAuthenticated } = useAuth();
   const {
     status: accessStatus,
@@ -378,7 +380,11 @@ export default function AddPropertyScreen() {
               onChangeText={(value) => updateField('locality', value)}
             />
 
-            <View style={styles.twoCol}>
+            <View
+              style={[
+                styles.twoCol,
+                layout.isSmallPhone && styles.twoColStacked,
+              ]}>
               <AppInput
                 label="City"
                 required
@@ -388,7 +394,9 @@ export default function AddPropertyScreen() {
                 maxLength={120}
                 editable={!snapshot.isCreatingProperty}
                 errorText={fieldErrors.city}
-                containerStyle={styles.colItem}
+                containerStyle={
+                  layout.isSmallPhone ? styles.colItemFull : styles.colItem
+                }
                 onChangeText={(value) => updateField('city', value)}
               />
               <AppInput
@@ -400,7 +408,9 @@ export default function AddPropertyScreen() {
                 maxLength={120}
                 editable={!snapshot.isCreatingProperty}
                 errorText={fieldErrors.state}
-                containerStyle={styles.colItem}
+                containerStyle={
+                  layout.isSmallPhone ? styles.colItemFull : styles.colItem
+                }
                 onChangeText={(value) => updateField('state', value)}
               />
             </View>
@@ -456,8 +466,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.md,
   },
+  twoColStacked: {
+    flexDirection: 'column',
+  },
   colItem: {
     flex: 1,
+  },
+  colItemFull: {
+    width: '100%',
   },
   banner: {
     flexDirection: 'row',

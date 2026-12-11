@@ -2,6 +2,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { AppButton, AppIcon, AppText, StatusBadge, SurfaceCard } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import type { OccupancyAvailabilityStatus } from '../types';
@@ -30,6 +31,7 @@ export function StructureMetricsCard({
   footerNote,
 }: StructureMetricsCardProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
 
   return (
     <SurfaceCard style={styles.card}>
@@ -68,12 +70,17 @@ export function StructureMetricsCard({
                 {
                   backgroundColor: tileColors.bg,
                   borderColor: tileColors.border,
+                  minWidth: layout.isSmallPhone ? '45%' : 96,
                 },
               ]}>
               <AppText variant="caption" color="textSecondary" numberOfLines={1}>
                 {item.label}
               </AppText>
-              <AppText variant="heading" color={tileColors.valueColor} numberOfLines={1}>
+              <AppText
+                variant="heading"
+                color={tileColors.valueColor}
+                tabularNums
+                numberOfLines={1}>
                 {item.value}
               </AppText>
             </View>
@@ -206,9 +213,10 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   titleBlock: {
     flex: 1,

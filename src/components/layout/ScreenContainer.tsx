@@ -1,4 +1,9 @@
-import { type ReactElement, type ReactNode } from 'react';
+import {
+  type ComponentRef,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -10,31 +15,53 @@ import {
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
 import { LayoutConstants, Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 export interface ScreenContainerProps {
   children: ReactNode;
   header?: ReactNode;
+  footer?: ReactNode;
   scrollable?: boolean;
+  centered?: boolean;
+  maxWidth?: number;
   edges?: Edge[];
   hasBottomTabBar?: boolean;
   refreshControl?: ReactElement<RefreshControlProps>;
+  scrollViewRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
 }
 
 export function ScreenContainer({
   children,
   header,
+  footer,
   scrollable = true,
+  centered = false,
+  maxWidth,
   edges = ['top', 'left', 'right'],
   hasBottomTabBar = false,
   refreshControl,
+  scrollViewRef,
 }: ScreenContainerProps) {
   const { colors } = useTheme();
-  const bottomPadding = hasBottomTabBar ? Spacing.xxl : Spacing.xxxl;
+  const layout = useResponsiveLayout();
+
+  const effectiveEdges: Edge[] =
+    footer && !hasBottomTabBar && !edges.includes('bottom')
+      ? [...edges, 'bottom']
+      : edges;
+
+  const resolvedMaxWidth = maxWidth ?? layout.contentMaxWidth;
+  const bottomPadding = footer
+    ? Spacing.lg
+    : hasBottomTabBar
+      ? Spacing.xxl
+      : Spacing.xxxl;
+  const topPadding = layout.isCompactHeight ? Spacing.md : Spacing.lg;
 
   return (
     <SafeAreaView
-      edges={edges}
+      edges={effectiveEdges}
       style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView
         style={styles.flex}
@@ -42,21 +69,72 @@ export function ScreenContainer({
         {header}
         {scrollable ? (
           <ScrollView
+            ref={scrollViewRef}
             style={styles.flex}
             contentContainerStyle={[
               styles.scrollContent,
-              { paddingBottom: bottomPadding },
+              {
+                paddingHorizontal: layout.horizontalPadding,
+                paddingTop: topPadding,
+                paddingBottom: bottomPadding,
+                justifyContent:
+                  centered && !layout.isCompactHeight ? 'center' : 'flex-start',
+              },
             ]}
             refreshControl={refreshControl}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            automaticallyAdjustKeyboardInsets
             showsVerticalScrollIndicator={false}>
-            <View style={styles.inner}>{children}</View>
+            <View
+              style={[
+                styles.inner,
+                {
+                  maxWidth: resolvedMaxWidth,
+                  gap: layout.sectionGap,
+                },
+              ]}>
+              {children}
+            </View>
           </ScrollView>
         ) : (
-          <View style={[styles.staticContent, { paddingBottom: bottomPadding }]}>
-            <View style={styles.inner}>{children}</View>
+          <View
+            style={[
+              styles.staticContent,
+              {
+                paddingHorizontal: layout.horizontalPadding,
+                paddingTop: topPadding,
+                paddingBottom: bottomPadding,
+              },
+            ]}>
+            <View
+              style={[
+                styles.inner,
+                {
+                  maxWidth: resolvedMaxWidth,
+                  gap: layout.sectionGap,
+                },
+              ]}>
+              {children}
+            </View>
           </View>
         )}
+
+        {footer ? (
+          <View
+            style={[
+              styles.footerContainer,
+              {
+                backgroundColor: colors.surface,
+                borderTopColor: colors.border,
+                paddingHorizontal: layout.horizontalPadding,
+              },
+            ]}>
+            <View style={[styles.footerInner, { maxWidth: resolvedMaxWidth }]}>
+              {footer}
+            </View>
+          </View>
+        ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -70,19 +148,23 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: Spacing.screenPadding,
-    paddingTop: Spacing.lg,
+    flexGrow: 1,
     alignItems: 'center',
   },
   staticContent: {
     flex: 1,
-    paddingHorizontal: Spacing.screenPadding,
-    paddingTop: Spacing.lg,
     alignItems: 'center',
   },
   inner: {
     width: '100%',
-    maxWidth: LayoutConstants.maxReadableWidth,
-    gap: Spacing.sectionGap,
+  },
+  footerContainer: {
+    borderTopWidth: LayoutConstants.borderWidth,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.md,
+    alignItems: 'center',
+  },
+  footerInner: {
+    width: '100%',
   },
 });

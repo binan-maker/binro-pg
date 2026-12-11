@@ -378,7 +378,7 @@ export default function FinancialAuditHistoryScreen() {
                         </View>
                       </View>
                       {model.amountLabel ? (
-                        <AppText variant="heading" color="primary">
+                        <AppText variant="heading" color="primary" tabularNums>
                           {model.amountLabel}
                         </AppText>
                       ) : null}
@@ -548,12 +548,14 @@ const styles = StyleSheet.create({
   },
   cardHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   titleBlock: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xs,
   },
   badgeRow: {
@@ -568,21 +570,23 @@ const styles = StyleSheet.create({
   },
   contextRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   contextValue: {
-    flex: 1,
+    flexShrink: 1,
     textAlign: 'right',
   },
   footerRow: {
     borderTopWidth: LayoutConstants.borderWidth,
     paddingTop: Spacing.sm,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   linkRow: {
     borderTopWidth: LayoutConstants.borderWidth,

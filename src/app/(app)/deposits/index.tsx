@@ -28,6 +28,7 @@ import {
 import { formatPaiseInr } from '@/features/financial';
 import { buildBedLocationLabelMap } from '@/features/payments';
 import { useStructure } from '@/features/structure';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import {
   APP_ROUTES,
@@ -44,6 +45,7 @@ const STATUS_FILTERS: readonly DepositStatusFilter[] = [
 
 export default function DepositsOverviewScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { activeProperty } = useAccess();
   const permissions = usePermissions();
   const { buildings, floors, rooms, beds } = useStructure();
@@ -419,7 +421,7 @@ export default function DepositsOverviewScreen() {
                 <AppText variant="label" color="textSecondary">
                   Total Held Deposit Balance
                 </AppText>
-                <AppText variant="title" color="primary">
+                <AppText variant="title" color="primary" tabularNums>
                   {formatPaiseInr(overview.summary.totalHeldBalancePaise)}
                 </AppText>
               </View>
@@ -442,24 +444,36 @@ export default function DepositsOverviewScreen() {
             />
 
             <View style={styles.statsGrid}>
-              <View style={styles.statCell}>
-                <AppText variant="bodyMedium" color="success">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 96 },
+                ]}>
+                <AppText variant="bodyMedium" color="success" tabularNums>
                   {formatPaiseInr(overview.summary.totalReceiptsPaise)}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
                   Received
                 </AppText>
               </View>
-              <View style={styles.statCell}>
-                <AppText variant="bodyMedium" color="textPrimary">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '45%' : 96 },
+                ]}>
+                <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                   {formatPaiseInr(overview.summary.totalDeductionsPaise)}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
                   Deducted
                 </AppText>
               </View>
-              <View style={styles.statCell}>
-                <AppText variant="bodyMedium" color="textPrimary">
+              <View
+                style={[
+                  styles.statCell,
+                  { minWidth: layout.isSmallPhone ? '100%' : 96 },
+                ]}>
+                <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                   {formatPaiseInr(overview.summary.totalRefundsPaise)}
                 </AppText>
                 <AppText variant="caption" color="textSecondary">
@@ -615,12 +629,14 @@ export default function DepositsOverviewScreen() {
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+    minWidth: 160,
   },
   summaryCard: {
     gap: Spacing.md,
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -634,11 +650,13 @@ const styles = StyleSheet.create({
   },
   statsGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   statCell: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 0,
     alignItems: 'center',
     gap: Spacing.xxs,
     paddingVertical: Spacing.xs,

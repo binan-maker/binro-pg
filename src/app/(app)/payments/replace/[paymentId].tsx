@@ -48,6 +48,7 @@ import {
 } from '@/features/payments';
 import { getTodayIndianIsoDate } from '@/features/stays';
 import { useStructure } from '@/features/structure';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import {
   APP_ROUTES,
@@ -59,6 +60,7 @@ import { formatIsoDateToIndian } from '@/utils/format';
 
 export default function ReplacePaymentScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const params = useLocalSearchParams<{ paymentId?: string | string[] }>();
   const rawPaymentId = Array.isArray(params.paymentId)
     ? params.paymentId[0] ?? ''
@@ -1072,7 +1074,7 @@ export default function ReplacePaymentScreen() {
                             )
                           : 'Billing Period'}
                       </AppText>
-                      <AppText variant="caption" color="primary">
+                      <AppText variant="caption" color="primary" tabularNums>
                         {formatPaiseInr(alloc.amountPaise)}
                       </AppText>
                     </View>
@@ -1095,7 +1097,7 @@ export default function ReplacePaymentScreen() {
                     <AppText variant="caption" color="textSecondary">
                       Confirmed Replacement Amount
                     </AppText>
-                    <AppText variant="title" color="primary">
+                    <AppText variant="title" color="primary" tabularNums>
                       {formatPaiseInr(fallback.amountPaise)}
                     </AppText>
                   </View>
@@ -1451,15 +1453,23 @@ export default function ReplacePaymentScreen() {
                   borderColor: colors.border,
                 },
               ]}>
-              <View style={styles.stayStatCell}>
+              <View
+                style={[
+                  styles.stayStatCell,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Original Amount
                 </AppText>
-                <AppText variant="bodyMedium" color="textPrimary">
+                <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                   {formatPaiseInr(parentBundle.payment.amountPaise)}
                 </AppText>
               </View>
-              <View style={styles.stayStatCell}>
+              <View
+                style={[
+                  styles.stayStatCell,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Payment Date (IST)
                 </AppText>
@@ -1467,7 +1477,11 @@ export default function ReplacePaymentScreen() {
                   {formatIsoDateToIndian(parentBundle.payment.paymentDate)}
                 </AppText>
               </View>
-              <View style={styles.stayStatCell}>
+              <View
+                style={[
+                  styles.stayStatCell,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Method
                 </AppText>
@@ -1561,33 +1575,51 @@ export default function ReplacePaymentScreen() {
                   {stayPayments.financialSummary ? (
                     <SurfaceCard style={styles.card}>
                       <View style={styles.stayStatsBox}>
-                        <View style={styles.stayStatCell}>
+                        <View
+                          style={[
+                            styles.stayStatCell,
+                            layout.isSmallPhone && styles.smallPhoneHalfCell,
+                          ]}>
                           <AppText variant="caption" color="textSecondary">
                             Stay Rent Due
                           </AppText>
-                          <AppText variant="bodyMedium" color="textPrimary">
+                          <AppText
+                            variant="bodyMedium"
+                            color="textPrimary"
+                            tabularNums>
                             {formatPaiseInr(
                               stayPayments.financialSummary
                                 .calculatedRentTotalPaise
                             )}
                           </AppText>
                         </View>
-                        <View style={styles.stayStatCell}>
+                        <View
+                          style={[
+                            styles.stayStatCell,
+                            layout.isSmallPhone && styles.smallPhoneHalfCell,
+                          ]}>
                           <AppText variant="caption" color="textSecondary">
                             Outstanding
                           </AppText>
-                          <AppText variant="bodyMedium" color="warning">
+                          <AppText
+                            variant="bodyMedium"
+                            color="warning"
+                            tabularNums>
                             {formatPaiseInr(
                               stayPayments.financialSummary
                                 .calculatedRentOutstandingPaise
                             )}
                           </AppText>
                         </View>
-                        <View style={styles.stayStatCell}>
+                        <View
+                          style={[
+                            styles.stayStatCell,
+                            layout.isSmallPhone && styles.smallPhoneHalfCell,
+                          ]}>
                           <AppText variant="caption" color="textSecondary">
                             Existing Advance
                           </AppText>
-                          <AppText variant="bodyMedium" color="info">
+                          <AppText variant="bodyMedium" color="info" tabularNums>
                             {formatPaiseInr(
                               stayPayments.financialSummary
                                 .unallocatedAdvancePaise
@@ -1703,6 +1735,8 @@ export default function ReplacePaymentScreen() {
                                 }}
                                 style={[
                                   styles.methodChip,
+                                  layout.isSmallPhone &&
+                                    styles.smallPhoneHalfCell,
                                   {
                                     borderColor: isSelected
                                       ? colors.primary
@@ -1829,13 +1863,21 @@ export default function ReplacePaymentScreen() {
                     </SurfaceCard>
                   ) : null}
 
-                  <View style={styles.submitRow}>
+                  <View
+                    style={[
+                      styles.submitRow,
+                      layout.isSmallPhone && styles.submitRowStacked,
+                    ]}>
                     <AppButton
                       label="Cancel"
                       variant="outline"
                       disabled={busy}
                       onPress={handleBack}
-                      style={styles.cancelBtn}
+                      style={
+                        layout.isSmallPhone
+                          ? styles.fullWidthBtn
+                          : styles.cancelBtn
+                      }
                     />
                     <AppButton
                       label={
@@ -1860,7 +1902,11 @@ export default function ReplacePaymentScreen() {
                           !unresolvedMatchesCurrentParent)
                       }
                       onPress={handleReviewBeforeSubmit}
-                      style={styles.submitBtn}
+                      style={
+                        layout.isSmallPhone
+                          ? styles.fullWidthBtn
+                          : styles.submitBtn
+                      }
                     />
                   </View>
                 </>
@@ -1898,6 +1944,7 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -1925,6 +1972,9 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     minWidth: 96,
     gap: Spacing.xxs,
+  },
+  smallPhoneHalfCell: {
+    minWidth: '45%',
   },
   fieldGroup: {
     gap: Spacing.xs,
@@ -1968,6 +2018,12 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
     marginBottom: Spacing.xl,
   },
+  submitRowStacked: {
+    flexDirection: 'column-reverse',
+  },
+  fullWidthBtn: {
+    width: '100%',
+  },
   cancelBtn: {
     flex: 1,
   },
@@ -1997,6 +2053,7 @@ const styles = StyleSheet.create({
   },
   summarySplitRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -2012,6 +2069,7 @@ const styles = StyleSheet.create({
   },
   createdAllocRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },

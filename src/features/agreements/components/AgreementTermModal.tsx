@@ -17,6 +17,7 @@ import {
   parseRupeesToPaise,
 } from '@/features/financial';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import type {
@@ -73,6 +74,7 @@ function AgreementTermModalContent({
   onSuccess,
 }: AgreementTermModalContentProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const submitGuardRef = useRef(false);
   const todayIst = getTodayIndianIsoDate();
   const agreement = config.bundle.agreement;
@@ -218,7 +220,13 @@ function AgreementTermModalContent({
         accessibilityRole="button"
         accessibilityLabel="Close rent term dialog"
         onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -226,9 +234,17 @@ function AgreementTermModalContent({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: layout.modalMaxWidth,
             },
           ]}>
-          <View style={[styles.header, { borderBottomColor: colors.divider }]}>
+          <View
+            style={[
+              styles.header,
+              {
+                borderBottomColor: colors.divider,
+                paddingHorizontal: layout.modalCardPadding,
+              },
+            ]}>
             <View style={styles.headerText}>
               <AppText variant="heading" color="textPrimary">
                 {isEditDraft ? 'Edit Draft Rent Term' : 'Add Versioned Rent Term'}
@@ -249,8 +265,12 @@ function AgreementTermModalContent({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.body}
+            contentContainerStyle={[
+              styles.body,
+              { padding: layout.modalCardPadding },
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}>
             {submitError ? (
               <View
@@ -358,9 +378,11 @@ function AgreementTermModalContent({
           <View
             style={[
               styles.footer,
+              layout.isSmallPhone ? styles.footerStacked : styles.footerRow,
               {
                 borderTopColor: colors.divider,
                 backgroundColor: colors.surfaceSubtle,
+                padding: layout.modalCardPadding,
               },
             ]}>
             <AppButton
@@ -368,7 +390,8 @@ function AgreementTermModalContent({
               variant="outline"
               disabled={isSubmitting}
               onPress={handleRequestClose}
-              style={styles.flexBtn}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.flexBtn}
             />
             <AppButton
               label={isEditDraft ? 'Save Term' : 'Add Versioned Term'}
@@ -378,7 +401,8 @@ function AgreementTermModalContent({
               onPress={() => {
                 void handleSubmit();
               }}
-              style={styles.flexBtn}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.flexBtn}
             />
           </View>
         </Pressable>
@@ -431,11 +455,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.lg,
   },
   dialog: {
     width: '100%',
-    maxWidth: 500,
     maxHeight: '90%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
@@ -445,7 +467,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     borderBottomWidth: LayoutConstants.borderWidth,
     gap: Spacing.md,
@@ -458,7 +479,6 @@ const styles = StyleSheet.create({
     padding: Spacing.xs,
   },
   body: {
-    padding: Spacing.lg,
     gap: Spacing.md,
   },
   banner: {
@@ -473,11 +493,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   footer: {
+    gap: Spacing.sm,
+    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
-    padding: Spacing.lg,
-    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerStacked: {
+    flexDirection: 'column-reverse',
   },
   flexBtn: {
     flex: 1,

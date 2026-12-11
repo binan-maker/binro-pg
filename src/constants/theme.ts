@@ -278,3 +278,7 @@ export const LayoutConstants = {
   maxReadableWidth: 640,
   borderWidth: 1,
 } as const;
+
+export const TabularNumericStyle = {
+  fontVariant: ['tabular-nums'] as ('tabular-nums')[],
+};

@@ -82,8 +82,15 @@ export function AccessProviderBase({
       isLoading: auth.isLoading,
       isAuthenticated: auth.isAuthenticated,
       userId: auth.userId,
+      accessToken: auth.accessToken ?? null,
     });
-  }, [auth.isLoading, auth.isAuthenticated, auth.userId, resolveClient]);
+  }, [
+    auth.isLoading,
+    auth.isAuthenticated,
+    auth.userId,
+    auth.accessToken,
+    resolveClient,
+  ]);
 
   const refreshAccess = useCallback(
     async (options?: RefreshAccessOptions): Promise<RefreshAccessResult> => {

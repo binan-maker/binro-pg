@@ -1,6 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 
 import { Radii, Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import { AppButton } from './AppButton';
@@ -22,11 +23,14 @@ export function ErrorState({
   onRetry,
 }: ErrorStateProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
 
   return (
     <SurfaceCard
       style={{
         ...styles.card,
+        paddingVertical: layout.isSmallPhone ? Spacing.xl : Spacing.xxl,
+        paddingHorizontal: layout.cardPadding,
         borderColor: colors.errorBorder,
       }}>
       <View style={[styles.iconCircle, { backgroundColor: colors.errorSurface }]}>
@@ -58,8 +62,6 @@ export function ErrorState({
 const styles = StyleSheet.create({
   card: {
     alignItems: 'center',
-    paddingVertical: Spacing.xxl,
-    paddingHorizontal: Spacing.xl,
     gap: Spacing.md,
   },
   iconCircle: {
@@ -71,6 +73,6 @@ const styles = StyleSheet.create({
   },
   textGroup: {
     gap: Spacing.xs,
-    maxWidth: 320,
+    maxWidth: 360,
   },
 });

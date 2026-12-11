@@ -1,6 +1,7 @@
-import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import { AppButton } from './AppButton';
@@ -31,6 +32,9 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
+  const stackButtons =
+    layout.isSmallPhone || confirmLabel.length > 14 || cancelLabel.length > 14;
 
   return (
     <Modal
@@ -43,7 +47,13 @@ export function ConfirmDialog({
         accessibilityRole="button"
         accessibilityLabel="Dismiss dialog"
         onPress={onCancel}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -51,6 +61,9 @@ export function ConfirmDialog({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: 420,
+              maxHeight: layout.height * 0.84,
+              padding: layout.modalCardPadding,
             },
           ]}>
           {icon ? (
@@ -71,27 +84,36 @@ export function ConfirmDialog({
             </View>
           ) : null}
 
-          <View style={styles.textBlock}>
+          <ScrollView
+            style={styles.scrollArea}
+            contentContainerStyle={styles.textBlock}
+            showsVerticalScrollIndicator={false}>
             <AppText variant="heading" color="textPrimary">
               {title}
             </AppText>
             <AppText variant="body" color="textSecondary">
               {message}
             </AppText>
-          </View>
+          </ScrollView>
 
-          <View style={styles.actions}>
+          <View
+            style={[
+              styles.actions,
+              stackButtons ? styles.actionsStacked : styles.actionsRow,
+            ]}>
             <AppButton
               label={cancelLabel}
               variant="outline"
               onPress={onCancel}
-              style={styles.actionButton}
+              fullWidth={stackButtons}
+              style={stackButtons ? undefined : styles.actionButton}
             />
             <AppButton
               label={confirmLabel}
               variant={destructive ? 'danger' : 'primary'}
               onPress={onConfirm}
-              style={styles.actionButton}
+              fullWidth={stackButtons}
+              style={stackButtons ? undefined : styles.actionButton}
             />
           </View>
         </Pressable>
@@ -105,14 +127,11 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.xl,
   },
   dialog: {
     width: '100%',
-    maxWidth: 400,
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
-    padding: Spacing.xl,
     gap: Spacing.lg,
   },
   iconBadge: {
@@ -122,13 +141,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  scrollArea: {
+    flexGrow: 0,
+  },
   textBlock: {
     gap: Spacing.sm,
   },
   actions: {
+    gap: Spacing.sm,
+  },
+  actionsRow: {
     flexDirection: 'row',
-    gap: Spacing.md,
     justifyContent: 'flex-end',
+  },
+  actionsStacked: {
+    flexDirection: 'column-reverse',
   },
   actionButton: {
     flex: 1,

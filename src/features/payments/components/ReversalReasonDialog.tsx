@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -14,6 +16,7 @@ import {
   AppText,
 } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import {
@@ -64,6 +67,7 @@ function ReversalReasonDialogBody({
   onConfirm,
 }: ReversalReasonDialogBodyProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const [reason, setReason] = useState(initialReason);
   const [hasInteracted, setHasInteracted] = useState(false);
 
@@ -72,6 +76,8 @@ function ReversalReasonDialogBody({
   const showValidationError =
     (hasInteracted || reason.length > 0) && !validation.ok;
   const canConfirm = !isSubmitting && validation.ok;
+  const stackButtons =
+    layout.isSmallPhone || confirmLabel.length > 14 || cancelLabel.length > 14;
 
   const handleConfirmPress = () => {
     if (isSubmitting) {
@@ -87,6 +93,7 @@ function ReversalReasonDialogBody({
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}>
       <View style={styles.headerRow}>
@@ -113,6 +120,14 @@ function ReversalReasonDialogBody({
             {description}
           </AppText>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close dialog"
+          disabled={isSubmitting}
+          onPress={onRequestClose}
+          style={styles.closeBtn}>
+          <AppIcon name="close" size="md" color={colors.textSecondary} />
+        </Pressable>
       </View>
 
       {impactSummary ? (
@@ -172,13 +187,18 @@ function ReversalReasonDialogBody({
         }
       />
 
-      <View style={styles.actions}>
+      <View
+        style={[
+          styles.actions,
+          stackButtons ? styles.actionsStacked : styles.actionsRow,
+        ]}>
         <AppButton
           label={cancelLabel}
           variant="outline"
           disabled={isSubmitting}
           onPress={onRequestClose}
-          style={styles.actionButton}
+          fullWidth={stackButtons}
+          style={stackButtons ? undefined : styles.actionButton}
         />
         <AppButton
           label={isSubmitting ? 'Reversing...' : confirmLabel}
@@ -186,7 +206,8 @@ function ReversalReasonDialogBody({
           loading={isSubmitting}
           disabled={!canConfirm}
           onPress={handleConfirmPress}
-          style={styles.actionButton}
+          fullWidth={stackButtons}
+          style={stackButtons ? undefined : styles.actionButton}
         />
       </View>
     </ScrollView>
@@ -208,6 +229,7 @@ export function ReversalReasonDialog({
   onConfirm,
 }: ReversalReasonDialogProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
 
   const handleRequestClose = () => {
     if (isSubmitting) {
@@ -223,55 +245,67 @@ export function ReversalReasonDialog({
       animationType="fade"
       statusBarTranslucent
       onRequestClose={handleRequestClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Dismiss reversal dialog"
-        onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.keyboardWrap}>
         <Pressable
-          onPress={(event) => event.stopPropagation()}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss reversal dialog"
+          onPress={handleRequestClose}
           style={[
-            styles.dialog,
+            styles.backdrop,
             {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
+              backgroundColor: colors.overlayBackdrop,
+              padding: layout.modalBackdropPadding,
             },
           ]}>
-          {visible ? (
-            <ReversalReasonDialogBody
-              title={title}
-              description={description}
-              impactSummary={impactSummary}
-              confirmLabel={confirmLabel}
-              cancelLabel={cancelLabel}
-              destructive={destructive}
-              isSubmitting={isSubmitting}
-              submitError={submitError}
-              initialReason={initialReason}
-              onRequestClose={handleRequestClose}
-              onConfirm={onConfirm}
-            />
-          ) : null}
+          <Pressable
+            onPress={(event) => event.stopPropagation()}
+            style={[
+              styles.dialog,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                maxWidth: layout.modalMaxWidth,
+                padding: layout.modalCardPadding,
+              },
+            ]}>
+            {visible ? (
+              <ReversalReasonDialogBody
+                title={title}
+                description={description}
+                impactSummary={impactSummary}
+                confirmLabel={confirmLabel}
+                cancelLabel={cancelLabel}
+                destructive={destructive}
+                isSubmitting={isSubmitting}
+                submitError={submitError}
+                initialReason={initialReason}
+                onRequestClose={handleRequestClose}
+                onConfirm={onConfirm}
+              />
+            ) : null}
+          </Pressable>
         </Pressable>
-      </Pressable>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  keyboardWrap: {
+    flex: 1,
+  },
   backdrop: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.xl,
   },
   dialog: {
     width: '100%',
-    maxWidth: 440,
     maxHeight: '90%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
-    padding: Spacing.xl,
   },
   scrollContent: {
     gap: Spacing.lg,
@@ -287,10 +321,14 @@ const styles = StyleSheet.create({
     borderRadius: Radii.full,
     justifyContent: 'center',
     alignItems: 'center',
+    flexShrink: 0,
   },
   headerText: {
     flex: 1,
     gap: Spacing.xs,
+  },
+  closeBtn: {
+    padding: Spacing.xs,
   },
   impactBox: {
     flexDirection: 'row',
@@ -312,9 +350,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   actions: {
+    gap: Spacing.sm,
+  },
+  actionsRow: {
     flexDirection: 'row',
-    gap: Spacing.md,
     justifyContent: 'flex-end',
+  },
+  actionsStacked: {
+    flexDirection: 'column-reverse',
   },
   actionButton: {
     flex: 1,

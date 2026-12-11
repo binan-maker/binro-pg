@@ -11,9 +11,11 @@ import {
 import { Spacing } from '@/constants/theme';
 import { useRouteGuards } from '@/features/access';
 import { extractInvitationToken, useWardenInvite } from '@/features/invitations';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { APP_ROUTES } from '@/types/navigation';
 
 export default function InviteDeepLinkScreen() {
+  const layout = useResponsiveLayout();
   const { token } = useLocalSearchParams<{ token?: string | string[] }>();
   const { stageTokenFromDeepLink, cancelInviteFlow } = useWardenInvite();
   const guards = useRouteGuards();
@@ -39,11 +41,14 @@ export default function InviteDeepLinkScreen() {
   if (!extraction.ok) {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Warden Invitation"
             subtitle="Invalid invitation link"
             showBack
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <ErrorState
@@ -72,11 +77,14 @@ export default function InviteDeepLinkScreen() {
 
   return (
     <ScreenContainer
+      centered
+      maxWidth={layout.authMaxWidth}
       header={
         <ScreenHeader
           title="Warden Invitation"
           subtitle="Opening invitation"
           showBack
+          maxWidth={layout.authMaxWidth}
         />
       }>
       <LoadingState

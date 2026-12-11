@@ -1,4 +1,5 @@
-import { type ReactNode, useCallback, useMemo } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo } from 'react';
+import { AppState } from 'react-native';
 
 import { useAuth } from '@/features/auth';
 import {
@@ -174,6 +175,34 @@ export interface AccessProviderProps {
   resolveClient?: () => AccessClientResolverResult;
 }
 
+function AccessForegroundRecovery() {
+  const { isLoading, isAuthenticated } = useAuth();
+  const { status, errorCategory, isRefreshing, refreshAccess } = useAccess();
+
+  useEffect(() => {
+    if (
+      isLoading ||
+      !isAuthenticated ||
+      status !== 'error' ||
+      errorCategory === 'config'
+    ) {
+      return undefined;
+    }
+
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active' && !isRefreshing) {
+        void refreshAccess({ forceFresh: true });
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [isLoading, isAuthenticated, status, errorCategory, isRefreshing, refreshAccess]);
+
+  return null;
+}
+
 /**
  * Application-wide AccessProvider wired to the Stage 07D AuthProvider
  * and the Stage 07C singleton Supabase client.
@@ -182,15 +211,16 @@ export function AccessProvider({
   children,
   resolveClient,
 }: AccessProviderProps) {
-  const { isLoading, isAuthenticated, user } = useAuth();
+  const { isLoading, isAuthenticated, user, session } = useAuth();
 
   const authState = useMemo(
     () => ({
       isLoading,
       isAuthenticated,
       userId: user?.id ?? null,
+      accessToken: session?.access_token ?? null,
     }),
-    [isLoading, isAuthenticated, user?.id]
+    [isLoading, isAuthenticated, user?.id, session?.access_token]
   );
 
   const clientResolver = useCallback(
@@ -200,6 +230,7 @@ export function AccessProvider({
 
   return (
     <AccessProviderBase auth={authState} resolveClient={clientResolver}>
+      <AccessForegroundRecovery />
       {children}
     </AccessProviderBase>
   );

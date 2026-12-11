@@ -9,7 +9,7 @@ export interface FoundationBannerProps {
 }
 
 export function FoundationBanner({
-  message = 'Stage 01 Foundation Preview. No backend, authentication, or live financial records are connected yet.',
+  message = 'Preview mode. Live property and ledger records are managed in their active workspaces.',
 }: FoundationBannerProps) {
   const { colors } = useTheme();
 
@@ -26,10 +26,10 @@ export function FoundationBanner({
         <View style={styles.titleRow}>
           <AppIcon name="info" size="sm" color={colors.info} />
           <AppText variant="label" color="info">
-            Product Foundation Shell
+            Workspace Notice
           </AppText>
         </View>
-        <StatusBadge label="Stage 01" tone="info" />
+        <StatusBadge label="Info" tone="info" />
       </View>
 
       <AppText variant="caption" color="textSecondary">

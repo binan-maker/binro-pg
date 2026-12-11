@@ -29,6 +29,7 @@ import {
   resolveSingletonSettingsAdapter,
   validatePropertyEditForm,
 } from '@/features/settings';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
@@ -113,6 +114,7 @@ function PropertyEditForm({
   onClearFeedback,
   onSave,
 }: PropertyEditFormProps) {
+  const layout = useResponsiveLayout();
   const initialValues = propertyRecordToFormInput(property);
   const [form, setForm] = useState<PropertyFormInput>(initialValues);
   const [fieldErrors, setFieldErrors] = useState<PropertyFormErrors>({});
@@ -199,7 +201,11 @@ function PropertyEditForm({
         onChangeText={(value) => updateField('locality', value)}
       />
 
-      <View style={styles.twoCol}>
+      <View
+        style={[
+          styles.twoCol,
+          layout.isSmallPhone && styles.twoColStacked,
+        ]}>
         <AppInput
           label="City"
           value={form.city}
@@ -208,7 +214,9 @@ function PropertyEditForm({
           maxLength={120}
           editable={!isBusy}
           errorText={fieldErrors.city}
-          containerStyle={styles.colItem}
+          containerStyle={
+            layout.isSmallPhone ? styles.colItemFull : styles.colItem
+          }
           onChangeText={(value) => updateField('city', value)}
         />
         <AppInput
@@ -219,7 +227,9 @@ function PropertyEditForm({
           maxLength={120}
           editable={!isBusy}
           errorText={fieldErrors.state}
-          containerStyle={styles.colItem}
+          containerStyle={
+            layout.isSmallPhone ? styles.colItemFull : styles.colItem
+          }
           onChangeText={(value) => updateField('state', value)}
         />
       </View>
@@ -252,6 +262,7 @@ function PropertyEditForm({
 
 export default function EditPropertyScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { user, isLoading: isAuthLoading, isAuthenticated } = useAuth();
   const {
     status: accessStatus,
@@ -505,7 +516,11 @@ export default function EditPropertyScreen() {
           />
           <SurfaceCard subtle style={styles.metaCard}>
             <View style={styles.metaGrid}>
-              <View style={styles.metaItem}>
+              <View
+                style={[
+                  styles.metaItem,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Country
                 </AppText>
@@ -513,7 +528,11 @@ export default function EditPropertyScreen() {
                   {currentProperty.countryCode}
                 </AppText>
               </View>
-              <View style={styles.metaItem}>
+              <View
+                style={[
+                  styles.metaItem,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Currency
                 </AppText>
@@ -521,7 +540,11 @@ export default function EditPropertyScreen() {
                   {currentProperty.currencyCode}
                 </AppText>
               </View>
-              <View style={styles.metaItem}>
+              <View
+                style={[
+                  styles.metaItem,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Timezone
                 </AppText>
@@ -607,7 +630,11 @@ export default function EditPropertyScreen() {
               ) : eligibility ? (
                 <>
                   <View style={styles.countsRow}>
-                    <View style={styles.countCell}>
+                    <View
+                      style={[
+                        styles.countCell,
+                        layout.isSmallPhone && styles.smallPhoneHalfCell,
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Active Stays
                       </AppText>
@@ -617,11 +644,16 @@ export default function EditPropertyScreen() {
                           eligibility.activeStayCount > 0
                             ? 'error'
                             : 'textPrimary'
-                        }>
+                        }
+                        tabularNums>
                         {eligibility.activeStayCount}
                       </AppText>
                     </View>
-                    <View style={styles.countCell}>
+                    <View
+                      style={[
+                        styles.countCell,
+                        layout.isSmallPhone && styles.smallPhoneHalfCell,
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Active Agreements
                       </AppText>
@@ -631,11 +663,16 @@ export default function EditPropertyScreen() {
                           eligibility.activeAgreementCount > 0
                             ? 'error'
                             : 'textPrimary'
-                        }>
+                        }
+                        tabularNums>
                         {eligibility.activeAgreementCount}
                       </AppText>
                     </View>
-                    <View style={styles.countCell}>
+                    <View
+                      style={[
+                        styles.countCell,
+                        layout.isSmallPhone && styles.smallPhoneHalfCell,
+                      ]}>
                       <AppText variant="caption" color="textSecondary">
                         Open Deposits
                       </AppText>
@@ -645,7 +682,8 @@ export default function EditPropertyScreen() {
                           eligibility.openDepositCount > 0
                             ? 'error'
                             : 'textPrimary'
-                        }>
+                        }
+                        tabularNums>
                         {eligibility.openDepositCount}
                       </AppText>
                     </View>
@@ -760,8 +798,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: Spacing.md,
   },
+  twoColStacked: {
+    flexDirection: 'column',
+  },
   colItem: {
     flex: 1,
+  },
+  colItemFull: {
+    width: '100%',
   },
   banner: {
     gap: Spacing.sm,
@@ -782,11 +826,16 @@ const styles = StyleSheet.create({
   },
   metaGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.md,
   },
   metaItem: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 88,
     gap: Spacing.xxs,
+  },
+  smallPhoneHalfCell: {
+    minWidth: '45%',
   },
   divider: {
     height: LayoutConstants.borderWidth,
@@ -796,12 +845,14 @@ const styles = StyleSheet.create({
   },
   archiveHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   archiveTitleBlock: {
     flex: 1,
+    minWidth: 180,
     gap: Spacing.xs,
   },
   eligibilityCard: {
@@ -809,6 +860,7 @@ const styles = StyleSheet.create({
   },
   eligibilityHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -818,10 +870,12 @@ const styles = StyleSheet.create({
   },
   countsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.md,
   },
   countCell: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 88,
     gap: Spacing.xxs,
   },
   blockerBox: {

@@ -41,6 +41,7 @@ import {
   shareWardenInvitationMessage,
   validateCreateInvitationInput,
 } from '@/features/invitations';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import type { PropertyMemberStatus } from '@/lib/supabase';
 import type { SemanticTone } from '@/types/common';
@@ -121,6 +122,7 @@ function buildLifecycleDialogCopy(
 
 export default function StaffScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const {
     user,
     isLoading: isAuthLoading,
@@ -715,12 +717,17 @@ export default function StaffScreen() {
                 </View>
 
                 {allowedActions.length > 0 ? (
-                  <View style={styles.rowActions}>
+                  <View
+                    style={[
+                      styles.rowActions,
+                      layout.isSmallPhone && styles.rowActionsStacked,
+                    ]}>
                     {allowedActions.includes('suspend') ? (
                       <AppButton
                         label="Suspend"
                         variant="outline"
                         size="sm"
+                        fullWidth={layout.isSmallPhone}
                         loading={
                           isMutatingThis &&
                           staffSnapshot.mutatingAction === 'suspend'
@@ -732,7 +739,7 @@ export default function StaffScreen() {
                             action: 'suspend',
                           })
                         }
-                        style={styles.rowActionButton}
+                        style={!layout.isSmallPhone ? styles.rowActionButton : undefined}
                       />
                     ) : null}
 
@@ -741,6 +748,7 @@ export default function StaffScreen() {
                         label="Reactivate"
                         variant="primary"
                         size="sm"
+                        fullWidth={layout.isSmallPhone}
                         loading={
                           isMutatingThis &&
                           staffSnapshot.mutatingAction === 'reactivate'
@@ -752,7 +760,7 @@ export default function StaffScreen() {
                             action: 'reactivate',
                           })
                         }
-                        style={styles.rowActionButton}
+                        style={!layout.isSmallPhone ? styles.rowActionButton : undefined}
                       />
                     ) : null}
 
@@ -761,6 +769,7 @@ export default function StaffScreen() {
                         label="Revoke Access"
                         variant="danger"
                         size="sm"
+                        fullWidth={layout.isSmallPhone}
                         loading={
                           isMutatingThis &&
                           staffSnapshot.mutatingAction === 'revoke'
@@ -772,7 +781,7 @@ export default function StaffScreen() {
                             action: 'revoke',
                           })
                         }
-                        style={styles.rowActionButton}
+                        style={!layout.isSmallPhone ? styles.rowActionButton : undefined}
                       />
                     ) : null}
                   </View>
@@ -1134,6 +1143,7 @@ const styles = StyleSheet.create({
   },
   shareBannerTop: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -1188,12 +1198,14 @@ const styles = StyleSheet.create({
   },
   inviteTopRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   invitePhoneBlock: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   metaBlock: {
@@ -1208,7 +1220,12 @@ const styles = StyleSheet.create({
   },
   rowActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.sm,
+  },
+  rowActionsStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
   rowActionButton: {
     flex: 1,

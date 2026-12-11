@@ -1,7 +1,24 @@
-import { useState, type ReactNode } from 'react';
-import { StyleSheet, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import {
+  type ComponentRef,
+  forwardRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  StyleSheet,
+  TextInput,
+  View,
+  type TextInputProps,
+  type ViewStyle,
+} from 'react-native';
 
-import { LayoutConstants, Radii, Spacing, TouchTargets, Typography } from '@/constants/theme';
+import {
+  LayoutConstants,
+  Radii,
+  Spacing,
+  TouchTargets,
+  Typography,
+} from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 
 import { AppText } from './AppText';
@@ -16,19 +33,25 @@ export interface AppInputProps extends Omit<TextInputProps, 'style'> {
   containerStyle?: ViewStyle;
 }
 
-export function AppInput({
-  label,
-  required = false,
-  helperText,
-  errorText,
-  prefixText,
-  trailingAccessory,
-  editable = true,
-  containerStyle,
-  onFocus,
-  onBlur,
-  ...rest
-}: AppInputProps) {
+export const AppInput = forwardRef<
+  ComponentRef<typeof TextInput>,
+  AppInputProps
+>(function AppInput(
+  {
+    label,
+    required = false,
+    helperText,
+    errorText,
+    prefixText,
+    trailingAccessory,
+    editable = true,
+    containerStyle,
+    onFocus,
+    onBlur,
+    ...rest
+  },
+  ref
+) {
   const { colors } = useTheme();
   const [isFocused, setIsFocused] = useState(false);
 
@@ -61,21 +84,31 @@ export function AppInput({
           styles.fieldContainer,
           {
             borderColor,
+            borderWidth: isFocused || hasError ? 1.5 : LayoutConstants.borderWidth,
             backgroundColor,
           },
         ]}>
         {prefixText ? (
-          <View style={[styles.prefixBox, { borderRightColor: colors.divider }]}>
-            <AppText variant="bodyMedium" color="textSecondary">
+          <View
+            style={[
+              styles.prefixBox,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderRightColor: colors.divider,
+              },
+            ]}>
+            <AppText variant="bodyMedium" color="textPrimary">
               {prefixText}
             </AppText>
           </View>
         ) : null}
 
         <TextInput
+          ref={ref}
           editable={editable}
           placeholderTextColor={colors.textMuted}
           selectionColor={colors.primary}
+          underlineColorAndroid="transparent"
           style={[
             styles.input,
             Typography.body,
@@ -94,11 +127,13 @@ export function AppInput({
           {...rest}
         />
 
-        {trailingAccessory ? <View style={styles.trailing}>{trailingAccessory}</View> : null}
+        {trailingAccessory ? (
+          <View style={styles.trailing}>{trailingAccessory}</View>
+        ) : null}
       </View>
 
       {hasError ? (
-        <AppText variant="caption" color="error">
+        <AppText variant="caption" color="error" accessibilityLiveRegion="polite">
           {errorText}
         </AppText>
       ) : helperText ? (
@@ -108,7 +143,7 @@ export function AppInput({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrapper: {
@@ -121,16 +156,16 @@ const styles = StyleSheet.create({
   },
   fieldContainer: {
     minHeight: TouchTargets.inputHeight,
-    borderWidth: LayoutConstants.borderWidth,
     borderRadius: Radii.md,
     flexDirection: 'row',
     alignItems: 'center',
     overflow: 'hidden',
   },
   prefixBox: {
+    alignSelf: 'stretch',
     paddingHorizontal: Spacing.md,
-    height: '100%',
     justifyContent: 'center',
+    alignItems: 'center',
     borderRightWidth: LayoutConstants.borderWidth,
   },
   input: {

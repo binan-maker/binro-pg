@@ -92,13 +92,25 @@ export function classifyAndMapAccessError(error: unknown): ClassifiedAccessError
   if (
     shape.code === 'FETCH_ERROR' ||
     shape.status === 0 ||
+    shape.status === 500 ||
+    shape.status === 502 ||
+    shape.status === 503 ||
+    shape.status === 504 ||
     shape.name === 'TypeError' ||
+    shape.name === 'AbortError' ||
+    shape.name === 'AuthRetryableFetchError' ||
+    lowered.includes('retryablefetcherror') ||
     lowered.includes('network request failed') ||
     lowered.includes('failed to fetch') ||
+    lowered.includes('fetch failed') ||
     lowered.includes('network error') ||
+    lowered.includes('network connection') ||
+    lowered.includes('connection lost') ||
     lowered.includes('timeout') ||
     lowered.includes('timed out') ||
     lowered.includes('econn') ||
+    lowered.includes('enotfound') ||
+    lowered.includes('eai_again') ||
     lowered.includes('socket') ||
     lowered.includes('offline')
   ) {

@@ -25,11 +25,13 @@ import {
   useOwnership,
   validateAcceptTransferOwnerName,
 } from '@/features/ownership';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
 export default function IncomingOwnershipTransferScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { user, isLoading: isAuthLoading, isAuthenticated, signOut } = useAuth();
   const {
     status: accessStatus,
@@ -240,11 +242,14 @@ export default function IncomingOwnershipTransferScreen() {
   if (isAuthLoading || status === 'loading') {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Business Ownership Transfer"
             subtitle="Checking pending transfers"
             showBack={accessStatus === 'owner' || accessStatus === 'warden'}
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <LoadingState
@@ -258,14 +263,17 @@ export default function IncomingOwnershipTransferScreen() {
   if (!isAuthenticated || !user || status === 'unauthenticated') {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Business Ownership Transfer"
             subtitle="Mobile sign-in required"
             showBack
+            maxWidth={layout.authMaxWidth}
           />
         }>
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge label="Sign In Required" tone="warning" />
             <AppText variant="heading" color="textPrimary">
@@ -292,13 +300,16 @@ export default function IncomingOwnershipTransferScreen() {
 
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Ownership Accepted"
             subtitle="Business transfer completed"
+            maxWidth={layout.authMaxWidth}
           />
         }>
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge label="Transfer Accepted" tone="success" />
             <AppText variant="heading" color="textPrimary">
@@ -398,11 +409,14 @@ export default function IncomingOwnershipTransferScreen() {
   if (status === 'error') {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Business Ownership Transfer"
             subtitle="Unable to check transfers"
             showBack={accessStatus === 'owner' || accessStatus === 'warden'}
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <ErrorState
@@ -453,11 +467,13 @@ export default function IncomingOwnershipTransferScreen() {
 
   return (
     <ScreenContainer
+      maxWidth={layout.authMaxWidth}
       header={
         <ScreenHeader
           title="Incoming Transfers"
           subtitle="Business ownership offers for your number"
           showBack={hasWorkspaceAccess || onboardingStatus !== 'completed'}
+          maxWidth={layout.authMaxWidth}
         />
       }
       refreshControl={
@@ -568,7 +584,9 @@ export default function IncomingOwnershipTransferScreen() {
             const nameError = nameErrorByTransferId[transfer.transferId];
 
             return (
-              <SurfaceCard key={transfer.transferId} style={styles.card}>
+              <SurfaceCard
+                key={transfer.transferId}
+                style={{ ...styles.card, padding: layout.cardPadding }}>
                 <View style={styles.transferHeader}>
                   <View style={styles.transferTitleWrap}>
                     <AppText variant="heading" color="textPrimary">

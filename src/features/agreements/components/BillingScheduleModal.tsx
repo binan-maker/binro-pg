@@ -26,6 +26,7 @@ import {
 } from '@/features/financial';
 import { addDaysIso, getNextMonthStartIso } from '@/features/rent/dates';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIsoDateToIndian } from '@/utils/format';
 
@@ -95,6 +96,7 @@ function BillingScheduleModalContent({
   onGenerated,
 }: BillingScheduleModalContentProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const submitGuardRef = useRef(false);
   const todayIst = getTodayIndianIsoDate();
   const endOfCurrentMonthExclusive = getNextMonthStartIso(todayIst);
@@ -269,7 +271,13 @@ function BillingScheduleModalContent({
         accessibilityRole="button"
         accessibilityLabel="Close billing schedule dialog"
         onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -277,9 +285,17 @@ function BillingScheduleModalContent({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: layout.isTablet ? 580 : 520,
             },
           ]}>
-          <View style={[styles.header, { borderBottomColor: colors.divider }]}>
+          <View
+            style={[
+              styles.header,
+              {
+                borderBottomColor: colors.divider,
+                paddingHorizontal: layout.modalCardPadding,
+              },
+            ]}>
             <View style={styles.headerText}>
               <AppText variant="heading" color="textPrimary">
                 Rent Schedule & Billing Periods
@@ -301,8 +317,12 @@ function BillingScheduleModalContent({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.body}
+            contentContainerStyle={[
+              styles.body,
+              { padding: layout.modalCardPadding },
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}>
             <View
               style={[
@@ -316,7 +336,7 @@ function BillingScheduleModalContent({
                 <AppText variant="label" color="textSecondary">
                   Saved Calculated Rent
                 </AppText>
-                <AppText variant="subheading" color="primary">
+                <AppText variant="subheading" color="primary" tabularNums>
                   {formatPaiseInr(bundle.billingSummary.totalCalculatedPaise)}
                 </AppText>
               </View>
@@ -367,20 +387,26 @@ function BillingScheduleModalContent({
               </View>
             ) : null}
 
-            <View style={styles.tabRow}>
+            <View
+              style={[
+                styles.tabRow,
+                layout.isSmallPhone && styles.tabColumn,
+              ]}>
               <AppButton
                 label={`Saved Periods (${calculatedPeriods.length})`}
                 size="sm"
                 variant={activeTab === 'saved' ? 'primary' : 'outline'}
                 onPress={() => setActiveTab('saved')}
-                style={styles.flexBtn}
+                fullWidth={layout.isSmallPhone}
+                style={layout.isSmallPhone ? undefined : styles.flexBtn}
               />
               <AppButton
                 label="Schedule Preview"
                 size="sm"
                 variant={activeTab === 'preview' ? 'primary' : 'outline'}
                 onPress={() => setActiveTab('preview')}
-                style={styles.flexBtn}
+                fullWidth={layout.isSmallPhone}
+                style={layout.isSmallPhone ? undefined : styles.flexBtn}
               />
             </View>
 
@@ -416,7 +442,7 @@ function BillingScheduleModalContent({
                           leadingIcon="rupee"
                           trailingAccessory={
                             <View style={styles.amountCol}>
-                              <AppText variant="bodyMedium" color="primary">
+                              <AppText variant="bodyMedium" color="primary" tabularNums>
                                 {formatPaiseInr(period.calculatedAmountPaise)}
                               </AppText>
                               <StatusBadge label="Saved" tone="success" />
@@ -452,7 +478,8 @@ function BillingScheduleModalContent({
                               <View style={styles.amountCol}>
                                 <AppText
                                   variant="caption"
-                                  color="textSecondary">
+                                  color="textSecondary"
+                                  tabularNums>
                                   {formatPaiseInr(period.calculatedAmountPaise)}
                                 </AppText>
                                 <StatusBadge
@@ -521,7 +548,7 @@ function BillingScheduleModalContent({
                           leadingIcon="schedule"
                           trailingAccessory={
                             <View style={styles.amountCol}>
-                              <AppText variant="bodyMedium" color="textPrimary">
+                              <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                                 {formatPaiseInr(row.calculatedAmountPaise)}
                               </AppText>
                               <StatusBadge label="Preview Only" tone="info" />
@@ -637,14 +664,19 @@ function BillingScheduleModalContent({
                       payment allocations will be reconciled automatically in
                       FIFO order.
                     </AppText>
-                    <View style={styles.tabRow}>
+                    <View
+                      style={[
+                        styles.tabRow,
+                        layout.isSmallPhone && styles.tabColumnReverse,
+                      ]}>
                       <AppButton
                         label="Cancel"
                         size="sm"
                         variant="outline"
                         disabled={isGenerating}
                         onPress={() => setConfirmingGenerate(false)}
-                        style={styles.flexBtn}
+                        fullWidth={layout.isSmallPhone}
+                        style={layout.isSmallPhone ? undefined : styles.flexBtn}
                       />
                       <AppButton
                         label="Confirm Generate"
@@ -655,7 +687,8 @@ function BillingScheduleModalContent({
                         onPress={() => {
                           void handleConfirmGenerate();
                         }}
-                        style={styles.flexBtn}
+                        fullWidth={layout.isSmallPhone}
+                        style={layout.isSmallPhone ? undefined : styles.flexBtn}
                       />
                     </View>
                   </View>
@@ -684,6 +717,7 @@ function BillingScheduleModalContent({
               {
                 borderTopColor: colors.divider,
                 backgroundColor: colors.surfaceSubtle,
+                padding: layout.modalCardPadding,
               },
             ]}>
             <AppButton
@@ -747,11 +781,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.lg,
   },
   dialog: {
     width: '100%',
-    maxWidth: 560,
     maxHeight: '92%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
@@ -761,7 +793,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     borderBottomWidth: LayoutConstants.borderWidth,
     gap: Spacing.md,
@@ -774,7 +805,6 @@ const styles = StyleSheet.create({
     padding: Spacing.xs,
   },
   body: {
-    padding: Spacing.lg,
     gap: Spacing.md,
   },
   summaryBox: {
@@ -785,6 +815,7 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -792,6 +823,12 @@ const styles = StyleSheet.create({
   tabRow: {
     flexDirection: 'row',
     gap: Spacing.sm,
+  },
+  tabColumn: {
+    flexDirection: 'column',
+  },
+  tabColumnReverse: {
+    flexDirection: 'column-reverse',
   },
   flexBtn: {
     flex: 1,
@@ -830,7 +867,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
-    padding: Spacing.lg,
     borderTopWidth: LayoutConstants.borderWidth,
   },
 });

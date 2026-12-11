@@ -20,6 +20,7 @@ import { getNextMonthStartIso } from '@/features/rent/dates';
 import type { BillingCycle } from '@/features/rent/types';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
 import type { TenantStayRecord } from '@/features/tenants/types';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import type { CreateAgreementMutationResult } from '../agreement-controller';
@@ -81,6 +82,7 @@ function AgreementFormContent({
   onSuccess,
 }: AgreementFormContentProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const submitGuardRef = useRef(false);
   const todayIst = getTodayIndianIsoDate();
   const defaultNextMonthStart = getNextMonthStartIso(todayIst);
@@ -285,7 +287,13 @@ function AgreementFormContent({
         accessibilityRole="button"
         accessibilityLabel="Close rent agreement form"
         onPress={handleRequestClose}
-        style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+        style={[
+          styles.backdrop,
+          {
+            backgroundColor: colors.overlayBackdrop,
+            padding: layout.modalBackdropPadding,
+          },
+        ]}>
         <Pressable
           onPress={(event) => event.stopPropagation()}
           style={[
@@ -293,9 +301,17 @@ function AgreementFormContent({
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
+              maxWidth: layout.modalMaxWidth,
             },
           ]}>
-          <View style={[styles.header, { borderBottomColor: colors.divider }]}>
+          <View
+            style={[
+              styles.header,
+              {
+                borderBottomColor: colors.divider,
+                paddingHorizontal: layout.modalCardPadding,
+              },
+            ]}>
             <View style={styles.headerText}>
               <AppText variant="heading" color="textPrimary">
                 {isCreate ? 'New Rent Agreement' : 'Edit Draft Agreement'}
@@ -316,8 +332,12 @@ function AgreementFormContent({
           </View>
 
           <ScrollView
-            contentContainerStyle={styles.body}
+            contentContainerStyle={[
+              styles.body,
+              { padding: layout.modalCardPadding },
+            ]}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             showsVerticalScrollIndicator={false}>
             {submitError ? (
               <View
@@ -498,14 +518,19 @@ function AgreementFormContent({
                   <AppText variant="label" color="textPrimary">
                     Creation Status
                   </AppText>
-                  <View style={styles.segmentRow}>
+                  <View
+                    style={[
+                      styles.segmentRow,
+                      layout.isSmallPhone && styles.segmentColumn,
+                    ]}>
                     <AppButton
                       label="Create & Activate"
                       size="sm"
                       variant={activateOnCreate ? 'primary' : 'outline'}
                       disabled={isSubmitting}
                       onPress={() => setActivateOnCreate(true)}
-                      style={styles.flexBtn}
+                      fullWidth={layout.isSmallPhone}
+                      style={layout.isSmallPhone ? undefined : styles.flexBtn}
                     />
                     <AppButton
                       label="Save as Draft"
@@ -513,7 +538,8 @@ function AgreementFormContent({
                       variant={!activateOnCreate ? 'primary' : 'outline'}
                       disabled={isSubmitting}
                       onPress={() => setActivateOnCreate(false)}
-                      style={styles.flexBtn}
+                      fullWidth={layout.isSmallPhone}
+                      style={layout.isSmallPhone ? undefined : styles.flexBtn}
                     />
                   </View>
                   <AppText variant="caption" color="textSecondary">
@@ -608,9 +634,11 @@ function AgreementFormContent({
           <View
             style={[
               styles.footer,
+              layout.isSmallPhone ? styles.footerStacked : styles.footerRow,
               {
                 borderTopColor: colors.divider,
                 backgroundColor: colors.surfaceSubtle,
+                padding: layout.modalCardPadding,
               },
             ]}>
             <AppButton
@@ -618,7 +646,8 @@ function AgreementFormContent({
               variant="outline"
               disabled={isSubmitting}
               onPress={handleRequestClose}
-              style={styles.flexBtn}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.flexBtn}
             />
             <AppButton
               label={
@@ -634,7 +663,8 @@ function AgreementFormContent({
               onPress={() => {
                 void handleSubmit();
               }}
-              style={styles.flexBtn}
+              fullWidth={layout.isSmallPhone}
+              style={layout.isSmallPhone ? undefined : styles.flexBtn}
             />
           </View>
         </Pressable>
@@ -687,11 +717,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.lg,
   },
   dialog: {
     width: '100%',
-    maxWidth: 520,
     maxHeight: '90%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
@@ -701,7 +729,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     borderBottomWidth: LayoutConstants.borderWidth,
     gap: Spacing.md,
@@ -714,7 +741,6 @@ const styles = StyleSheet.create({
     padding: Spacing.xs,
   },
   body: {
-    padding: Spacing.lg,
     gap: Spacing.md,
   },
   fieldGroup: {
@@ -723,6 +749,9 @@ const styles = StyleSheet.create({
   segmentRow: {
     flexDirection: 'row',
     gap: Spacing.sm,
+  },
+  segmentColumn: {
+    flexDirection: 'column',
   },
   flexBtn: {
     flex: 1,
@@ -751,10 +780,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   footer: {
+    gap: Spacing.sm,
+    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
-    padding: Spacing.lg,
-    borderTopWidth: LayoutConstants.borderWidth,
+  },
+  footerStacked: {
+    flexDirection: 'column-reverse',
   },
 });

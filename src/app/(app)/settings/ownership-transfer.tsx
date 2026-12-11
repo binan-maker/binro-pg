@@ -1005,21 +1005,25 @@ const styles = StyleSheet.create({
   },
   propertyItem: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.sm,
   },
   propertyItemText: {
     flex: 1,
+    minWidth: 140,
     gap: Spacing.xxs,
   },
   recoveryHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   recoveryTitleWrap: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   summaryCard: {

@@ -122,7 +122,7 @@ export function UiFoundationPreview() {
         visible={dialogVisible}
         icon="shield"
         title="Confirm Action Foundation"
-        message="This reusable confirmation dialog will guard critical actions such as tenant check-out or payment reversal requests in future stages."
+        message="This reusable confirmation dialog guards critical actions such as tenant check-out or payment reversal requests across property workflows."
         confirmLabel="Understood"
         cancelLabel="Close"
         onConfirm={() => setDialogVisible(false)}

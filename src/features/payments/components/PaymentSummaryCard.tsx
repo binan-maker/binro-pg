@@ -70,7 +70,8 @@ export function PaymentSummaryCard({
         <View style={styles.rightCol}>
           <AppText
             variant="subheading"
-            color={isPosted ? 'primary' : 'textSecondary'}>
+            color={isPosted ? 'primary' : 'textSecondary'}
+            tabularNums>
             {formatPaiseInr(payment.amountPaise)}
           </AppText>
           <StatusBadge label={statusBadge.label} tone={statusBadge.tone} />
@@ -91,7 +92,7 @@ export function PaymentSummaryCard({
               <AppText variant="caption" color="textSecondary">
                 Allocated
               </AppText>
-              <AppText variant="bodyMedium" color="textPrimary">
+              <AppText variant="bodyMedium" color="textPrimary" tabularNums>
                 {formatPaiseInr(allocationSummary.activeAllocatedPaise)}
                 {activeAllocCount > 0
                   ? ` (${activeAllocCount} period${activeAllocCount === 1 ? '' : 's'})`
@@ -173,17 +174,20 @@ const styles = StyleSheet.create({
   },
   topRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   titleBlock: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   rightCol: {
     alignItems: 'flex-end',
     gap: Spacing.xs,
+    flexShrink: 0,
   },
   summaryBox: {
     padding: Spacing.sm,
@@ -192,12 +196,14 @@ const styles = StyleSheet.create({
   },
   summaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   summaryStat: {
     flex: 1,
+    minWidth: 130,
     gap: Spacing.xxs,
   },
   summaryStatRight: {

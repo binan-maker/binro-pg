@@ -807,13 +807,15 @@ const styles = StyleSheet.create({
   },
   cardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.sm,
     paddingTop: Spacing.md,
     borderTopWidth: LayoutConstants.borderWidth,
   },
   footerButton: {
-    flex: 1,
+    flexGrow: 1,
+    minWidth: 120,
   },
   archiveHint: {
     flexDirection: 'row',
@@ -837,12 +839,14 @@ const styles = StyleSheet.create({
   },
   stayHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   stayTitleBlock: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   stayDatesRow: {

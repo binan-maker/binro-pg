@@ -2,6 +2,7 @@ import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { LayoutConstants, Radii, Spacing, TouchTargets } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import { AppIcon, AppIconName } from './AppIcon';
@@ -33,11 +34,13 @@ export function ListRow({
   accessibilityLabel,
 }: ListRowProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
 
   const content = (
     <View
       style={[
         styles.row,
+        { paddingHorizontal: layout.cardPadding },
         showDivider && {
           borderBottomWidth: LayoutConstants.borderWidth,
           borderBottomColor: colors.divider,
@@ -72,12 +75,18 @@ export function ListRow({
       </View>
 
       {trailingText ? (
-        <AppText variant="label" color="textSecondary">
+        <AppText
+          variant="label"
+          color="textSecondary"
+          align="right"
+          style={styles.trailingText}>
           {trailingText}
         </AppText>
       ) : null}
 
-      {trailingAccessory}
+      {trailingAccessory ? (
+        <View style={styles.trailingAccessory}>{trailingAccessory}</View>
+      ) : null}
 
       {showChevron ? (
         <AppIcon name="chevronRight" size="md" color={colors.textMuted} />
@@ -107,7 +116,6 @@ const styles = StyleSheet.create({
     minHeight: TouchTargets.listRowMinHeight,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.md,
     gap: Spacing.md,
   },
@@ -117,9 +125,17 @@ const styles = StyleSheet.create({
     borderRadius: Radii.md,
     justifyContent: 'center',
     alignItems: 'center',
+    flexShrink: 0,
   },
   textBlock: {
     flex: 1,
     gap: Spacing.xxs,
+  },
+  trailingText: {
+    maxWidth: '42%',
+    flexShrink: 1,
+  },
+  trailingAccessory: {
+    flexShrink: 0,
   },
 });

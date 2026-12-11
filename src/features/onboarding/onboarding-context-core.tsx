@@ -96,11 +96,13 @@ export function OnboardingProviderBase({
       isLoading: auth.isLoading,
       isAuthenticated: auth.isAuthenticated,
       userId: auth.userId,
+      accessToken: auth.accessToken ?? null,
     });
   }, [
     auth.isLoading,
     auth.isAuthenticated,
     auth.userId,
+    auth.accessToken,
     resolveClient,
     generateIdempotencyKey,
   ]);

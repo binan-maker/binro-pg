@@ -17,6 +17,7 @@ import {
 } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { formatPaiseInr } from '@/features/financial';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import type { DepositBalanceSummary } from '../types';
@@ -49,6 +50,7 @@ function SettleModalBody({
   onConfirmSettle,
 }: Omit<SettleDepositModalProps, 'visible'>) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const [notes, setNotes] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -73,6 +75,7 @@ function SettleModalBody({
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}>
       <View style={styles.headerRow}>
@@ -106,7 +109,7 @@ function SettleModalBody({
           <AppText variant="caption" color="textMuted">
             Total Received
           </AppText>
-          <AppText variant="bodyMedium" color="success">
+          <AppText variant="bodyMedium" color="success" tabularNums>
             {formatPaiseInr(balance.receiptTotalPaise)}
           </AppText>
         </View>
@@ -114,7 +117,7 @@ function SettleModalBody({
           <AppText variant="caption" color="textMuted">
             Total Deducted
           </AppText>
-          <AppText variant="bodyMedium" color="textPrimary">
+          <AppText variant="bodyMedium" color="textPrimary" tabularNums>
             {formatPaiseInr(balance.deductionTotalPaise)}
           </AppText>
         </View>
@@ -122,7 +125,7 @@ function SettleModalBody({
           <AppText variant="caption" color="textMuted">
             Total Refunded
           </AppText>
-          <AppText variant="bodyMedium" color="textPrimary">
+          <AppText variant="bodyMedium" color="textPrimary" tabularNums>
             {formatPaiseInr(balance.refundTotalPaise)}
           </AppText>
         </View>
@@ -133,7 +136,8 @@ function SettleModalBody({
           </AppText>
           <AppText
             variant="heading"
-            color={balance.heldBalancePaise === 0 ? 'success' : 'error'}>
+            color={balance.heldBalancePaise === 0 ? 'success' : 'error'}
+            tabularNums>
             {formatPaiseInr(balance.heldBalancePaise)}
           </AppText>
         </View>
@@ -182,13 +186,18 @@ function SettleModalBody({
         placeholder="Optional closing notes (e.g., Full deposit refunded via UPI upon key handover)"
       />
 
-      <View style={styles.actions}>
+      <View
+        style={[
+          styles.actions,
+          layout.isSmallPhone ? styles.actionsStacked : styles.actionsRow,
+        ]}>
         <AppButton
           label="Cancel"
           variant="outline"
           disabled={isSubmitting}
           onPress={onClose}
-          style={styles.actionBtn}
+          fullWidth={layout.isSmallPhone}
+          style={layout.isSmallPhone ? undefined : styles.actionBtn}
         />
         <AppButton
           label={isSubmitting ? 'Settling...' : 'Confirm Settlement'}
@@ -196,7 +205,8 @@ function SettleModalBody({
           loading={isSubmitting}
           disabled={isSubmitting || !balance.canSettle}
           onPress={handleConfirm}
-          style={styles.actionBtn}
+          fullWidth={layout.isSmallPhone}
+          style={layout.isSmallPhone ? undefined : styles.actionBtn}
         />
       </View>
     </ScrollView>
@@ -205,6 +215,7 @@ function SettleModalBody({
 
 export function SettleDepositModal(props: SettleDepositModalProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const handleRequestClose = () => {
     if (!props.isSubmitting) {
       props.onClose();
@@ -225,7 +236,13 @@ export function SettleDepositModal(props: SettleDepositModalProps) {
           accessibilityRole="button"
           accessibilityLabel="Dismiss settlement dialog"
           onPress={handleRequestClose}
-          style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+          style={[
+            styles.backdrop,
+            {
+              backgroundColor: colors.overlayBackdrop,
+              padding: layout.modalBackdropPadding,
+            },
+          ]}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={[
@@ -233,6 +250,8 @@ export function SettleDepositModal(props: SettleDepositModalProps) {
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
+                maxWidth: layout.modalMaxWidth,
+                padding: layout.modalCardPadding,
               },
             ]}>
             {props.visible ? (
@@ -261,15 +280,12 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.xl,
   },
   dialog: {
     width: '100%',
-    maxWidth: 450,
     maxHeight: '90%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
-    padding: Spacing.xl,
   },
   scrollContent: {
     gap: Spacing.md,
@@ -323,9 +339,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   actions: {
-    flexDirection: 'row',
-    gap: Spacing.md,
+    gap: Spacing.sm,
     paddingTop: Spacing.xs,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+  },
+  actionsStacked: {
+    flexDirection: 'column-reverse',
   },
   actionBtn: {
     flex: 1,

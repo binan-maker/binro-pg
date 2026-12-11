@@ -21,11 +21,20 @@ export {
   isCooldownActive,
 } from './cooldown';
 export { mapAuthErrorToUserMessage, type AuthErrorContext } from './errors';
-export { OTP_CODE_LENGTH, validateOtpCode, type OtpValidationResult } from './otp';
+export {
+  OTP_CODE_LENGTH,
+  sanitizeOtpInput,
+  validateOtpCode,
+  type OtpSanitizeResult,
+  type OtpValidationResult,
+} from './otp';
 export {
   formatIndianPhoneDisplay,
+  formatLocalPhoneDigits,
   maskIndianPhoneNumber,
   normalizeIndianPhoneNumber,
+  sanitizeIndianPhoneInput,
+  type IndianPhoneTypingResult,
   type IndianPhoneValidationErrorCode,
   type IndianPhoneValidationResult,
 } from './phone';

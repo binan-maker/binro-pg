@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 
 import { AppIcon, AppText } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing, TouchTargets } from '@/constants/theme';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 export interface ScreenHeaderProps {
@@ -13,6 +14,7 @@ export interface ScreenHeaderProps {
   onBackPress?: () => void;
   showBrandMark?: boolean;
   rightAction?: ReactNode;
+  maxWidth?: number;
 }
 
 export function ScreenHeader({
@@ -22,8 +24,13 @@ export function ScreenHeader({
   onBackPress,
   showBrandMark = false,
   rightAction,
+  maxWidth,
 }: ScreenHeaderProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
+
+  const canNavigateBack = Boolean(onBackPress) || router.canGoBack();
+  const shouldRenderBack = showBack && canNavigateBack;
 
   const handleBack = () => {
     if (onBackPress) {
@@ -42,14 +49,21 @@ export function ScreenHeader({
         {
           backgroundColor: colors.surface,
           borderBottomColor: colors.border,
+          paddingHorizontal: layout.horizontalPadding,
+          paddingVertical: layout.headerVerticalPadding,
         },
       ]}>
-      <View style={styles.inner}>
+      <View
+        style={[
+          styles.inner,
+          { maxWidth: maxWidth ?? layout.contentMaxWidth },
+        ]}>
         <View style={styles.leftGroup}>
-          {showBack ? (
+          {shouldRenderBack ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Go back"
+              hitSlop={4}
               onPress={handleBack}
               style={({ pressed }) => [
                 styles.backButton,
@@ -93,13 +107,10 @@ export function ScreenHeader({
 const styles = StyleSheet.create({
   container: {
     borderBottomWidth: LayoutConstants.borderWidth,
-    paddingHorizontal: Spacing.screenPadding,
-    paddingVertical: Spacing.md,
     alignItems: 'center',
   },
   inner: {
     width: '100%',
-    maxWidth: LayoutConstants.maxReadableWidth,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

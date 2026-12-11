@@ -31,6 +31,7 @@ import {
   usePayments,
 } from '@/features/payments';
 import { useStructure } from '@/features/structure';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import {
   APP_ROUTES,
@@ -81,6 +82,7 @@ function parseReversedCountFromPartialError(
 
 export default function PaymentDetailScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const params = useLocalSearchParams<{ paymentId?: string | string[] }>();
   const rawPaymentId = Array.isArray(params.paymentId)
     ? params.paymentId[0] ?? ''
@@ -682,7 +684,8 @@ export default function PaymentDetailScreen() {
                     bundle.payment.status === 'posted'
                       ? 'primary'
                       : 'textSecondary'
-                  }>
+                  }
+                  tabularNums>
                   {formatPaiseInr(bundle.payment.amountPaise)}
                 </AppText>
               </View>
@@ -743,7 +746,11 @@ export default function PaymentDetailScreen() {
                 )}
               </View>
 
-              <View style={styles.splitRow}>
+              <View
+                style={[
+                  styles.splitRow,
+                  layout.isSmallPhone && styles.splitRowStacked,
+                ]}>
                 <View style={styles.flex}>
                   <AppText variant="label" color="textSecondary">
                     Payment Date (IST)
@@ -854,7 +861,11 @@ export default function PaymentDetailScreen() {
                 <View
                   style={[styles.divider, { borderTopColor: colors.divider }]}
                 />
-                <View style={styles.ownerActionFooter}>
+                <View
+                  style={[
+                    styles.ownerActionFooter,
+                    layout.isSmallPhone && styles.ownerActionFooterStacked,
+                  ]}>
                   <AppText
                     variant="caption"
                     color="textSecondary"
@@ -881,7 +892,11 @@ export default function PaymentDetailScreen() {
                 <View
                   style={[styles.divider, { borderTopColor: colors.divider }]}
                 />
-                <View style={styles.ownerActionFooter}>
+                <View
+                  style={[
+                    styles.ownerActionFooter,
+                    layout.isSmallPhone && styles.ownerActionFooterStacked,
+                  ]}>
                   <AppText
                     variant="caption"
                     color="textSecondary"
@@ -981,7 +996,8 @@ export default function PaymentDetailScreen() {
                               node.payment.status === 'posted'
                                 ? 'primary'
                                 : 'textSecondary'
-                            }>
+                            }
+                            tabularNums>
                             {formatPaiseInr(node.payment.amountPaise)}
                           </AppText>
                         </View>
@@ -1031,23 +1047,35 @@ export default function PaymentDetailScreen() {
 
           <SurfaceCard style={styles.card}>
             <View style={styles.statsGrid}>
-              <View style={styles.statCell}>
+              <View
+                style={[
+                  styles.statCell,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Total Paid
                 </AppText>
-                <AppText variant="subheading" color="textPrimary">
+                <AppText variant="subheading" color="textPrimary" tabularNums>
                   {formatPaiseInr(bundle.allocationSummary.amountPaise)}
                 </AppText>
               </View>
-              <View style={styles.statCell}>
+              <View
+                style={[
+                  styles.statCell,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Allocated
                 </AppText>
-                <AppText variant="subheading" color="success">
+                <AppText variant="subheading" color="success" tabularNums>
                   {formatPaiseInr(bundle.allocationSummary.activeAllocatedPaise)}
                 </AppText>
               </View>
-              <View style={styles.statCell}>
+              <View
+                style={[
+                  styles.statCell,
+                  layout.isSmallPhone && styles.smallPhoneHalfCell,
+                ]}>
                 <AppText variant="caption" color="textSecondary">
                   Unallocated Advance
                 </AppText>
@@ -1057,7 +1085,8 @@ export default function PaymentDetailScreen() {
                     bundle.allocationSummary.unallocatedPaise > 0
                       ? 'info'
                       : 'textPrimary'
-                  }>
+                  }
+                  tabularNums>
                   {formatPaiseInr(bundle.allocationSummary.unallocatedPaise)}
                 </AppText>
               </View>
@@ -1136,7 +1165,8 @@ export default function PaymentDetailScreen() {
                             alloc.status === 'active'
                               ? 'primary'
                               : 'textSecondary'
-                          }>
+                          }
+                          tabularNums>
                           {formatPaiseInr(alloc.amountPaise)}
                         </AppText>
                         <StatusBadge
@@ -1147,7 +1177,7 @@ export default function PaymentDetailScreen() {
                     </View>
 
                     {alloc.periodCalculatedAmountPaise !== null ? (
-                      <AppText variant="caption" color="textMuted">
+                      <AppText variant="caption" color="textMuted" tabularNums>
                         Period calculated rent:{' '}
                         {formatPaiseInr(alloc.periodCalculatedAmountPaise)}
                       </AppText>
@@ -1188,32 +1218,47 @@ export default function PaymentDetailScreen() {
               />
               <SurfaceCard style={styles.card}>
                 <View style={styles.statsGrid}>
-                  <View style={styles.statCell}>
+                  <View
+                    style={[
+                      styles.statCell,
+                      layout.isSmallPhone && styles.smallPhoneHalfCell,
+                    ]}>
                     <AppText variant="caption" color="textSecondary">
                       Stay Calculated Rent
                     </AppText>
-                    <AppText variant="bodyMedium" color="textPrimary">
+                    <AppText
+                      variant="bodyMedium"
+                      color="textPrimary"
+                      tabularNums>
                       {formatPaiseInr(
                         bundle.stayFinancialSummary.calculatedRentTotalPaise
                       )}
                     </AppText>
                   </View>
-                  <View style={styles.statCell}>
+                  <View
+                    style={[
+                      styles.statCell,
+                      layout.isSmallPhone && styles.smallPhoneHalfCell,
+                    ]}>
                     <AppText variant="caption" color="textSecondary">
                       Stay Outstanding
                     </AppText>
-                    <AppText variant="bodyMedium" color="warning">
+                    <AppText variant="bodyMedium" color="warning" tabularNums>
                       {formatPaiseInr(
                         bundle.stayFinancialSummary
                           .calculatedRentOutstandingPaise
                       )}
                     </AppText>
                   </View>
-                  <View style={styles.statCell}>
+                  <View
+                    style={[
+                      styles.statCell,
+                      layout.isSmallPhone && styles.smallPhoneHalfCell,
+                    ]}>
                     <AppText variant="caption" color="textSecondary">
                       Stay Total Advance
                     </AppText>
-                    <AppText variant="bodyMedium" color="info">
+                    <AppText variant="bodyMedium" color="info" tabularNums>
                       {formatPaiseInr(
                         bundle.stayFinancialSummary.unallocatedAdvancePaise
                       )}
@@ -1240,7 +1285,7 @@ export default function PaymentDetailScreen() {
                         {entry.title}
                       </AppText>
                       {entry.amountPaise !== null ? (
-                        <AppText variant="bodyMedium" color="primary">
+                        <AppText variant="bodyMedium" color="primary" tabularNums>
                           {formatPaiseInr(entry.amountPaise)}
                         </AppText>
                       ) : null}
@@ -1327,6 +1372,7 @@ const styles = StyleSheet.create({
   },
   rowBetween: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -1334,6 +1380,10 @@ const styles = StyleSheet.create({
   splitRow: {
     flexDirection: 'row',
     gap: Spacing.md,
+  },
+  splitRowStacked: {
+    flexDirection: 'column',
+    gap: Spacing.sm,
   },
   flex: {
     flex: 1,
@@ -1370,6 +1420,9 @@ const styles = StyleSheet.create({
     minWidth: 96,
     gap: Spacing.xxs,
   },
+  smallPhoneHalfCell: {
+    minWidth: '45%',
+  },
   cardStack: {
     gap: Spacing.md,
   },
@@ -1389,6 +1442,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.md,
   },
+  ownerActionFooterStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: Spacing.sm,
+  },
   allocActionRow: {
     marginTop: Spacing.xs,
     flexDirection: 'row',
@@ -1405,6 +1463,7 @@ const styles = StyleSheet.create({
   },
   recoveryActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.sm,
     marginTop: Spacing.xs,

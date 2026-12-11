@@ -76,6 +76,7 @@ export function DepositSummaryCard({
           </AppText>
           <AppText
             variant="heading"
+            tabularNums
             color={balance.heldBalancePaise > 0 ? 'primary' : 'textPrimary'}>
             {formatPaiseInr(balance.heldBalancePaise)}
           </AppText>
@@ -84,7 +85,7 @@ export function DepositSummaryCard({
           <AppText variant="caption" color="textMuted">
             Expected
           </AppText>
-          <AppText variant="bodyMedium" color="textPrimary">
+          <AppText variant="bodyMedium" color="textPrimary" tabularNums>
             {deposit.expectedAmountPaise !== null
               ? formatPaiseInr(deposit.expectedAmountPaise)
               : 'Not set'}
@@ -94,7 +95,7 @@ export function DepositSummaryCard({
           <AppText variant="caption" color="textMuted">
             Received
           </AppText>
-          <AppText variant="bodyMedium" color="success">
+          <AppText variant="bodyMedium" color="success" tabularNums>
             {formatPaiseInr(balance.receiptTotalPaise)}
           </AppText>
         </View>
@@ -102,7 +103,7 @@ export function DepositSummaryCard({
           <AppText variant="caption" color="textMuted">
             Deducted / Refunded
           </AppText>
-          <AppText variant="bodyMedium" color="textSecondary">
+          <AppText variant="bodyMedium" color="textSecondary" tabularNums>
             {formatPaiseInr(
               balance.deductionTotalPaise + balance.refundTotalPaise
             )}
@@ -169,12 +170,14 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   titleBlock: {
     flex: 1,
+    minWidth: 160,
     gap: Spacing.xxs,
   },
   nameRow: {

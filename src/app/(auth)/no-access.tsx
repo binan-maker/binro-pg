@@ -24,11 +24,13 @@ import {
   formatPropertyAddressSummary,
   resolveSingletonSettingsAdapter,
 } from '@/features/settings';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
 export default function NoAccessScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { user, isAuthenticated, signOut } = useAuth();
   const {
     status: accessStatus,
@@ -171,26 +173,140 @@ export default function NoAccessScreen() {
   };
 
   if (accessStatus === 'error') {
+    const isConfigError = errorCategory === 'config';
+    const isAuthError = errorCategory === 'auth';
+    const isNetworkError = errorCategory === 'network';
+
+    const errorTitle = isConfigError
+      ? 'Service configuration error'
+      : isAuthError
+        ? 'Session verification needed'
+        : isNetworkError
+          ? 'Connection issue'
+          : 'Unable to verify property access';
+
+    const errorMessage =
+      accessErrorMessage ??
+      (isNetworkError
+        ? 'Could not connect to BinRo PG to check your property access. Verify your mobile data or Wi-Fi and try again.'
+        : isAuthError
+          ? 'Your session needs to be refreshed. Retry the check or sign in again with OTP.'
+          : 'We could not verify your PG property access right now. Your protected workspace stays locked until access is confirmed.');
+
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="BinRo PG"
-            subtitle="Access verification unavailable"
+            subtitle="Access verification"
             showBrandMark
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <ErrorState
-          title={
-            errorCategory === 'config'
-              ? 'Service configuration error'
-              : 'Unable to verify property access'
+          title={errorTitle}
+          message={errorMessage}
+          retryLabel={
+            isAuthError
+              ? undefined
+              : isRefreshing
+                ? 'Checking...'
+                : 'Retry Access Check'
           }
+          onRetry={
+            isAuthError
+              ? undefined
+              : () => {
+                  void handleRetryCheck();
+                }
+          }
+        />
+
+        {user?.phone ? (
+          <SurfaceCard subtle style={styles.accountSummary}>
+            <AppText variant="caption" color="textSecondary">
+              Signed In Mobile Number
+            </AppText>
+            <AppText variant="bodyMedium" color="textPrimary">
+              {formatIndianPhoneDisplay(user.phone)}
+            </AppText>
+          </SurfaceCard>
+        ) : null}
+
+        <View style={styles.actionStack}>
+          {isAuthError ? (
+            <>
+              <AppButton
+                label="Sign Out & Sign In Again"
+                loading={isSigningOut}
+                disabled={isSigningOut || isRefreshing}
+                fullWidth
+                onPress={() => {
+                  void handleSignOut();
+                }}
+              />
+              <AppButton
+                label={isRefreshing ? 'Checking...' : 'Retry Access Check'}
+                variant="outline"
+                loading={isRefreshing}
+                disabled={isRefreshing || isSigningOut}
+                fullWidth
+                onPress={() => {
+                  void handleRetryCheck();
+                }}
+              />
+            </>
+          ) : (
+            <AppButton
+              label="Sign Out"
+              variant="outline"
+              loading={isSigningOut}
+              disabled={isSigningOut || isRefreshing}
+              fullWidth
+              onPress={() => {
+                void handleSignOut();
+              }}
+            />
+          )}
+        </View>
+      </ScreenContainer>
+    );
+  }
+
+  const hasOnlyArchivedProperties =
+    archivedPropertyCount > 0 && inactiveMembershipCount === 0;
+  const hasInactiveMembership = inactiveMembershipCount > 0;
+  const hasOwnedArchived = ownedArchivedProperties.length > 0;
+
+  if (
+    accessStatus === 'no_access' &&
+    (onboardingStatus === 'network_error' || onboardingStatus === 'config_error') &&
+    !hasOwnedArchived &&
+    !hasInactiveMembership
+  ) {
+    const isNetwork = onboardingStatus === 'network_error';
+    return (
+      <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
+        header={
+          <ScreenHeader
+            title="BinRo PG"
+            subtitle="Checking account setup"
+            showBrandMark
+            maxWidth={layout.authMaxWidth}
+          />
+        }>
+        <ErrorState
+          title={isNetwork ? 'Connection issue' : 'Unable to check owner setup'}
           message={
-            accessErrorMessage ??
-            'We could not verify your PG property access right now. Your protected workspace stays locked until access is confirmed.'
+            isNetwork
+              ? 'We could not verify whether you need owner setup right now. Check your internet connection and try again.'
+              : 'We could not verify your onboarding status right now. Retry below or open your setup check.'
           }
-          retryLabel={isRefreshing ? 'Checking...' : 'Retry Access Check'}
+          retryLabel={isRefreshing ? 'Checking...' : 'Retry Setup Check'}
           onRetry={() => {
             void handleRetryCheck();
           }}
@@ -207,24 +323,46 @@ export default function NoAccessScreen() {
           </SurfaceCard>
         ) : null}
 
-        <AppButton
-          label="Sign Out"
-          variant="outline"
-          loading={isSigningOut}
-          disabled={isSigningOut || isRefreshing}
-          fullWidth
-          onPress={() => {
-            void handleSignOut();
-          }}
-        />
+        <View style={styles.actionStack}>
+          {hasPendingIncomingTransfer ? (
+            <AppButton
+              label="Review Pending Business Transfer"
+              leadingIcon="building"
+              disabled={isRefreshing || isSigningOut}
+              fullWidth
+              onPress={() =>
+                router.push(APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER)
+              }
+            />
+          ) : null}
+          <AppButton
+            label="Open Warden Invitation"
+            variant="outline"
+            leadingIcon="staff"
+            disabled={isRefreshing || isSigningOut}
+            fullWidth
+            onPress={() => router.push(APP_ROUTES.INVITE)}
+          />
+          <AppButton
+            label="Sign Out"
+            variant="ghost"
+            loading={isSigningOut}
+            disabled={isSigningOut || isRefreshing}
+            fullWidth
+            onPress={() => {
+              void handleSignOut();
+            }}
+          />
+        </View>
       </ScreenContainer>
     );
   }
 
-  const hasOnlyArchivedProperties =
-    archivedPropertyCount > 0 && inactiveMembershipCount === 0;
-  const hasInactiveMembership = inactiveMembershipCount > 0;
-  const hasOwnedArchived = ownedArchivedProperties.length > 0;
+  const isUnonboardedFirstTime =
+    accessStatus === 'no_access' &&
+    onboardingStatus === 'incomplete' &&
+    !hasOwnedArchived &&
+    !hasInactiveMembership;
   const canStartOwnerOnboarding =
     accessStatus === 'no_access' &&
     onboardingStatus !== 'completed' &&
@@ -235,7 +373,12 @@ export default function NoAccessScreen() {
   let bodyText =
     'Your mobile number is signed in, but this account does not currently have active owner or warden access to any BinRo PG property.';
 
-  if (hasOwnedArchived) {
+  if (isUnonboardedFirstTime) {
+    badgeLabel = 'Owner Setup Available';
+    titleText = 'Complete your PG setup';
+    bodyText =
+      'Your mobile number is verified. Set up your owner profile and first PG property to enter your workspace, or open a warden invitation link.';
+  } else if (hasOwnedArchived) {
     badgeLabel = 'Property Archived';
     titleText = 'All owned properties are archived';
     bodyText =
@@ -256,26 +399,39 @@ export default function NoAccessScreen() {
 
   return (
     <ScreenContainer
+      maxWidth={layout.authMaxWidth}
       header={
         <ScreenHeader
           title="BinRo PG"
           subtitle="Property access required"
           showBrandMark
+          maxWidth={layout.authMaxWidth}
         />
       }>
-      <SurfaceCard style={styles.card}>
+      <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
         <View style={styles.iconRow}>
           <View
             style={[
               styles.iconCircle,
-              { backgroundColor: colors.warningSurface },
+              {
+                backgroundColor: isUnonboardedFirstTime
+                  ? colors.primarySurface
+                  : colors.warningSurface,
+              },
             ]}>
-            <AppIcon name="lock" size="lg" color={colors.warning} />
+            <AppIcon
+              name={isUnonboardedFirstTime ? 'building' : 'lock'}
+              size="lg"
+              color={isUnonboardedFirstTime ? colors.primary : colors.warning}
+            />
           </View>
         </View>
 
         <View style={styles.headerBlock}>
-          <StatusBadge label={badgeLabel} tone="warning" />
+          <StatusBadge
+            label={badgeLabel}
+            tone={isUnonboardedFirstTime ? 'info' : 'warning'}
+          />
           <AppText variant="heading" color="textPrimary">
             {titleText}
           </AppText>
@@ -433,10 +589,23 @@ export default function NoAccessScreen() {
             />
           ) : null}
 
+          {isUnonboardedFirstTime && !hasPendingIncomingTransfer ? (
+            <AppButton
+              label="Complete Owner Setup"
+              variant="primary"
+              leadingIcon="building"
+              disabled={isRefreshing || isSigningOut || isReactivating}
+              fullWidth
+              onPress={() => router.replace(APP_ROUTES.OWNER_ONBOARDING)}
+            />
+          ) : null}
+
           <AppButton
             label="Open Warden Invitation"
             variant={
-              hasOwnedArchived || hasPendingIncomingTransfer
+              hasOwnedArchived ||
+              hasPendingIncomingTransfer ||
+              isUnonboardedFirstTime
                 ? 'outline'
                 : 'primary'
             }
@@ -446,7 +615,7 @@ export default function NoAccessScreen() {
             onPress={() => router.push(APP_ROUTES.INVITE)}
           />
 
-          {canStartOwnerOnboarding ? (
+          {canStartOwnerOnboarding && !isUnonboardedFirstTime ? (
             <AppButton
               label="Set Up New PG Property (Owner)"
               variant="outline"

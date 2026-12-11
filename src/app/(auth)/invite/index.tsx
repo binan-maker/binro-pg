@@ -22,6 +22,7 @@ import {
   formatInvitationDateTime,
   useWardenInvite,
 } from '@/features/invitations';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import type { SemanticTone } from '@/types/common';
 import { APP_ROUTES } from '@/types/navigation';
@@ -109,6 +110,7 @@ function getErrorPresentation(category: InvitationErrorCategory | null): {
 
 export default function InviteScreen() {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const { token: queryTokenParam } = useLocalSearchParams<{
     token?: string | string[];
   }>();
@@ -254,11 +256,14 @@ export default function InviteScreen() {
   if (queryTokenOutcome && !queryTokenOutcome.ok) {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Warden Invitation"
             subtitle="Invalid invitation link"
             showBack
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <ErrorState
@@ -289,10 +294,13 @@ export default function InviteScreen() {
     if (!verifiedMembershipProperty && (accessStatus === 'loading' || isAccessRefreshing || isConfirmingAccess)) {
       return (
         <ScreenContainer
+          centered
+          maxWidth={layout.authMaxWidth}
           header={
             <ScreenHeader
               title="Activating Access"
               subtitle="Confirming property membership"
+              maxWidth={layout.authMaxWidth}
             />
           }>
           <LoadingState
@@ -306,11 +314,14 @@ export default function InviteScreen() {
     if (!verifiedMembershipProperty) {
       return (
         <ScreenContainer
+          centered
+          maxWidth={layout.authMaxWidth}
           header={
             <ScreenHeader
               title="Warden Invitation"
               subtitle="Membership confirmation pending"
               showBack
+              maxWidth={layout.authMaxWidth}
             />
           }>
           <ErrorState
@@ -343,13 +354,16 @@ export default function InviteScreen() {
 
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Invitation Accepted"
             subtitle="Warden access verified"
+            maxWidth={layout.authMaxWidth}
           />
         }>
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge label="Warden Active" tone="success" />
             <AppText variant="heading" color="textPrimary">
@@ -425,11 +439,14 @@ export default function InviteScreen() {
   if (isAuthLoading && hasPendingToken) {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Warden Invitation"
             subtitle="Checking sign-in state"
             showBack
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <LoadingState
@@ -443,10 +460,13 @@ export default function InviteScreen() {
   if (acceptanceStatus === 'accepting' || isSubmitting) {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Warden Invitation"
             subtitle="Verifying invitation"
+            maxWidth={layout.authMaxWidth}
           />
         }>
         <LoadingState
@@ -466,11 +486,14 @@ export default function InviteScreen() {
 
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Warden Invitation"
             subtitle={info.title}
             showBack
+            maxWidth={layout.authMaxWidth}
           />
         }>
         {isRetryable ? (
@@ -491,7 +514,7 @@ export default function InviteScreen() {
             />
           </>
         ) : (
-          <SurfaceCard style={styles.card}>
+          <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
             <View style={styles.headerBlock}>
               <StatusBadge label={info.badgeLabel} tone={info.tone} />
               <AppText variant="heading" color="textPrimary">
@@ -552,14 +575,17 @@ export default function InviteScreen() {
   if (hasPendingToken && !isAuthenticated) {
     return (
       <ScreenContainer
+        centered
+        maxWidth={layout.authMaxWidth}
         header={
           <ScreenHeader
             title="Warden Invitation"
             subtitle="Phone verification required"
             showBack
+            maxWidth={layout.authMaxWidth}
           />
         }>
-        <SurfaceCard style={styles.card}>
+        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
             <StatusBadge label="Sign In Required" tone="info" />
             <AppText variant="heading" color="textPrimary">
@@ -590,14 +616,17 @@ export default function InviteScreen() {
 
   return (
     <ScreenContainer
+      centered
+      maxWidth={layout.authMaxWidth}
       header={
         <ScreenHeader
           title="Warden Invitation"
           subtitle="Join a PG property"
           showBack
+          maxWidth={layout.authMaxWidth}
         />
       }>
-      <SurfaceCard style={styles.card}>
+      <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
         <View style={styles.headerBlock}>
           <StatusBadge label="Warden Access" tone="info" />
           <AppText variant="heading" color="textPrimary">
@@ -610,6 +639,7 @@ export default function InviteScreen() {
 
         {manualError ? (
           <View
+            accessibilityLiveRegion="polite"
             style={[
               styles.errorBanner,
               {

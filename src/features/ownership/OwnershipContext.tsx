@@ -23,7 +23,7 @@ export interface OwnershipProviderProps {
  * OnboardingProvider, and the PropertyInvalidationBus.
  */
 export function OwnershipProvider({ children }: OwnershipProviderProps) {
-  const { isLoading, isAuthenticated, user } = useAuth();
+  const { isLoading, isAuthenticated, user, session } = useAuth();
   const { refreshAccess } = useAccess();
   const { refreshStatus: refreshOnboardingStatus } = useOnboarding();
 
@@ -32,8 +32,9 @@ export function OwnershipProvider({ children }: OwnershipProviderProps) {
       isLoading,
       isAuthenticated,
       userId: user?.id ?? null,
+      accessToken: session?.access_token ?? null,
     }),
-    [isLoading, isAuthenticated, user?.id]
+    [isLoading, isAuthenticated, user?.id, session?.access_token]
   );
 
   const handleAccepted = useCallback(

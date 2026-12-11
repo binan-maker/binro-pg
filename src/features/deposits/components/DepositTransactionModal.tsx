@@ -20,6 +20,7 @@ import { formatPaiseForInput, formatPaiseInr } from '@/features/financial';
 import { PaymentDateField } from '@/features/payments/components/PaymentDateField';
 import type { PaymentMethodRecord } from '@/features/payments/types';
 import { getTodayIndianIsoDate } from '@/features/stays/dates';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
 import type { SecurityDepositTransactionType } from '../types';
@@ -81,6 +82,7 @@ function ModalBody({
   onSubmitRefund,
 }: Omit<DepositTransactionModalProps, 'visible'>) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const activeMethods = methods.filter((m) => m.isActive);
   const defaultMethodCode = activeMethods[0]?.code ?? '';
 
@@ -203,6 +205,7 @@ function ModalBody({
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}>
       <View style={styles.headerRow}>
@@ -344,13 +347,18 @@ function ModalBody({
         }
       />
 
-      <View style={styles.actions}>
+      <View
+        style={[
+          styles.actions,
+          layout.isSmallPhone ? styles.actionsStacked : styles.actionsRow,
+        ]}>
         <AppButton
           label="Cancel"
           variant="outline"
           disabled={isSubmitting}
           onPress={onClose}
-          style={styles.actionBtn}
+          fullWidth={layout.isSmallPhone}
+          style={layout.isSmallPhone ? undefined : styles.actionBtn}
         />
         <AppButton
           label={
@@ -366,7 +374,8 @@ function ModalBody({
           loading={isSubmitting}
           disabled={isSubmitting || (mode !== 'deduction' && activeMethods.length === 0)}
           onPress={handleSubmit}
-          style={styles.actionBtn}
+          fullWidth={layout.isSmallPhone}
+          style={layout.isSmallPhone ? undefined : styles.actionBtn}
         />
       </View>
     </ScrollView>
@@ -375,6 +384,7 @@ function ModalBody({
 
 export function DepositTransactionModal(props: DepositTransactionModalProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const handleRequestClose = () => {
     if (!props.isSubmitting) {
       props.onClose();
@@ -395,7 +405,13 @@ export function DepositTransactionModal(props: DepositTransactionModalProps) {
           accessibilityRole="button"
           accessibilityLabel="Dismiss dialog"
           onPress={handleRequestClose}
-          style={[styles.backdrop, { backgroundColor: colors.overlayBackdrop }]}>
+          style={[
+            styles.backdrop,
+            {
+              backgroundColor: colors.overlayBackdrop,
+              padding: layout.modalBackdropPadding,
+            },
+          ]}>
           <Pressable
             onPress={(e) => e.stopPropagation()}
             style={[
@@ -403,6 +419,8 @@ export function DepositTransactionModal(props: DepositTransactionModalProps) {
               {
                 backgroundColor: colors.surface,
                 borderColor: colors.border,
+                maxWidth: layout.modalMaxWidth,
+                padding: layout.modalCardPadding,
               },
             ]}>
             {props.visible ? (
@@ -436,15 +454,12 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.xl,
   },
   dialog: {
     width: '100%',
-    maxWidth: 460,
     maxHeight: '92%',
     borderRadius: Radii.xl,
     borderWidth: LayoutConstants.borderWidth,
-    padding: Spacing.xl,
   },
   scrollContent: {
     gap: Spacing.md,
@@ -490,9 +505,14 @@ const styles = StyleSheet.create({
     gap: Spacing.sm,
   },
   actions: {
-    flexDirection: 'row',
-    gap: Spacing.md,
+    gap: Spacing.sm,
     paddingTop: Spacing.xs,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+  },
+  actionsStacked: {
+    flexDirection: 'column-reverse',
   },
   actionBtn: {
     flex: 1,

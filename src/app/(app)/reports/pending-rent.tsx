@@ -359,7 +359,8 @@ export default function PendingRentReportScreen() {
                         </View>
                         <AppText
                           variant="heading"
-                          color={row.isOverdue ? 'error' : 'primary'}>
+                          color={row.isOverdue ? 'error' : 'primary'}
+                          tabularNums>
                           {formatPaiseInr(row.remainingBalancePaise)}
                         </AppText>
                       </View>
@@ -408,7 +409,10 @@ export default function PendingRentReportScreen() {
                           <AppText variant="caption" color="textMuted">
                             Expected Rent
                           </AppText>
-                          <AppText variant="caption" color="textPrimary">
+                          <AppText
+                            variant="caption"
+                            color="textPrimary"
+                            tabularNums>
                             {formatPaiseInr(row.expectedAmountPaise)}
                           </AppText>
                         </View>
@@ -416,7 +420,10 @@ export default function PendingRentReportScreen() {
                           <AppText variant="caption" color="textMuted">
                             Allocated Paid
                           </AppText>
-                          <AppText variant="caption" color="textPrimary">
+                          <AppText
+                            variant="caption"
+                            color="textPrimary"
+                            tabularNums>
                             {formatPaiseInr(row.allocatedPaise)}
                           </AppText>
                         </View>
@@ -461,9 +468,10 @@ const styles = StyleSheet.create({
   },
   itemHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   badgeRow: {
     flexDirection: 'row',
@@ -477,8 +485,9 @@ const styles = StyleSheet.create({
   },
   detailRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
 });

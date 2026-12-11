@@ -19,6 +19,7 @@ export interface IncomingTransferAuthState {
   isLoading: boolean;
   isAuthenticated: boolean;
   userId: string | null;
+  accessToken?: string | null;
 }
 
 export interface IncomingTransferControllerOptions {
@@ -76,6 +77,7 @@ export function createIncomingTransferController(
     isLoading: true,
     isAuthenticated: false,
     userId: null,
+    accessToken: null,
   };
   let lastLoadedUserId: string | null = null;
   let inFlightRefresh: {
@@ -277,10 +279,14 @@ export function createIncomingTransferController(
       return;
     }
 
+    const prevToken = currentAuth.accessToken ?? null;
+    const nextToken = auth.accessToken ?? null;
+
     currentAuth = {
       isLoading: auth.isLoading,
       isAuthenticated: auth.isAuthenticated,
       userId: auth.userId,
+      accessToken: nextToken,
     };
 
     if (auth.isLoading) {
@@ -298,6 +304,11 @@ export function createIncomingTransferController(
       return;
     }
 
+    const tokenRefreshedInErrorState =
+      Boolean(nextToken) &&
+      prevToken !== nextToken &&
+      snapshot.status === 'error';
+
     if (lastLoadedUserId !== trimmedUserId && snapshot.userId !== trimmedUserId) {
       authEpoch += 1;
       requestGeneration += 1;
@@ -312,7 +323,10 @@ export function createIncomingTransferController(
       return;
     }
 
-    if (lastLoadedUserId !== trimmedUserId && !inFlightRefresh) {
+    if (
+      (lastLoadedUserId !== trimmedUserId || tokenRefreshedInErrorState) &&
+      !inFlightRefresh
+    ) {
       void refreshPendingTransfers();
     }
   }

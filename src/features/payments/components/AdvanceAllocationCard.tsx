@@ -17,6 +17,7 @@ import {
   parseRupeesToPaise,
   subtractPaiseNonNegativeSafe,
 } from '@/features/financial';
+import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { formatIsoDateToIndian } from '@/utils/format';
 
@@ -53,6 +54,7 @@ export function AdvanceAllocationCard({
   onAllocatedSuccess,
 }: AdvanceAllocationCardProps) {
   const { colors } = useTheme();
+  const layout = useResponsiveLayout();
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
   const [amountInput, setAmountInput] = useState<string>('');
   const [fieldError, setFieldError] = useState<string | undefined>(undefined);
@@ -206,9 +208,9 @@ export function AdvanceAllocationCard({
           <AppText variant="subheading" color="textPrimary">
             Allocate Unallocated Advance
           </AppText>
-          <AppText variant="caption" color="textSecondary">
+          <AppText variant="caption" color="textSecondary" tabularNums>
             Available advance on this stay:{' '}
-            <AppText variant="label" color="info">
+            <AppText variant="label" color="info" tabularNums>
               {formatPaiseInr(unallocatedPaise)}
             </AppText>
           </AppText>
@@ -351,12 +353,17 @@ export function AdvanceAllocationCard({
                 }
               />
 
-              <View style={styles.actionsRow}>
+              <View
+                style={[
+                  styles.actionsRow,
+                  layout.isSmallPhone && styles.actionsRowStacked,
+                ]}>
                 <AppButton
                   label="Use Max Eligible"
                   size="sm"
                   variant="outline"
                   disabled={busy}
+                  fullWidth={layout.isSmallPhone}
                   onPress={() =>
                     setAmountInput(formatPaiseForInput(maxForSelectedPaise))
                   }
@@ -373,8 +380,9 @@ export function AdvanceAllocationCard({
                   variant="primary"
                   loading={busy}
                   disabled={busy || !amountInput.trim()}
+                  fullWidth={layout.isSmallPhone}
                   onPress={handleReviewConfirm}
-                  style={styles.confirmBtn}
+                  style={!layout.isSmallPhone ? styles.confirmBtn : undefined}
                 />
               </View>
             </View>
@@ -418,12 +426,14 @@ const styles = StyleSheet.create({
   },
   headerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
   flex: {
     flex: 1,
+    minWidth: 160,
   },
   errorBox: {
     flexDirection: 'row',
@@ -451,6 +461,7 @@ const styles = StyleSheet.create({
   },
   periodTop: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.sm,
@@ -460,8 +471,13 @@ const styles = StyleSheet.create({
   },
   actionsRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.sm,
+  },
+  actionsRowStacked: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
   },
   confirmBtn: {
     flex: 1,
