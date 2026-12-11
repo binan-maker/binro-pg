@@ -25,6 +25,8 @@
  * - supabase/migrations/20261209100000_stage_14a_admin_businesses_pending_owners.sql
  * - supabase/migrations/20261209110000_stage_14b_subscriptions_and_payments.sql
  * - supabase/migrations/20261209120000_stage_14c_granular_warden_permissions.sql
+ * - supabase/migrations/20261210120000_stage_16_ownership_transfer.sql
+ * - supabase/migrations/20261210130000_stage_16a1_read_rpcs.sql
  *
  * Security notes:
  * - Unexposed `app_private` tables, triggers, and helpers are intentionally excluded.
@@ -204,6 +206,118 @@ export type PropertyStaffSummaryRpcRow = {
   status: string;
   full_name: string | null;
 };
+
+export type OwnershipTransferStatus =
+  | 'pending_acceptance'
+  | 'accepted'
+  | 'cancelled'
+  | 'expired';
+
+export type PendingOwnershipTransferRpcRow = {
+  transfer_id: string;
+  business_id: string;
+  business_name: string;
+  legal_name: string | null;
+  target_owner_name: string | null;
+  target_owner_phone_e164: string;
+  status: OwnershipTransferStatus;
+  property_count: number;
+  property_names: string[];
+  expires_at: string;
+  created_at: string;
+};
+
+export interface OperatorStatusRpcPayload {
+  is_operator: boolean;
+}
+
+export interface OperatorManagedBusinessCreateRpcPayload {
+  business_id: string;
+  business_name: string;
+  legal_name: string | null;
+  property_id: string;
+  property_name: string;
+  owner_user_id: string;
+  subscription_id: string;
+  subscription_status: 'trial';
+  plan_code: 'trial_14d';
+  trial_ends_at: string;
+  created_at: string;
+}
+
+export interface InitiatedOwnershipTransferRpcPayload {
+  transfer_id: string;
+  business_id: string;
+  business_name: string;
+  from_owner_user_id: string;
+  target_owner_phone_e164: string;
+  target_owner_name: string | null;
+  property_count: number;
+  status: 'pending_acceptance';
+  expires_at: string;
+}
+
+export interface CancelledOwnershipTransferRpcPayload {
+  transfer_id: string;
+  business_id: string;
+  status: 'cancelled';
+  cancelled_at: string;
+}
+
+export interface AcceptedOwnershipTransferRpcPayload {
+  transfer_id: string;
+  business_id: string;
+  business_name: string;
+  previous_owner_user_id: string;
+  owner_user_id: string;
+  property_ids: string[];
+  first_property_id: string;
+  revoked_warden_membership_count: number;
+  status: 'accepted';
+  accepted_at: string;
+}
+
+export type BusinessOwnershipTransferRecoveryRpcPayload =
+  | {
+      has_transfer: false;
+      business_id: string;
+      business_name: string;
+      business_status: BusinessStatus;
+      property_count: number;
+      transfer_id: null;
+      status: null;
+      is_actionable_pending: false;
+      is_expired: false;
+      can_cancel: false;
+      target_owner_phone_e164: null;
+      target_owner_name: null;
+      reason: null;
+      expires_at: null;
+      accepted_at: null;
+      cancelled_at: null;
+      created_at: null;
+      updated_at: null;
+    }
+  | {
+      has_transfer: true;
+      business_id: string;
+      business_name: string;
+      business_status: BusinessStatus;
+      property_count: number;
+      transfer_id: string;
+      status: OwnershipTransferStatus;
+      is_actionable_pending: boolean;
+      is_expired: boolean;
+      can_cancel: boolean;
+      target_owner_phone_e164: string;
+      target_owner_name: string | null;
+      reason: string | null;
+      expires_at: string;
+      accepted_at: string | null;
+      cancelled_at: string | null;
+      created_at: string;
+      updated_at: string;
+    };
 
 export interface Database {
   public: {
@@ -1707,6 +1821,57 @@ export interface Database {
           p_payment_id: string;
           p_new_status: string;
           p_reason: string;
+        };
+        Returns: Json;
+      };
+      create_operator_managed_business: {
+        Args: {
+          p_business_name: string;
+          p_property_name: string;
+          p_address_line: string;
+          p_city: string;
+          p_state: string;
+          p_postal_code: string;
+          p_locality?: string | null;
+          p_legal_name?: string | null;
+          p_operator_full_name?: string | null;
+        };
+        Returns: Json;
+      };
+      initiate_business_ownership_transfer: {
+        Args: {
+          p_business_id: string;
+          p_target_owner_phone: string;
+          p_target_owner_name?: string | null;
+          p_expires_in_days?: number | null;
+        };
+        Returns: Json;
+      };
+      cancel_business_ownership_transfer: {
+        Args: {
+          p_transfer_id: string;
+          p_reason?: string | null;
+        };
+        Returns: Json;
+      };
+      get_my_pending_ownership_transfers: {
+        Args: Record<PropertyKey, never>;
+        Returns: PendingOwnershipTransferRpcRow[];
+      };
+      accept_business_ownership_transfer: {
+        Args: {
+          p_transfer_id: string;
+          p_owner_full_name?: string | null;
+        };
+        Returns: Json;
+      };
+      get_my_operator_status: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      get_my_business_ownership_transfer: {
+        Args: {
+          p_business_id: string;
         };
         Returns: Json;
       };

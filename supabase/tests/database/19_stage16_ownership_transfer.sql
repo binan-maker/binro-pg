@@ -1,1723 +1,160 @@
 -- ============================================================================
--- BinRo PG — Stage 16A: Operator-Managed PG Creation & Secure Ownership Transfer
+-- BinRo PG — Stage 16A pgTAP Tests:
+-- Operator-Managed PG Creation & Secure Business Ownership Transfer
 -- ============================================================================
--- Applies after: 20261210110000_stage_15e_a_admin_tenants_and_import.sql
---
--- Scope:
---   1. Verified authenticated operator authorization helper
---      (`app_private.require_authenticated_platform_admin_operator()`) bound
---      strictly to `auth.uid()`, confirmed OTP Indian mobile phone in
---      `auth.users`, and `app_private.internal_admins` (`role = 'platform_admin'`,
---      `status = 'active'`). Leaves `service_role` portal helpers untouched.
---   2. Private ownership transfer workflow table
---      (`app_private.ownership_transfers`) with at-most-one live pending
---      transfer partial unique index per business, immutable state guards, and
---      transaction-scoped transfer proof (`app_private.ownership_transfer_contexts`).
---   3. Dedicated owner-transfer write-guard triggers on `public.businesses`
---      and `public.properties` blocking direct `owner_user_id` reassignment
---      while preserving Stage 14A `claim_pending_owner_business` behavior.
---   4. Extended `app_private.platform_audit_logs` CHECK constraints supporting
---      PII-free operator-managed business and ownership transfer audit records.
---   5. Five authenticated client RPCs (`SECURITY DEFINER`, `OWNER TO postgres`,
---      `SET search_path = ''`):
---        - `public.create_operator_managed_business(...)`
---        - `public.initiate_business_ownership_transfer(...)`
---        - `public.cancel_business_ownership_transfer(...)`
---        - `public.get_my_pending_ownership_transfers()`
---        - `public.accept_business_ownership_transfer(...)`
---
--- Invariants preserved:
---   - Every operator-managed PG gets its own dedicated `business_id`,
---     `property_id`, `business_properties` link, and `subscriptions` trial row.
---   - Suite 10 (`%invite%` / `%invitation%`), Stage 13C/13D, Stage 14A-G, and
---     Stage 15A/15E-A constraints, ACLs, and data stay intact.
---   - Existing tenants, tenant_stays, rent_agreements, billing periods,
---     payments, allocations, security deposits, and non-owner wardens remain
---     completely intact across ownership transfers.
+-- Covers:
+--   1..7    Metadata, table/column/index/constraint invariants, RLS,
+--           aclexplode() PUBLIC + role ACL checks, Stage 13C role isolation,
+--           and Suite 10 relation/RPC invariants
+--   8..16   Authenticated operator authorization helper enforcement via
+--           create_operator_managed_business (anon, null auth.uid(), forged
+--           metadata non-admin, ordinary owner, support_admin, suspended &
+--           revoked platform_admin, unconfirmed phone, non-Indian phone)
+--  17..21   Operator-managed PG creation (dedicated business/property/trial
+--           subscription, multi-PG isolation without auto-linking to earlier
+--           business, input validation, PII-free platform audit records)
+--  22..29   Ownership transfer initiation & cancellation (wrong operator block,
+--           self-phone/expiry validation, normalized phone + multi-property
+--           count, single-pending-transfer uniqueness, unauthorized cancel
+--           block, authorized cancel & cancelled-acceptance block)
+--  30..40   Recipient discovery & acceptance (recipient-only discovery, hiding
+--           cancelled/expired transfers, wrong-user & expired-transfer &
+--           double-acceptance blocks, atomic business + multi-property owner
+--           switch, subscription preservation, prior recipient warden
+--           membership revocation + audit log, unrelated active warden
+--           preservation, no auto-warden for old owner, financial/stay
+--           continuity, old-owner loss vs new-owner RLS & RPC access)
+--  41..45   Direct owner-write protections (businesses, properties, forged GUC
+--           without context proof, direct ownership_transfer_contexts write),
+--           Stage 14A pending-owner claim compatibility, and PII-free audits
 -- ============================================================================
 
--- ----------------------------------------------------------------------------
--- 1. Authenticated Platform Admin Operator Authorization Helper
--- ----------------------------------------------------------------------------
+BEGIN;
 
-CREATE OR REPLACE FUNCTION app_private.require_authenticated_platform_admin_operator()
-RETURNS app_private.internal_admins
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  v_caller_id uuid;
-  v_auth_phone text;
-  v_phone_confirmed_at timestamptz;
-  v_confirmed_phone text;
-  v_admin app_private.internal_admins%ROWTYPE;
-BEGIN
-  v_caller_id := (SELECT auth.uid());
-  IF v_caller_id IS NULL THEN
-    RAISE EXCEPTION 'Authentication required'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-  SELECT u.phone, u.phone_confirmed_at
-  INTO v_auth_phone, v_phone_confirmed_at
-  FROM auth.users AS u
-  WHERE u.id = v_caller_id;
+SET LOCAL search_path = extensions, public, pg_catalog;
 
-  IF NOT FOUND OR v_phone_confirmed_at IS NULL THEN
-    RAISE EXCEPTION 'Confirmed OTP phone verification is required for operator actions'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  v_confirmed_phone := app_private.normalize_indian_e164_phone(v_auth_phone);
-  IF v_confirmed_phone IS NULL THEN
-    RAISE EXCEPTION 'Verified Indian mobile phone number is required for operator actions'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  SELECT ia.*
-  INTO v_admin
-  FROM app_private.internal_admins AS ia
-  WHERE ia.auth_user_id IS NOT NULL
-    AND ia.auth_user_id = v_caller_id;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Active platform_admin operator authorization is required'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF v_admin.status IS DISTINCT FROM 'active' THEN
-    RAISE EXCEPTION 'Operator internal admin account is not active'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF v_admin.role IS DISTINCT FROM 'platform_admin' THEN
-    RAISE EXCEPTION 'Platform admin role is required for operator actions'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  RETURN v_admin;
-END;
-$$;
-
-ALTER FUNCTION app_private.require_authenticated_platform_admin_operator() OWNER TO postgres;
-REVOKE ALL ON FUNCTION app_private.require_authenticated_platform_admin_operator()
-  FROM PUBLIC, anon, authenticated, service_role;
+SELECT plan(45);
 
 -- ----------------------------------------------------------------------------
--- 2. Private Ownership Transfers Table & Write Guard (app_private)
+-- 1. Metadata, ACLs, Role Isolation & Suite 10 Invariants (1..7)
 -- ----------------------------------------------------------------------------
 
-CREATE TABLE IF NOT EXISTS app_private.ownership_transfers (
-  id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
-  business_id uuid NOT NULL REFERENCES public.businesses(id) ON DELETE RESTRICT,
-  from_owner_user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
-  target_owner_phone_e164 text NOT NULL,
-  target_owner_name text,
-  status text NOT NULL DEFAULT 'pending_acceptance',
-  accepted_by_user_id uuid REFERENCES auth.users(id) ON DELETE RESTRICT,
-  initiated_by_admin_id uuid REFERENCES app_private.internal_admins(id) ON DELETE RESTRICT,
-  cancelled_by_user_id uuid REFERENCES auth.users(id) ON DELETE RESTRICT,
-  reason text,
-  expires_at timestamptz NOT NULL DEFAULT (pg_catalog.now() + interval '14 days'),
-  accepted_at timestamptz,
-  cancelled_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
-  updated_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
-
-  CONSTRAINT ownership_transfers_phone_e164_chk
-    CHECK (target_owner_phone_e164 ~ '^\+91[6-9][0-9]{9}$'),
-  CONSTRAINT ownership_transfers_target_name_chk
-    CHECK (
-      target_owner_name IS NULL
-      OR (
-        pg_catalog.char_length(pg_catalog.btrim(target_owner_name)) > 0
-        AND pg_catalog.char_length(target_owner_name) <= 120
-        AND target_owner_name !~ '[[:cntrl:]]'
-      )
-    ),
-  CONSTRAINT ownership_transfers_reason_chk
-    CHECK (
-      reason IS NULL
-      OR (
-        pg_catalog.char_length(pg_catalog.btrim(reason)) > 0
-        AND pg_catalog.char_length(reason) <= 500
-        AND reason !~ '[[:cntrl:]]'
-      )
-    ),
-  CONSTRAINT ownership_transfers_status_valid_chk
-    CHECK (status IN ('pending_acceptance', 'accepted', 'cancelled', 'expired')),
-  CONSTRAINT ownership_transfers_expires_after_create_chk
-    CHECK (expires_at > created_at),
-  CONSTRAINT ownership_transfers_state_coherent_chk
-    CHECK (
-      (
-        status = 'pending_acceptance'
-        AND accepted_by_user_id IS NULL
-        AND accepted_at IS NULL
-        AND cancelled_by_user_id IS NULL
-        AND cancelled_at IS NULL
-      )
-      OR (
-        status = 'accepted'
-        AND accepted_by_user_id IS NOT NULL
-        AND accepted_by_user_id <> from_owner_user_id
-        AND accepted_at IS NOT NULL
-        AND cancelled_by_user_id IS NULL
-        AND cancelled_at IS NULL
-      )
-      OR (
-        status = 'cancelled'
-        AND cancelled_by_user_id IS NOT NULL
-        AND cancelled_at IS NOT NULL
-        AND accepted_by_user_id IS NULL
-        AND accepted_at IS NULL
-      )
-      OR (
-        status = 'expired'
-        AND accepted_by_user_id IS NULL
-        AND accepted_at IS NULL
-        AND cancelled_by_user_id IS NULL
-        AND cancelled_at IS NULL
-      )
-    )
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS ownership_transfers_one_live_business_uidx
-  ON app_private.ownership_transfers (business_id)
-  WHERE status = 'pending_acceptance';
-
-CREATE INDEX IF NOT EXISTS ownership_transfers_phone_status_idx
-  ON app_private.ownership_transfers (target_owner_phone_e164, status, expires_at DESC, created_at DESC);
-
-CREATE INDEX IF NOT EXISTS ownership_transfers_from_owner_idx
-  ON app_private.ownership_transfers (from_owner_user_id, created_at DESC);
-
-DROP TRIGGER IF EXISTS set_ownership_transfers_updated_at ON app_private.ownership_transfers;
-CREATE TRIGGER set_ownership_transfers_updated_at
-  BEFORE UPDATE ON app_private.ownership_transfers
-  FOR EACH ROW
-  EXECUTE FUNCTION app_private.set_updated_at();
-
-CREATE OR REPLACE FUNCTION app_private.guard_ownership_transfer_write()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY INVOKER
-SET search_path = ''
-AS $$
-BEGIN
-  IF TG_OP = 'DELETE' OR current_user IS DISTINCT FROM 'postgres' THEN
-    RAISE EXCEPTION 'Direct modifications to ownership_transfers are not permitted'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF COALESCE(pg_catalog.current_setting('app_private.ownership_transfer_write_in_progress', true), 'off') <> 'on' THEN
-    RAISE EXCEPTION 'Ownership transfer records must be modified through approved transfer RPCs'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF TG_OP = 'UPDATE' THEN
-    IF OLD.id IS DISTINCT FROM NEW.id
-       OR OLD.business_id IS DISTINCT FROM NEW.business_id
-       OR OLD.from_owner_user_id IS DISTINCT FROM NEW.from_owner_user_id
-       OR OLD.target_owner_phone_e164 IS DISTINCT FROM NEW.target_owner_phone_e164
-       OR OLD.created_at IS DISTINCT FROM NEW.created_at THEN
-      RAISE EXCEPTION 'Ownership transfer identity, business, source owner, target phone, and created_at are immutable'
-        USING ERRCODE = 'check_violation';
-    END IF;
-
-    IF OLD.status IN ('accepted', 'cancelled', 'expired')
-       AND NEW.status IS DISTINCT FROM OLD.status THEN
-      RAISE EXCEPTION 'Ownership transfer in terminal status % cannot transition to %', OLD.status, NEW.status
-        USING ERRCODE = 'check_violation';
-    END IF;
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-ALTER FUNCTION app_private.guard_ownership_transfer_write() OWNER TO postgres;
-REVOKE ALL ON FUNCTION app_private.guard_ownership_transfer_write()
-  FROM PUBLIC, anon, authenticated, service_role;
-
-DROP TRIGGER IF EXISTS guard_ownership_transfer_write_trg ON app_private.ownership_transfers;
-CREATE TRIGGER guard_ownership_transfer_write_trg
-  BEFORE INSERT OR UPDATE OR DELETE ON app_private.ownership_transfers
-  FOR EACH ROW
-  EXECUTE FUNCTION app_private.guard_ownership_transfer_write();
-
-ALTER TABLE app_private.ownership_transfers ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app_private.ownership_transfers
-  FROM PUBLIC, anon, authenticated, service_role;
-
--- ----------------------------------------------------------------------------
--- 3. Transaction-Scoped Ownership Transfer Proof Context (app_private)
--- ----------------------------------------------------------------------------
-
-CREATE TABLE IF NOT EXISTS app_private.ownership_transfer_contexts (
-  transaction_xid xid8 NOT NULL,
-  backend_pid integer NOT NULL,
-  business_id uuid NOT NULL REFERENCES public.businesses(id) ON DELETE RESTRICT,
-  transfer_id uuid NOT NULL REFERENCES app_private.ownership_transfers(id) ON DELETE RESTRICT,
-  from_owner_user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
-  to_owner_user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
-  created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
-
-  PRIMARY KEY (transaction_xid, backend_pid, business_id),
-  CONSTRAINT ownership_transfer_contexts_distinct_owners_chk
-    CHECK (from_owner_user_id <> to_owner_user_id)
-);
-
-CREATE OR REPLACE FUNCTION app_private.guard_ownership_transfer_context()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY INVOKER
-SET search_path = ''
-AS $$
-BEGIN
-  IF current_user IS DISTINCT FROM 'postgres' THEN
-    RAISE EXCEPTION 'Direct modification of ownership_transfer_contexts is not permitted'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF TG_OP = 'DELETE' THEN
-    RETURN OLD;
-  END IF;
-
-  IF COALESCE(pg_catalog.current_setting('app_private.ownership_transfer_write_in_progress', true), 'off') <> 'on' THEN
-    RAISE EXCEPTION 'Ownership transfer context requires an approved transfer RPC'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF NEW.transaction_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id()
-     OR NEW.backend_pid IS DISTINCT FROM pg_catalog.pg_backend_pid() THEN
-    RAISE EXCEPTION 'Ownership transfer context must match current transaction and backend PID'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF NOT EXISTS (
-    SELECT 1
-    FROM app_private.ownership_transfers AS ot
-    WHERE ot.id = NEW.transfer_id
-      AND ot.business_id = NEW.business_id
-      AND ot.from_owner_user_id = NEW.from_owner_user_id
-      AND ot.status = 'pending_acceptance'
-      AND ot.expires_at > pg_catalog.now()
-  ) THEN
-    RAISE EXCEPTION 'Ownership transfer context requires a live pending_acceptance transfer'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-ALTER FUNCTION app_private.guard_ownership_transfer_context() OWNER TO postgres;
-REVOKE ALL ON FUNCTION app_private.guard_ownership_transfer_context()
-  FROM PUBLIC, anon, authenticated, service_role;
-
-DROP TRIGGER IF EXISTS guard_ownership_transfer_context_trg ON app_private.ownership_transfer_contexts;
-CREATE TRIGGER guard_ownership_transfer_context_trg
-  BEFORE INSERT OR UPDATE OR DELETE ON app_private.ownership_transfer_contexts
-  FOR EACH ROW
-  EXECUTE FUNCTION app_private.guard_ownership_transfer_context();
-
-ALTER TABLE app_private.ownership_transfer_contexts ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON TABLE app_private.ownership_transfer_contexts
-  FROM PUBLIC, anon, authenticated, service_role;
-
--- ----------------------------------------------------------------------------
--- 4. Owner-Transfer Guards on public.businesses and public.properties
--- ----------------------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION app_private.guard_business_owner_transfer()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY INVOKER
-SET search_path = ''
-AS $$
-BEGIN
-  IF NEW.owner_user_id IS NOT DISTINCT FROM OLD.owner_user_id THEN
-    RETURN NEW;
-  END IF;
-
-  IF current_user IS DISTINCT FROM 'postgres' THEN
-    RAISE EXCEPTION 'Direct reassignment of business owner_user_id is not permitted'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF NEW.owner_user_id IS NULL THEN
-    RAISE EXCEPTION 'Owned business owner_user_id cannot be cleared'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF OLD.owner_user_id IS NULL THEN
-    -- Preserve Stage 14A claim_pending_owner_business flow cleanly.
-    IF COALESCE(pg_catalog.current_setting('app_private.business_write_in_progress', true), 'off') = 'on'
-       AND COALESCE(pg_catalog.current_setting('app_private.pending_owner_write_in_progress', true), 'off') = 'on'
-       AND EXISTS (
-         SELECT 1
-         FROM public.pending_owner_registrations AS por
-         WHERE por.business_id = OLD.id
-           AND por.status IN ('pending_verification', 'onboarding_sent', 'verified')
-       ) THEN
-      RETURN NEW;
-    END IF;
-
-    RAISE EXCEPTION 'Unowned business may only be claimed through pending owner claim RPC'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF COALESCE(pg_catalog.current_setting('app_private.ownership_transfer_write_in_progress', true), 'off') <> 'on'
-     OR NOT EXISTS (
-       SELECT 1
-       FROM app_private.ownership_transfer_contexts AS ctx
-       WHERE ctx.transaction_xid = pg_catalog.pg_current_xact_id()
-         AND ctx.backend_pid = pg_catalog.pg_backend_pid()
-         AND ctx.business_id = OLD.id
-         AND ctx.from_owner_user_id = OLD.owner_user_id
-         AND ctx.to_owner_user_id = NEW.owner_user_id
-     ) THEN
-    RAISE EXCEPTION 'Business owner_user_id may only change through accept_business_ownership_transfer()'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-ALTER FUNCTION app_private.guard_business_owner_transfer() OWNER TO postgres;
-REVOKE ALL ON FUNCTION app_private.guard_business_owner_transfer()
-  FROM PUBLIC, anon, authenticated, service_role;
-
-DROP TRIGGER IF EXISTS guard_business_owner_transfer_trg ON public.businesses;
-CREATE TRIGGER guard_business_owner_transfer_trg
-  BEFORE UPDATE OF owner_user_id ON public.businesses
-  FOR EACH ROW
-  EXECUTE FUNCTION app_private.guard_business_owner_transfer();
-
-CREATE OR REPLACE FUNCTION app_private.guard_property_owner_transfer()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY INVOKER
-SET search_path = ''
-AS $$
-BEGIN
-  IF NEW.owner_user_id IS NOT DISTINCT FROM OLD.owner_user_id THEN
-    RETURN NEW;
-  END IF;
-
-  IF current_user IS DISTINCT FROM 'postgres' THEN
-    RAISE EXCEPTION 'Direct reassignment of property owner_user_id is not permitted'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF NEW.owner_user_id IS NULL THEN
-    RAISE EXCEPTION 'Property owner_user_id cannot be cleared'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  -- Enforce strict single-role invariant: incoming owner cannot hold live warden membership.
-  IF EXISTS (
-    SELECT 1
-    FROM public.property_members AS pm
-    WHERE pm.property_id = OLD.id
-      AND pm.user_id = NEW.owner_user_id
-      AND pm.status IN ('invited', 'active', 'suspended')
-  ) THEN
-    RAISE EXCEPTION 'Incoming owner cannot hold an active, invited, or suspended warden membership on this property'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF OLD.owner_user_id IS NULL THEN
-    -- Preserve Stage 14A claim_pending_owner_business flow cleanly.
-    IF COALESCE(pg_catalog.current_setting('app_private.business_write_in_progress', true), 'off') = 'on'
-       AND COALESCE(pg_catalog.current_setting('app_private.pending_owner_write_in_progress', true), 'off') = 'on'
-       AND EXISTS (
-         SELECT 1
-         FROM public.business_properties AS bp
-         JOIN public.businesses AS b
-           ON b.id = bp.business_id
-         JOIN public.pending_owner_registrations AS por
-           ON por.business_id = b.id
-         WHERE bp.property_id = OLD.id
-           AND b.owner_user_id = NEW.owner_user_id
-           AND por.status IN ('pending_verification', 'onboarding_sent', 'verified')
-       ) THEN
-      RETURN NEW;
-    END IF;
-
-    RAISE EXCEPTION 'Unowned property may only be claimed through pending owner claim RPC'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF COALESCE(pg_catalog.current_setting('app_private.ownership_transfer_write_in_progress', true), 'off') <> 'on'
-     OR NOT EXISTS (
-       SELECT 1
-       FROM public.business_properties AS bp
-       JOIN app_private.ownership_transfer_contexts AS ctx
-         ON ctx.business_id = bp.business_id
-       WHERE bp.property_id = OLD.id
-         AND ctx.transaction_xid = pg_catalog.pg_current_xact_id()
-         AND ctx.backend_pid = pg_catalog.pg_backend_pid()
-         AND ctx.from_owner_user_id = OLD.owner_user_id
-         AND ctx.to_owner_user_id = NEW.owner_user_id
-     ) THEN
-    RAISE EXCEPTION 'Property owner_user_id may only change through accept_business_ownership_transfer()'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-ALTER FUNCTION app_private.guard_property_owner_transfer() OWNER TO postgres;
-REVOKE ALL ON FUNCTION app_private.guard_property_owner_transfer()
-  FROM PUBLIC, anon, authenticated, service_role;
-
-DROP TRIGGER IF EXISTS guard_property_owner_transfer_trg ON public.properties;
-CREATE TRIGGER guard_property_owner_transfer_trg
-  BEFORE UPDATE OF owner_user_id ON public.properties
-  FOR EACH ROW
-  EXECUTE FUNCTION app_private.guard_property_owner_transfer();
-
--- ----------------------------------------------------------------------------
--- 5. Extend Platform Audit Constraints (Ownership Transfers & Operator PGs)
--- ----------------------------------------------------------------------------
-
-ALTER TABLE app_private.platform_audit_logs
-  DROP CONSTRAINT IF EXISTS platform_audit_entity_type_valid_chk;
-
-ALTER TABLE app_private.platform_audit_logs
-  ADD CONSTRAINT platform_audit_entity_type_valid_chk
-  CHECK (
-    entity_type IN (
-      'business',
-      'property',
-      'pending_owner_registration',
-      'property_member',
-      'property_member_permission',
-      'subscription',
-      'subscription_payment',
-      'tenant',
-      'tenant_stay',
-      'tenant_import_batch',
-      'ownership_transfer'
-    )
-  );
-
-ALTER TABLE app_private.platform_audit_logs
-  DROP CONSTRAINT IF EXISTS platform_audit_action_valid_chk;
-
-ALTER TABLE app_private.platform_audit_logs
-  ADD CONSTRAINT platform_audit_action_valid_chk
-  CHECK (
-    action IN (
-      'business_created',
-      'business_updated',
-      'business_status_changed',
-      'property_created',
-      'property_linked_to_business',
-      'pending_owner_created',
-      'owner_onboarding_sent',
-      'owner_claimed_business',
-      'owner_onboarding_rejected',
-      'owner_onboarding_cancelled',
-      'warden_assigned_by_admin',
-      'warden_permission_changed',
-      'subscription_created',
-      'subscription_status_changed',
-      'subscription_payment_recorded',
-      'subscription_payment_verified',
-      'subscription_payment_rejected',
-      'subscription_payment_reversed',
-      'tenant_created_by_admin',
-      'tenant_stay_created_by_admin',
-      'tenant_bulk_import_committed',
-      'operator_managed_business_created',
-      'ownership_transfer_initiated',
-      'ownership_transfer_cancelled',
-      'ownership_transferred'
-    )
-  );
-
--- ----------------------------------------------------------------------------
--- 6. Authenticated Operator RPC: Dedicated Customer Business + PG Creation
--- ----------------------------------------------------------------------------
-
-CREATE OR REPLACE FUNCTION public.create_operator_managed_business(
-  p_business_name text,
-  p_property_name text,
-  p_address_line text,
-  p_city text,
-  p_state text,
-  p_postal_code text,
-  p_locality text DEFAULT NULL,
-  p_legal_name text DEFAULT NULL,
-  p_operator_full_name text DEFAULT NULL
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  c_ws_trim_pattern CONSTANT text :=
-    '^([[:space:]]|' || pg_catalog.chr(160) || ')+|([[:space:]]|' || pg_catalog.chr(160) || ')+$';
-
-  v_admin app_private.internal_admins%ROWTYPE;
-  v_caller_id uuid;
-  v_confirmed_phone text;
-
-  v_business_name text;
-  v_legal_name text;
-  v_property_name text;
-  v_address_line text;
-  v_locality text;
-  v_city text;
-  v_state text;
-  v_postal_code text;
-  v_operator_full_name text;
-
-  v_now timestamptz := pg_catalog.now();
-  v_business_id uuid;
-  v_property_id uuid;
-  v_trial_plan_id uuid;
-  v_subscription_id uuid;
-  v_trial_ends_at timestamptz := v_now + interval '14 days';
-BEGIN
-  v_admin := app_private.require_authenticated_platform_admin_operator();
-  v_caller_id := v_admin.auth_user_id;
-  v_confirmed_phone := app_private.caller_confirmed_indian_phone_e164();
-
-  IF v_caller_id IS NULL OR v_confirmed_phone IS NULL THEN
-    RAISE EXCEPTION 'Verified platform admin operator session is required'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF p_business_name IS NULL OR p_business_name ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'business_name is required and must not contain control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_business_name := NULLIF(pg_catalog.regexp_replace(p_business_name, c_ws_trim_pattern, '', 'g'), '');
-  IF v_business_name IS NULL OR pg_catalog.char_length(v_business_name) > 140 THEN
-    RAISE EXCEPTION 'business_name must be between 1 and 140 characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_legal_name IS NOT NULL AND p_legal_name ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'legal_name contains disallowed control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_legal_name := NULLIF(pg_catalog.regexp_replace(p_legal_name, c_ws_trim_pattern, '', 'g'), '');
-  IF v_legal_name IS NOT NULL AND pg_catalog.char_length(v_legal_name) > 200 THEN
-    RAISE EXCEPTION 'legal_name must be 200 characters or fewer'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_property_name IS NULL OR p_property_name ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'property_name is required and must not contain control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_property_name := NULLIF(pg_catalog.regexp_replace(p_property_name, c_ws_trim_pattern, '', 'g'), '');
-  IF v_property_name IS NULL OR pg_catalog.char_length(v_property_name) > 120 THEN
-    RAISE EXCEPTION 'property_name must be between 1 and 120 characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_address_line IS NULL OR p_address_line ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'address_line is required and must not contain control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_address_line := NULLIF(pg_catalog.regexp_replace(p_address_line, c_ws_trim_pattern, '', 'g'), '');
-  IF v_address_line IS NULL OR pg_catalog.char_length(v_address_line) > 240 THEN
-    RAISE EXCEPTION 'address_line must be between 1 and 240 characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_locality IS NOT NULL AND p_locality ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'locality contains disallowed control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_locality := NULLIF(pg_catalog.regexp_replace(p_locality, c_ws_trim_pattern, '', 'g'), '');
-  IF v_locality IS NOT NULL AND pg_catalog.char_length(v_locality) > 120 THEN
-    RAISE EXCEPTION 'locality must be 120 characters or fewer'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_city IS NULL OR p_city ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'city is required and must not contain control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_city := NULLIF(pg_catalog.regexp_replace(p_city, c_ws_trim_pattern, '', 'g'), '');
-  IF v_city IS NULL OR pg_catalog.char_length(v_city) > 120 THEN
-    RAISE EXCEPTION 'city must be between 1 and 120 characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_state IS NULL OR p_state ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'state is required and must not contain control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_state := NULLIF(pg_catalog.regexp_replace(p_state, c_ws_trim_pattern, '', 'g'), '');
-  IF v_state IS NULL OR pg_catalog.char_length(v_state) > 120 THEN
-    RAISE EXCEPTION 'state must be between 1 and 120 characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_postal_code IS NOT NULL AND p_postal_code ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'postal_code contains disallowed control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_postal_code := NULLIF(pg_catalog.regexp_replace(p_postal_code, c_ws_trim_pattern, '', 'g'), '');
-  IF v_postal_code IS NULL OR v_postal_code !~ '^[1-9][0-9]{5}$' THEN
-    RAISE EXCEPTION 'postal_code must be a valid 6-digit Indian PIN code'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_operator_full_name IS NOT NULL AND p_operator_full_name ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'operator_full_name contains disallowed control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_operator_full_name := NULLIF(pg_catalog.regexp_replace(p_operator_full_name, c_ws_trim_pattern, '', 'g'), '');
-  IF v_operator_full_name IS NOT NULL AND pg_catalog.char_length(v_operator_full_name) > 120 THEN
-    RAISE EXCEPTION 'operator_full_name must be 120 characters or fewer'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  SELECT sp.id
-  INTO v_trial_plan_id
-  FROM public.subscription_plans AS sp
-  WHERE sp.code = 'trial_14d'
-    AND sp.is_active = true;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Active trial_14d subscription plan is missing'
-      USING ERRCODE = 'internal_error';
-  END IF;
-
-  BEGIN
-    PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'on', true);
-    PERFORM pg_catalog.set_config('app_private.skip_auto_business_link', 'on', true);
-    PERFORM pg_catalog.set_config('app_private.subscription_write_in_progress', 'on', true);
-
-    INSERT INTO public.profiles (id, full_name, phone_e164)
-    VALUES (
-      v_caller_id,
-      COALESCE(v_operator_full_name, NULLIF(pg_catalog.btrim(v_admin.display_name), ''), 'BinRo Operator'),
-      v_confirmed_phone
-    )
-    ON CONFLICT (id) DO UPDATE
-    SET full_name = COALESCE(v_operator_full_name, public.profiles.full_name, EXCLUDED.full_name),
-        phone_e164 = COALESCE(v_confirmed_phone, public.profiles.phone_e164),
-        updated_at = v_now;
-
-    -- Always allocate a brand-new dedicated business_id isolated from any other PG.
-    INSERT INTO public.businesses (
-      name,
-      legal_name,
-      status,
-      owner_user_id,
-      onboarding_status,
-      created_by_admin_id,
-      created_by_user_id,
-      claimed_at
-    )
-    VALUES (
-      v_business_name,
-      v_legal_name,
-      'active',
-      v_caller_id,
-      'accepted',
-      v_admin.id,
-      v_caller_id,
-      v_now
-    )
-    RETURNING id INTO v_business_id;
-
-    INSERT INTO public.properties (
-      owner_user_id,
-      name,
-      address_line,
-      locality,
-      city,
-      state,
-      postal_code,
-      country_code,
-      timezone,
-      currency_code,
-      status
-    )
-    VALUES (
-      v_caller_id,
-      v_property_name,
-      v_address_line,
-      v_locality,
-      v_city,
-      v_state,
-      v_postal_code,
-      'IN',
-      'Asia/Kolkata',
-      'INR',
-      'active'
-    )
-    RETURNING id INTO v_property_id;
-
-    INSERT INTO public.business_properties (property_id, business_id)
-    VALUES (v_property_id, v_business_id);
-
-    INSERT INTO public.subscriptions (
-      business_id,
-      property_id,
-      plan_id,
-      status,
-      start_date,
-      end_date,
-      trial_starts_at,
-      trial_ends_at,
-      is_complimentary_trial,
-      created_by_admin_id
-    )
-    VALUES (
-      v_business_id,
-      NULL,
-      v_trial_plan_id,
-      'trial',
-      CURRENT_DATE,
-      CURRENT_DATE + 14,
-      v_now,
-      v_trial_ends_at,
-      true,
-      v_admin.id
-    )
-    RETURNING id INTO v_subscription_id;
-
-    PERFORM app_private.append_platform_audit_log(
-      'business',
-      v_business_id,
-      v_business_id,
-      v_property_id,
-      'operator_managed_business_created',
-      'internal_admin',
-      v_admin.id,
-      v_caller_id,
-      NULL,
-      pg_catalog.jsonb_build_object(
-        'status', 'active',
-        'onboarding_status', 'accepted',
-        'operator_managed', true
-      ),
-      NULL,
-      pg_catalog.jsonb_build_object(
-        'business_name', v_business_name,
-        'property_name', v_property_name,
-        'subscription_id', v_subscription_id
-      )
-    );
-
-    PERFORM app_private.append_platform_audit_log(
-      'subscription',
-      v_subscription_id,
-      v_business_id,
-      NULL,
-      'subscription_created',
-      'internal_admin',
-      v_admin.id,
-      v_caller_id,
-      NULL,
-      pg_catalog.jsonb_build_object(
-        'status', 'trial',
-        'plan_code', 'trial_14d',
-        'is_complimentary_trial', true
-      ),
-      NULL,
-      '{}'::jsonb
-    );
-
-    PERFORM pg_catalog.set_config('app_private.subscription_write_in_progress', 'off', true);
-    PERFORM pg_catalog.set_config('app_private.skip_auto_business_link', 'off', true);
-    PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'off', true);
-  EXCEPTION
-    WHEN OTHERS THEN
-      PERFORM pg_catalog.set_config('app_private.subscription_write_in_progress', 'off', true);
-      PERFORM pg_catalog.set_config('app_private.skip_auto_business_link', 'off', true);
-      PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'off', true);
-      RAISE;
-  END;
-
-  RETURN pg_catalog.jsonb_build_object(
-    'business_id', v_business_id,
-    'business_name', v_business_name,
-    'legal_name', v_legal_name,
-    'property_id', v_property_id,
-    'property_name', v_property_name,
-    'owner_user_id', v_caller_id,
-    'subscription_id', v_subscription_id,
-    'subscription_status', 'trial',
-    'plan_code', 'trial_14d',
-    'trial_ends_at', v_trial_ends_at,
-    'created_at', v_now
-  );
-END;
-$$;
-
-ALTER FUNCTION public.create_operator_managed_business(text, text, text, text, text, text, text, text, text)
-  OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.create_operator_managed_business(text, text, text, text, text, text, text, text, text)
-  FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.create_operator_managed_business(text, text, text, text, text, text, text, text, text)
-  TO authenticated;
-
--- ----------------------------------------------------------------------------
--- 7. Authenticated Ownership Transfer RPCs
--- ----------------------------------------------------------------------------
-
--- 7a. Initiate ownership transfer from current verified owner to target phone
-CREATE OR REPLACE FUNCTION public.initiate_business_ownership_transfer(
-  p_business_id uuid,
-  p_target_owner_phone text,
-  p_target_owner_name text DEFAULT NULL,
-  p_expires_in_days integer DEFAULT 14
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  c_ws_trim_pattern CONSTANT text :=
-    '^([[:space:]]|' || pg_catalog.chr(160) || ')+|([[:space:]]|' || pg_catalog.chr(160) || ')+$';
-
-  v_caller_id uuid;
-  v_caller_phone text;
-  v_target_phone text;
-  v_target_name text;
-  v_expires_in_days integer;
-  v_now timestamptz := pg_catalog.now();
-  v_expires_at timestamptz;
-
-  v_business public.businesses%ROWTYPE;
-  v_property_ids uuid[];
-  v_existing_transfer app_private.ownership_transfers%ROWTYPE;
-  v_admin_id uuid;
-  v_actor_type text := 'owner';
-  v_transfer_id uuid;
-BEGIN
-  v_caller_id := (SELECT auth.uid());
-  IF v_caller_id IS NULL THEN
-    RAISE EXCEPTION 'Authentication required'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  v_caller_phone := app_private.caller_confirmed_indian_phone_e164();
-  IF v_caller_phone IS NULL THEN
-    RAISE EXCEPTION 'Confirmed OTP Indian phone verification is required to initiate an ownership transfer'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF p_business_id IS NULL THEN
-    RAISE EXCEPTION 'business_id is required'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  v_target_phone := app_private.normalize_indian_e164_phone(p_target_owner_phone);
-  IF v_target_phone IS NULL THEN
-    RAISE EXCEPTION 'Valid Indian mobile phone number is required for target owner'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF v_target_phone = v_caller_phone THEN
-    RAISE EXCEPTION 'Target owner phone cannot match the current owner phone'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_target_owner_name IS NOT NULL AND p_target_owner_name ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'target_owner_name contains disallowed control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_target_name := NULLIF(pg_catalog.regexp_replace(p_target_owner_name, c_ws_trim_pattern, '', 'g'), '');
-  IF v_target_name IS NOT NULL AND pg_catalog.char_length(v_target_name) > 120 THEN
-    RAISE EXCEPTION 'target_owner_name must be 120 characters or fewer'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  v_expires_in_days := COALESCE(p_expires_in_days, 14);
-  IF v_expires_in_days < 1 OR v_expires_in_days > 90 THEN
-    RAISE EXCEPTION 'expires_in_days must be between 1 and 90 days'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_expires_at := v_now + pg_catalog.make_interval(days => v_expires_in_days);
-
-  -- Canonical serialization & lock order: advisory -> businesses -> ownership_transfers -> properties
-  PERFORM pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended(p_business_id::text, 1601)
-  );
-
-  SELECT b.*
-  INTO v_business
-  FROM public.businesses AS b
-  WHERE b.id = p_business_id
-  FOR UPDATE;
-
-  IF NOT FOUND OR v_business.owner_user_id IS DISTINCT FROM v_caller_id THEN
-    RAISE EXCEPTION 'Only the current business owner may initiate an ownership transfer'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF v_business.status IS DISTINCT FROM 'active' THEN
-    RAISE EXCEPTION 'Business must be active to initiate an ownership transfer (current status: %)', v_business.status
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  SELECT ot.*
-  INTO v_existing_transfer
-  FROM app_private.ownership_transfers AS ot
-  WHERE ot.business_id = v_business.id
-    AND ot.status = 'pending_acceptance'
-  FOR UPDATE;
-
-  IF FOUND THEN
-    IF v_existing_transfer.expires_at > v_now THEN
-      RAISE EXCEPTION 'A pending ownership transfer already exists for this business'
-        USING ERRCODE = 'check_violation';
-    END IF;
-  END IF;
-
-  SELECT pg_catalog.array_agg(locked_prop.id ORDER BY locked_prop.id ASC)
-  INTO v_property_ids
-  FROM (
-    SELECT p.id
-    FROM public.properties AS p
-    JOIN public.business_properties AS bp
-      ON bp.property_id = p.id
-    WHERE bp.business_id = v_business.id
-    ORDER BY p.id ASC
-    FOR UPDATE OF p
-  ) AS locked_prop;
-
-  IF COALESCE(pg_catalog.array_length(v_property_ids, 1), 0) = 0 THEN
-    RAISE EXCEPTION 'Business must have at least one linked property to transfer ownership'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.properties AS p
-    WHERE p.id = ANY(v_property_ids)
-      AND p.owner_user_id IS DISTINCT FROM v_caller_id
-  ) THEN
-    RAISE EXCEPTION 'All business properties must belong to the current business owner before transfer'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  SELECT ia.id
-  INTO v_admin_id
-  FROM app_private.internal_admins AS ia
-  WHERE ia.auth_user_id = v_caller_id
-    AND ia.status = 'active'
-    AND ia.role = 'platform_admin';
-
-  IF v_admin_id IS NOT NULL THEN
-    v_actor_type := 'internal_admin';
-  END IF;
-
-  BEGIN
-    PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
-
-    IF v_existing_transfer.id IS NOT NULL AND v_existing_transfer.expires_at <= v_now THEN
-      UPDATE app_private.ownership_transfers
-      SET status = 'expired'
-      WHERE id = v_existing_transfer.id;
-    END IF;
-
-    INSERT INTO app_private.ownership_transfers (
-      business_id,
-      from_owner_user_id,
-      target_owner_phone_e164,
-      target_owner_name,
-      status,
-      initiated_by_admin_id,
-      expires_at
-    )
-    VALUES (
-      v_business.id,
-      v_caller_id,
-      v_target_phone,
-      v_target_name,
-      'pending_acceptance',
-      v_admin_id,
-      v_expires_at
-    )
-    RETURNING id INTO v_transfer_id;
-
-    PERFORM app_private.append_platform_audit_log(
-      'ownership_transfer',
-      v_transfer_id,
-      v_business.id,
-      v_property_ids[1],
-      'ownership_transfer_initiated',
-      v_actor_type,
-      v_admin_id,
-      v_caller_id,
-      NULL,
-      pg_catalog.jsonb_build_object(
-        'status', 'pending_acceptance',
-        'from_owner_user_id', v_caller_id
-      ),
-      NULL,
-      pg_catalog.jsonb_build_object(
-        'property_count', pg_catalog.array_length(v_property_ids, 1),
-        'expires_at', v_expires_at
-      )
-    );
-
-    PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'off', true);
-  EXCEPTION
-    WHEN OTHERS THEN
-      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'off', true);
-      RAISE;
-  END;
-
-  RETURN pg_catalog.jsonb_build_object(
-    'transfer_id', v_transfer_id,
-    'business_id', v_business.id,
-    'business_name', v_business.name,
-    'from_owner_user_id', v_caller_id,
-    'target_owner_phone_e164', v_target_phone,
-    'target_owner_name', v_target_name,
-    'property_count', pg_catalog.array_length(v_property_ids, 1),
-    'status', 'pending_acceptance',
-    'expires_at', v_expires_at
-  );
-END;
-$$;
-
-ALTER FUNCTION public.initiate_business_ownership_transfer(uuid, text, text, integer) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.initiate_business_ownership_transfer(uuid, text, text, integer)
-  FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.initiate_business_ownership_transfer(uuid, text, text, integer)
-  TO authenticated;
-
--- 7b. Cancel a pending ownership transfer (current business owner only)
-CREATE OR REPLACE FUNCTION public.cancel_business_ownership_transfer(
-  p_transfer_id uuid,
-  p_reason text DEFAULT NULL
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  c_ws_trim_pattern CONSTANT text :=
-    '^([[:space:]]|' || pg_catalog.chr(160) || ')+|([[:space:]]|' || pg_catalog.chr(160) || ')+$';
-
-  v_caller_id uuid;
-  v_clean_reason text;
-  v_disc_business_id uuid;
-  v_business public.businesses%ROWTYPE;
-  v_transfer app_private.ownership_transfers%ROWTYPE;
-  v_admin_id uuid;
-  v_actor_type text := 'owner';
-  v_now timestamptz := pg_catalog.now();
-BEGIN
-  v_caller_id := (SELECT auth.uid());
-  IF v_caller_id IS NULL THEN
-    RAISE EXCEPTION 'Authentication required'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF p_transfer_id IS NULL THEN
-    RAISE EXCEPTION 'transfer_id is required'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_reason IS NOT NULL AND p_reason ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'reason contains disallowed control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_clean_reason := NULLIF(pg_catalog.regexp_replace(p_reason, c_ws_trim_pattern, '', 'g'), '');
-  IF v_clean_reason IS NOT NULL AND pg_catalog.char_length(v_clean_reason) > 500 THEN
-    RAISE EXCEPTION 'reason must be 500 characters or fewer'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  SELECT ot.business_id
-  INTO v_disc_business_id
-  FROM app_private.ownership_transfers AS ot
-  WHERE ot.id = p_transfer_id;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Ownership transfer is missing or inaccessible'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  PERFORM pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended(v_disc_business_id::text, 1601)
-  );
-
-  SELECT b.*
-  INTO v_business
-  FROM public.businesses AS b
-  WHERE b.id = v_disc_business_id
-  FOR UPDATE;
-
-  SELECT ot.*
-  INTO v_transfer
-  FROM app_private.ownership_transfers AS ot
-  WHERE ot.id = p_transfer_id
-    AND ot.business_id = v_disc_business_id
-  FOR UPDATE;
-
-  IF NOT FOUND
-     OR v_business.owner_user_id IS DISTINCT FROM v_caller_id
-     OR v_transfer.from_owner_user_id IS DISTINCT FROM v_caller_id THEN
-    RAISE EXCEPTION 'Only the initiating current business owner may cancel this ownership transfer'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF v_transfer.status IS DISTINCT FROM 'pending_acceptance' THEN
-    RAISE EXCEPTION 'Cannot cancel ownership transfer in status %', v_transfer.status
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  SELECT ia.id
-  INTO v_admin_id
-  FROM app_private.internal_admins AS ia
-  WHERE ia.auth_user_id = v_caller_id
-    AND ia.status = 'active'
-    AND ia.role = 'platform_admin';
-
-  IF v_admin_id IS NOT NULL THEN
-    v_actor_type := 'internal_admin';
-  END IF;
-
-  BEGIN
-    PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
-
-    UPDATE app_private.ownership_transfers
-    SET status = 'cancelled',
-        cancelled_by_user_id = v_caller_id,
-        cancelled_at = v_now,
-        reason = v_clean_reason
-    WHERE id = v_transfer.id;
-
-    PERFORM app_private.append_platform_audit_log(
-      'ownership_transfer',
-      v_transfer.id,
-      v_business.id,
-      NULL,
-      'ownership_transfer_cancelled',
-      v_actor_type,
-      v_admin_id,
-      v_caller_id,
-      pg_catalog.jsonb_build_object('status', v_transfer.status),
-      pg_catalog.jsonb_build_object('status', 'cancelled'),
-      v_clean_reason,
-      '{}'::jsonb
-    );
-
-    PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'off', true);
-  EXCEPTION
-    WHEN OTHERS THEN
-      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'off', true);
-      RAISE;
-  END;
-
-  RETURN pg_catalog.jsonb_build_object(
-    'transfer_id', v_transfer.id,
-    'business_id', v_business.id,
-    'status', 'cancelled',
-    'cancelled_at', v_now
-  );
-END;
-$$;
-
-ALTER FUNCTION public.cancel_business_ownership_transfer(uuid, text) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.cancel_business_ownership_transfer(uuid, text)
-  FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.cancel_business_ownership_transfer(uuid, text)
-  TO authenticated;
-
--- 7c. Discover live pending ownership transfers matching caller's OTP-verified phone
-CREATE OR REPLACE FUNCTION public.get_my_pending_ownership_transfers()
-RETURNS TABLE (
-  transfer_id uuid,
-  business_id uuid,
-  business_name text,
-  legal_name text,
-  target_owner_name text,
-  target_owner_phone_e164 text,
-  status text,
-  property_count integer,
-  property_names text[],
-  expires_at timestamptz,
-  created_at timestamptz
-)
-LANGUAGE plpgsql
-STABLE
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  v_caller_id uuid;
-  v_confirmed_phone text;
-BEGIN
-  v_caller_id := (SELECT auth.uid());
-  IF v_caller_id IS NULL THEN
-    RAISE EXCEPTION 'Authentication required'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  v_confirmed_phone := app_private.caller_confirmed_indian_phone_e164();
-  IF v_confirmed_phone IS NULL THEN
-    RETURN;
-  END IF;
-
-  RETURN QUERY
-  SELECT
-    ot.id AS transfer_id,
-    b.id AS business_id,
-    b.name AS business_name,
-    b.legal_name,
-    ot.target_owner_name,
-    ot.target_owner_phone_e164,
-    ot.status,
-    COALESCE(
-      (
-        SELECT pg_catalog.count(*)::integer
-        FROM public.business_properties AS bp
-        WHERE bp.business_id = b.id
-      ),
-      0
-    ) AS property_count,
-    COALESCE(
-      (
-        SELECT pg_catalog.array_agg(p.name ORDER BY p.created_at ASC, p.id ASC)
-        FROM public.business_properties AS bp
-        JOIN public.properties AS p ON p.id = bp.property_id
-        WHERE bp.business_id = b.id
-      ),
-      ARRAY[]::text[]
-    ) AS property_names,
-    ot.expires_at,
-    ot.created_at
-  FROM app_private.ownership_transfers AS ot
-  JOIN public.businesses AS b
-    ON b.id = ot.business_id
-  WHERE ot.target_owner_phone_e164 = v_confirmed_phone
-    AND ot.status = 'pending_acceptance'
-    AND ot.expires_at > pg_catalog.now()
-    AND ot.from_owner_user_id IS DISTINCT FROM v_caller_id
-    AND b.status = 'active'
-  ORDER BY ot.created_at DESC, ot.id DESC;
-END;
-$$;
-
-ALTER FUNCTION public.get_my_pending_ownership_transfers() OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.get_my_pending_ownership_transfers()
-  FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.get_my_pending_ownership_transfers()
-  TO authenticated;
-
--- 7d. Accept ownership transfer atomically (phone-verified recipient only)
-CREATE OR REPLACE FUNCTION public.accept_business_ownership_transfer(
-  p_transfer_id uuid,
-  p_owner_full_name text DEFAULT NULL
-)
-RETURNS jsonb
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-DECLARE
-  c_ws_trim_pattern CONSTANT text :=
-    '^([[:space:]]|' || pg_catalog.chr(160) || ')+|([[:space:]]|' || pg_catalog.chr(160) || ')+$';
-
-  v_caller_id uuid;
-  v_auth_phone text;
-  v_phone_confirmed_at timestamptz;
-  v_verified_phone text;
-  v_profile_phone text;
-  v_clean_full_name text;
-
-  v_disc_business_id uuid;
-  v_business public.businesses%ROWTYPE;
-  v_transfer app_private.ownership_transfers%ROWTYPE;
-  v_property_ids uuid[];
-  v_warden_row RECORD;
-  v_revoked_warden_count integer := 0;
-  v_now timestamptz := pg_catalog.now();
-BEGIN
-  v_caller_id := (SELECT auth.uid());
-  IF v_caller_id IS NULL THEN
-    RAISE EXCEPTION 'Authentication required'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF p_transfer_id IS NULL THEN
-    RAISE EXCEPTION 'transfer_id is required'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF p_owner_full_name IS NOT NULL AND p_owner_full_name ~ '[[:cntrl:]]' THEN
-    RAISE EXCEPTION 'owner_full_name contains disallowed control characters'
-      USING ERRCODE = 'check_violation';
-  END IF;
-  v_clean_full_name := NULLIF(pg_catalog.regexp_replace(p_owner_full_name, c_ws_trim_pattern, '', 'g'), '');
-  IF v_clean_full_name IS NOT NULL AND pg_catalog.char_length(v_clean_full_name) > 120 THEN
-    RAISE EXCEPTION 'owner_full_name must be 120 characters or fewer'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  -- Verify authoritative auth.users phone AND phone_confirmed_at.
-  SELECT u.phone, u.phone_confirmed_at
-  INTO v_auth_phone, v_phone_confirmed_at
-  FROM auth.users AS u
-  WHERE u.id = v_caller_id;
-
-  IF NOT FOUND OR v_phone_confirmed_at IS NULL THEN
-    RAISE EXCEPTION 'Confirmed OTP phone verification is required to accept ownership transfer'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  v_verified_phone := app_private.normalize_indian_e164_phone(v_auth_phone);
-  IF v_verified_phone IS NULL THEN
-    RAISE EXCEPTION 'Verified Indian mobile phone number is required to accept ownership transfer'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  SELECT pf.phone_e164
-  INTO v_profile_phone
-  FROM public.profiles AS pf
-  WHERE pf.id = v_caller_id;
-
-  IF v_profile_phone IS NOT NULL
-     AND app_private.normalize_indian_e164_phone(v_profile_phone) IS DISTINCT FROM v_verified_phone THEN
-    RAISE EXCEPTION 'Profile phone mismatch prevents ownership transfer acceptance'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  SELECT ot.business_id
-  INTO v_disc_business_id
-  FROM app_private.ownership_transfers AS ot
-  WHERE ot.id = p_transfer_id;
-
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Ownership transfer is missing or inaccessible'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  -- Canonical serialization & lock order: advisory -> businesses -> ownership_transfers -> properties -> property_members
-  PERFORM pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtextextended(v_disc_business_id::text, 1601)
-  );
-
-  SELECT b.*
-  INTO v_business
-  FROM public.businesses AS b
-  WHERE b.id = v_disc_business_id
-  FOR UPDATE;
-
-  SELECT ot.*
-  INTO v_transfer
-  FROM app_private.ownership_transfers AS ot
-  WHERE ot.id = p_transfer_id
-    AND ot.business_id = v_disc_business_id
-  FOR UPDATE;
-
-  IF NOT FOUND OR v_transfer.target_owner_phone_e164 IS DISTINCT FROM v_verified_phone THEN
-    RAISE EXCEPTION 'Verified phone number does not match this ownership transfer'
-      USING ERRCODE = 'insufficient_privilege';
-  END IF;
-
-  IF v_transfer.from_owner_user_id = v_caller_id
-     OR v_business.owner_user_id = v_caller_id THEN
-    RAISE EXCEPTION 'Current owner cannot accept an ownership transfer to self'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF v_transfer.status IS DISTINCT FROM 'pending_acceptance' THEN
-    RAISE EXCEPTION 'Ownership transfer in status % cannot be accepted', v_transfer.status
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF v_transfer.expires_at <= v_now THEN
-    RAISE EXCEPTION 'Ownership transfer has expired'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF v_business.status IS DISTINCT FROM 'active' THEN
-    RAISE EXCEPTION 'Target business is not active and cannot be transferred (status: %)', v_business.status
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF v_business.owner_user_id IS DISTINCT FROM v_transfer.from_owner_user_id THEN
-    RAISE EXCEPTION 'Business ownership changed after this transfer was initiated'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  SELECT pg_catalog.array_agg(locked_prop.id ORDER BY locked_prop.id ASC)
-  INTO v_property_ids
-  FROM (
-    SELECT p.id
-    FROM public.properties AS p
-    JOIN public.business_properties AS bp
-      ON bp.property_id = p.id
-    WHERE bp.business_id = v_business.id
-    ORDER BY p.id ASC
-    FOR UPDATE OF p
-  ) AS locked_prop;
-
-  IF COALESCE(pg_catalog.array_length(v_property_ids, 1), 0) = 0 THEN
-    RAISE EXCEPTION 'Target business has no linked properties'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM public.properties AS p
-    WHERE p.id = ANY(v_property_ids)
-      AND p.owner_user_id IS DISTINCT FROM v_transfer.from_owner_user_id
-  ) THEN
-    RAISE EXCEPTION 'Property ownership is inconsistent with business owner'
-      USING ERRCODE = 'check_violation';
-  END IF;
-
-  BEGIN
-    PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'on', true);
-    PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
-
-    -- Record verified transaction-scoped context proof before mutating ownership.
-    INSERT INTO app_private.ownership_transfer_contexts (
-      transaction_xid,
-      backend_pid,
-      business_id,
-      transfer_id,
-      from_owner_user_id,
-      to_owner_user_id
-    )
-    VALUES (
-      pg_catalog.pg_current_xact_id(),
-      pg_catalog.pg_backend_pid(),
-      v_business.id,
-      v_transfer.id,
-      v_transfer.from_owner_user_id,
-      v_caller_id
-    );
-
-    -- Upsert recipient profile with verified phone and owner full name.
-    INSERT INTO public.profiles (id, full_name, phone_e164)
-    VALUES (
-      v_caller_id,
-      COALESCE(v_clean_full_name, v_transfer.target_owner_name),
-      v_verified_phone
-    )
-    ON CONFLICT (id) DO UPDATE
-    SET full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name),
-        phone_e164 = COALESCE(EXCLUDED.phone_e164, public.profiles.phone_e164),
-        updated_at = v_now;
-
-    -- Atomically revoke any pre-existing warden membership held by the new owner
-    -- on any transferred property so dual-role ownership/warden state never exists,
-    -- while leaving all other wardens completely untouched.
-    FOR v_warden_row IN
-      SELECT pm.id, pm.property_id, pm.status
-      FROM public.property_members AS pm
-      WHERE pm.property_id = ANY(v_property_ids)
-        AND pm.user_id = v_caller_id
-        AND pm.status IN ('invited', 'active', 'suspended')
-      ORDER BY pm.id ASC
-      FOR UPDATE OF pm
-    LOOP
-      UPDATE public.property_members
-      SET status = 'revoked'
-      WHERE id = v_warden_row.id
-        AND property_id = v_warden_row.property_id;
-
-      PERFORM app_private.append_property_member_audit_log(
-        v_warden_row.id,
-        v_warden_row.property_id,
-        v_caller_id,
-        'revoked',
-        v_warden_row.status,
-        'revoked',
-        v_caller_id,
-        pg_catalog.jsonb_build_object('source', 'ownership_transfer_acceptance')
-      );
-
-      v_revoked_warden_count := v_revoked_warden_count + 1;
-    END LOOP;
-
-    UPDATE public.businesses
-    SET owner_user_id = v_caller_id,
-        onboarding_status = 'accepted',
-        claimed_at = COALESCE(claimed_at, v_now)
-    WHERE id = v_business.id;
-
-    UPDATE public.properties
-    SET owner_user_id = v_caller_id
-    WHERE id = ANY(v_property_ids);
-
-    UPDATE app_private.ownership_transfers
-    SET status = 'accepted',
-        accepted_by_user_id = v_caller_id,
-        accepted_at = v_now
-    WHERE id = v_transfer.id;
-
-    PERFORM app_private.append_platform_audit_log(
-      'ownership_transfer',
-      v_transfer.id,
-      v_business.id,
-      v_property_ids[1],
-      'ownership_transferred',
-      'owner',
-      NULL,
-      v_caller_id,
-      pg_catalog.jsonb_build_object(
-        'status', v_transfer.status,
-        'owner_user_id', v_transfer.from_owner_user_id
-      ),
-      pg_catalog.jsonb_build_object(
-        'status', 'accepted',
-        'owner_user_id', v_caller_id
-      ),
-      NULL,
-      pg_catalog.jsonb_build_object(
-        'property_count', pg_catalog.array_length(v_property_ids, 1),
-        'revoked_warden_membership_count', v_revoked_warden_count
-      )
-    );
-
-    DELETE FROM app_private.ownership_transfer_contexts
-    WHERE transaction_xid = pg_catalog.pg_current_xact_id()
-      AND backend_pid = pg_catalog.pg_backend_pid()
-      AND business_id = v_business.id;
-
-    PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'off', true);
-    PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'off', true);
-  EXCEPTION
-    WHEN OTHERS THEN
-      DELETE FROM app_private.ownership_transfer_contexts
-      WHERE transaction_xid = pg_catalog.pg_current_xact_id()
-        AND backend_pid = pg_catalog.pg_backend_pid()
-        AND business_id = v_business.id;
-
-      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'off', true);
-      PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'off', true);
-      RAISE;
-  END;
-
-  RETURN pg_catalog.jsonb_build_object(
-    'transfer_id', v_transfer.id,
-    'business_id', v_business.id,
-    'business_name', v_business.name,
-    'previous_owner_user_id', v_transfer.from_owner_user_id,
-    'owner_user_id', v_caller_id,
-    'property_ids', v_property_ids,
-    'first_property_id', v_property_ids[1],
-    'revoked_warden_membership_count', v_revoked_warden_count,
-    'status', 'accepted',
-    'accepted_at', v_now
-  );
-END;
-$$;
-
-ALTER FUNCTION public.accept_business_ownership_transfer(uuid, text) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.accept_business_ownership_transfer(uuid, text)
-  FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.accept_business_ownership_transfer(uuid, text)
-  TO authenticated;
-
--- ----------------------------------------------------------------------------
--- 8. Self-Verification Checks
--- ----------------------------------------------------------------------------
-
-DO $stage_16_verify$
-DECLARE
-  v_fn regprocedure;
-BEGIN
-  -- Suite 10 invariant: zero %invitation%/%invite% tables/views and exact 4 warden invitation RPCs
-  IF EXISTS (
-    SELECT 1
-    FROM pg_catalog.pg_class AS c
-    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public'
-      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-      AND (c.relname ILIKE '%invitation%' OR c.relname ILIKE '%invite%')
-  ) THEN
-    RAISE EXCEPTION 'Stage 16 verification failed: public relation matches %%invite%%/%%invitation%%';
-  END IF;
-
-  IF (
-    SELECT pg_catalog.string_agg(p.proname, ',' ORDER BY p.proname)
-    FROM pg_catalog.pg_proc AS p
-    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public'
-      AND (p.proname ILIKE '%invitation%' OR p.proname ILIKE '%invite%')
-  ) IS DISTINCT FROM 'accept_warden_invitation,create_warden_invitation,list_property_warden_invitations,revoke_warden_invitation' THEN
-    RAISE EXCEPTION 'Stage 16 verification failed: public invitation RPC set altered';
-  END IF;
-
-  -- app_private isolation checks
-  IF EXISTS (
-    SELECT 1
-    FROM pg_catalog.pg_class AS c
-    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'app_private'
-      AND c.relname IN ('ownership_transfers', 'ownership_transfer_contexts')
-      AND EXISTS (
-        SELECT 1
-        FROM pg_catalog.aclexplode(
-          COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))
-        ) AS a
-        WHERE a.grantee = 0::oid
-          AND a.privilege_type = 'SELECT'
-      )
-  )
-     OR pg_catalog.has_table_privilege('anon', 'app_private.ownership_transfers', 'SELECT')
-     OR pg_catalog.has_table_privilege('authenticated', 'app_private.ownership_transfers', 'SELECT')
-     OR pg_catalog.has_table_privilege('service_role', 'app_private.ownership_transfers', 'SELECT')
-     OR pg_catalog.has_table_privilege('anon', 'app_private.ownership_transfer_contexts', 'SELECT')
-     OR pg_catalog.has_table_privilege('authenticated', 'app_private.ownership_transfer_contexts', 'SELECT')
-     OR pg_catalog.has_table_privilege('service_role', 'app_private.ownership_transfer_contexts', 'SELECT') THEN
-    RAISE EXCEPTION 'Stage 16 verification failed: app_private tables must grant zero client/service privileges';
-  END IF;
-
-  IF EXISTS (
-    SELECT 1
-    FROM pg_catalog.pg_proc AS p
-    WHERE p.oid = 'app_private.require_authenticated_platform_admin_operator()'::regprocedure
-      AND EXISTS (
-        SELECT 1
-        FROM pg_catalog.aclexplode(
-          COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
-        ) AS a
-        WHERE a.grantee = 0::oid
-          AND a.privilege_type = 'EXECUTE'
-      )
-  )
-     OR pg_catalog.has_function_privilege('anon', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('authenticated', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('service_role', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE') THEN
-    RAISE EXCEPTION 'Stage 16 verification failed: operator auth helper must grant zero direct EXECUTE privileges';
-  END IF;
-
-  -- Public RPC metadata & ACL verification
-  FOREACH v_fn IN ARRAY ARRAY[
-    'public.create_operator_managed_business(text,text,text,text,text,text,text,text,text)'::regprocedure,
-    'public.initiate_business_ownership_transfer(uuid,text,text,integer)'::regprocedure,
-    'public.cancel_business_ownership_transfer(uuid,text)'::regprocedure,
-    'public.get_my_pending_ownership_transfers()'::regprocedure,
-    'public.accept_business_ownership_transfer(uuid,text)'::regprocedure
-  ] LOOP
-    IF EXISTS (
+-- 1: Private Stage 16 tables exist with RLS enabled, expected columns, unique live index & constraints
+SELECT is(
+  (
+    (
+      SELECT count(*)::int
+      FROM pg_catalog.pg_class AS c
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'app_private'
+        AND c.relname IN ('ownership_transfers', 'ownership_transfer_contexts')
+        AND c.relkind = 'r'
+        AND c.relrowsecurity = true
+    ) = 2
+    AND (
+      SELECT pg_catalog.string_agg(a.attname, ',' ORDER BY a.attnum)
+      FROM pg_catalog.pg_attribute AS a
+      JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'app_private'
+        AND c.relname = 'ownership_transfers'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+    ) = 'id,business_id,from_owner_user_id,target_owner_phone_e164,target_owner_name,status,accepted_by_user_id,initiated_by_admin_id,cancelled_by_user_id,reason,expires_at,accepted_at,cancelled_at,created_at,updated_at'
+    AND (
+      SELECT pg_catalog.string_agg(a.attname, ',' ORDER BY a.attnum)
+      FROM pg_catalog.pg_attribute AS a
+      JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'app_private'
+        AND c.relname = 'ownership_transfer_contexts'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+    ) = 'transaction_xid,backend_pid,business_id,transfer_id,from_owner_user_id,to_owner_user_id,created_at'
+    AND EXISTS (
       SELECT 1
-      FROM pg_catalog.pg_proc AS p
-      WHERE p.oid = v_fn::oid
+      FROM pg_catalog.pg_indexes AS idx
+      WHERE idx.schemaname = 'app_private'
+        AND idx.tablename = 'ownership_transfers'
+        AND idx.indexname = 'ownership_transfers_one_live_business_uidx'
+    )
+    AND (
+      SELECT count(*)::int
+      FROM pg_catalog.pg_constraint AS con
+      JOIN pg_catalog.pg_class AS c ON c.oid = con.conrelid
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'app_private'
+        AND c.relname IN ('ownership_transfers', 'ownership_transfer_contexts')
+        AND con.conname IN (
+          'ownership_transfers_phone_e164_chk',
+          'ownership_transfers_status_valid_chk',
+          'ownership_transfers_expires_after_create_chk',
+          'ownership_transfers_state_coherent_chk',
+          'ownership_transfer_contexts_distinct_owners_chk'
+        )
+    ) = 5
+  ),
+  true,
+  'Stage 16 private tables exist with RLS, expected columns, partial unique index, and CHECK constraints'
+);
+
+-- 2: Private Stage 16 tables grant zero privileges to PUBLIC (via aclexplode), anon, authenticated, or service_role
+SELECT is(
+  (
+    EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_class AS c
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'app_private'
+        AND c.relname IN ('ownership_transfers', 'ownership_transfer_contexts')
         AND EXISTS (
+          SELECT 1
+          FROM pg_catalog.aclexplode(
+            COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))
+          ) AS a
+          WHERE a.grantee = 0::oid
+            AND a.privilege_type = 'SELECT'
+        )
+    )
+    OR pg_catalog.has_table_privilege('anon', 'app_private.ownership_transfers', 'SELECT')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.ownership_transfers', 'SELECT')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.ownership_transfers', 'SELECT')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.ownership_transfers', 'INSERT')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.ownership_transfers', 'INSERT')
+    OR pg_catalog.has_table_privilege('anon', 'app_private.ownership_transfer_contexts', 'SELECT')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.ownership_transfer_contexts', 'SELECT')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.ownership_transfer_contexts', 'SELECT')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.ownership_transfer_contexts', 'INSERT')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.ownership_transfer_contexts', 'INSERT')
+  ),
+  false,
+  'app_private.ownership_transfers and ownership_transfer_contexts grant zero access to PUBLIC, anon, authenticated, or service_role'
+);
+
+-- 3: Operator authorization helper & Stage 16 guards have postgres owner, empty search_path, and zero client/service EXECUTE
+SELECT is(
+  (
+    (
+      SELECT count(*)::int
+      FROM pg_catalog.pg_proc AS p
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'app_private'
+        AND p.proname IN (
+          'require_authenticated_platform_admin_operator',
+          'guard_ownership_transfer_write',
+          'guard_ownership_transfer_context',
+          'guard_business_owner_transfer',
+          'guard_property_owner_transfer'
+        )
+        AND p.proowner::regrole::text = 'postgres'
+        AND EXISTS (
+          SELECT 1
+          FROM pg_catalog.unnest(p.proconfig) AS cfg
+          WHERE cfg IN ('search_path=""', 'search_path=')
+        )
+        AND NOT EXISTS (
           SELECT 1
           FROM pg_catalog.aclexplode(
             COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
@@ -1725,17 +162,1186 @@ BEGIN
           WHERE a.grantee = 0::oid
             AND a.privilege_type = 'EXECUTE'
         )
+    ) = 5
+    AND (
+      SELECT p.prosecdef AND p.provolatile = 's'
+      FROM pg_catalog.pg_proc AS p
+      WHERE p.oid = 'app_private.require_authenticated_platform_admin_operator()'::regprocedure
     )
-       OR pg_catalog.has_function_privilege('anon', v_fn, 'EXECUTE')
-       OR NOT pg_catalog.has_function_privilege('authenticated', v_fn, 'EXECUTE') THEN
-      RAISE EXCEPTION 'Stage 16 verification failed: invalid EXECUTE ACL on %', v_fn;
-    END IF;
-  END LOOP;
+    AND NOT pg_catalog.has_function_privilege('anon', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE')
+    AND NOT pg_catalog.has_function_privilege('authenticated', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE')
+    AND NOT pg_catalog.has_function_privilege('service_role', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE')
+  ),
+  true,
+  'Operator helper and Stage 16 guard functions are owned by postgres with empty search_path and deny PUBLIC/anon/authenticated/service_role EXECUTE'
+);
 
-  -- Stage 13C execution roles must remain isolated from Stage 16 objects
-  IF pg_catalog.has_table_privilege('binro_agreement_writer', 'app_private.ownership_transfers', 'SELECT')
-     OR pg_catalog.has_table_privilege('binro_stay_close_sync', 'app_private.ownership_transfers', 'SELECT') THEN
-    RAISE EXCEPTION 'Stage 16 verification failed: Stage 13C execution roles must hold zero privileges on Stage 16 tables';
-  END IF;
+-- 4: All 5 Stage 16 public RPCs are SECURITY DEFINER, owned by postgres, empty search_path, and authenticated-only EXECUTE
+SELECT is(
+  (
+    SELECT count(*)::int
+    FROM pg_catalog.pg_proc AS p
+    WHERE p.oid = ANY (
+      ARRAY[
+        'public.create_operator_managed_business(text,text,text,text,text,text,text,text,text)'::regprocedure,
+        'public.initiate_business_ownership_transfer(uuid,text,text,integer)'::regprocedure,
+        'public.cancel_business_ownership_transfer(uuid,text)'::regprocedure,
+        'public.get_my_pending_ownership_transfers()'::regprocedure,
+        'public.accept_business_ownership_transfer(uuid,text)'::regprocedure
+      ]::oid[]
+    )
+    AND p.prosecdef = true
+    AND p.proowner::regrole::text = 'postgres'
+    AND EXISTS (
+      SELECT 1
+      FROM pg_catalog.unnest(p.proconfig) AS cfg
+      WHERE cfg IN ('search_path=""', 'search_path=')
+    )
+    AND NOT EXISTS (
+      SELECT 1
+      FROM pg_catalog.aclexplode(
+        COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
+      ) AS a
+      WHERE a.grantee = 0::oid
+        AND a.privilege_type = 'EXECUTE'
+    )
+    AND NOT pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE')
+    AND pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+  ),
+  5,
+  'All 5 Stage 16 public RPCs are SECURITY DEFINER, owned by postgres, empty search_path, and grant EXECUTE to authenticated only'
+);
+
+-- 5: Stage 13C execution roles remain isolated from Stage 16 tables and RPCs
+SELECT is(
+  (
+    pg_catalog.has_table_privilege('binro_agreement_writer', 'app_private.ownership_transfers', 'SELECT')
+    OR pg_catalog.has_table_privilege('binro_agreement_writer', 'app_private.ownership_transfer_contexts', 'SELECT')
+    OR pg_catalog.has_table_privilege('binro_stay_close_sync', 'app_private.ownership_transfers', 'SELECT')
+    OR pg_catalog.has_table_privilege('binro_stay_close_sync', 'app_private.ownership_transfer_contexts', 'SELECT')
+    OR pg_catalog.has_function_privilege('binro_agreement_writer', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('binro_stay_close_sync', 'app_private.require_authenticated_platform_admin_operator()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('binro_agreement_writer', 'public.create_operator_managed_business(text,text,text,text,text,text,text,text,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('binro_stay_close_sync', 'public.accept_business_ownership_transfer(uuid,text)', 'EXECUTE')
+  ),
+  false,
+  'Stage 13C execution roles hold zero privileges on Stage 16 private tables, operator helper, and public RPCs'
+);
+
+-- 6: Suite 10 relation invariant (restricted to actual relation types, ignoring property_members_invited_by_idx)
+SELECT is(
+  (
+    SELECT count(*)::int
+    FROM pg_catalog.pg_class AS c
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+      AND (c.relname ILIKE '%invitation%' OR c.relname ILIKE '%invite%')
+  ),
+  0,
+  'Suite 10 invariant: zero public relations (r/p/v/m/f) match %invitation% or %invite%'
+);
+
+-- 7: Suite 10 RPC-name invariant preserves exact 4 warden invitation RPCs
+SELECT is(
+  (
+    SELECT pg_catalog.string_agg(p.proname, ',' ORDER BY p.proname)
+    FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND (p.proname ILIKE '%invitation%' OR p.proname ILIKE '%invite%')
+  ),
+  'accept_warden_invitation,create_warden_invitation,list_property_warden_invitations,revoke_warden_invitation',
+  'Suite 10 invariant: public invitation RPC set remains exactly the four warden invitation RPCs'
+);
+
+-- ----------------------------------------------------------------------------
+-- Seed Stage 16 Fixtures (Isolated f601* / f600* UUIDs & +9198666* phones)
+-- ----------------------------------------------------------------------------
+-- Auth users:
+--   f601...-0001 : Operator 1 (active platform_admin, confirmed +919866600001)
+--   f601...-0002 : Operator 2 (active platform_admin, confirmed +919866600002)
+--   f601...-0003 : Support Admin (active support_admin, confirmed +919866600003)
+--   f601...-0004 : Suspended platform_admin (confirmed +919866600004)
+--   f601...-0005 : Revoked platform_admin (confirmed +919866600005)
+--   f601...-0006 : Forged-metadata non-admin (confirmed +919866600006)
+--   f601...-0007 : Active platform_admin with UNCONFIRMED phone (+919866600007)
+--   f601...-0008 : Active platform_admin with non-Indian phone (+14155550108)
+--   f601...-0009 : Target recipient owner (confirmed +919866600009)
+--   f601...-0010 : Unrelated verified user (confirmed +919866600010)
+--   f601...-0011 : Unrelated active warden on transferred PG (confirmed +919866600011)
+--   f601...-0012 : Pending-owner claim user for Stage 14A test (confirmed +919866600012)
+--   f601...-0013 : Ordinary PG owner (non-admin, confirmed +919866600013)
+
+INSERT INTO auth.users (
+  id, aud, role, email, phone, phone_confirmed_at,
+  raw_user_meta_data, raw_app_meta_data, created_at, updated_at
+)
+VALUES
+  ('f6010000-0000-0000-0000-000000000001', 'authenticated', 'authenticated', 's16.op1@example.test', '+919866600001', now(), '{"full_name":"Operator One S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000002', 'authenticated', 'authenticated', 's16.op2@example.test', '+919866600002', now(), '{"full_name":"Operator Two S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000003', 'authenticated', 'authenticated', 's16.support@example.test', '+919866600003', now(), '{"full_name":"Support Admin S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000004', 'authenticated', 'authenticated', 's16.susp@example.test', '+919866600004', now(), '{"full_name":"Suspended Admin S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000005', 'authenticated', 'authenticated', 's16.revoked@example.test', '+919866600005', now(), '{"full_name":"Revoked Admin S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000006', 'authenticated', 'authenticated', 's16.forged@example.test', '+919866600006', now(), '{"role":"platform_admin","is_admin":true}'::jsonb, '{"role":"platform_admin","is_admin":true}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000007', 'authenticated', 'authenticated', 's16.unconf@example.test', '+919866600007', NULL, '{"full_name":"Unconfirmed Operator S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000008', 'authenticated', 'authenticated', 's16.nonin@example.test', '+14155550108', now(), '{"full_name":"Foreign Phone Operator S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000009', 'authenticated', 'authenticated', 's16.target@example.test', '+919866600009', now(), '{"full_name":"Aarav Target S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000010', 'authenticated', 'authenticated', 's16.other@example.test', '+919866600010', now(), '{"full_name":"Other User S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000011', 'authenticated', 'authenticated', 's16.warden@example.test', '+919866600011', now(), '{"full_name":"Unrelated Warden S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000012', 'authenticated', 'authenticated', 's16.claim@example.test', '+919866600012', now(), '{"full_name":"Pending Claim Owner S16"}'::jsonb, '{}'::jsonb, now(), now()),
+  ('f6010000-0000-0000-0000-000000000013', 'authenticated', 'authenticated', 's16.owner@example.test', '+919866600013', now(), '{"full_name":"Ordinary Owner S16"}'::jsonb, '{}'::jsonb, now(), now());
+
+INSERT INTO app_private.internal_admins (id, auth_user_id, admin_identifier, display_name, role, status)
+VALUES
+  ('f6000000-0000-0000-0000-000000000001', 'f6010000-0000-0000-0000-000000000001', 's16-op1', 'Stage 16 Operator 1', 'platform_admin', 'active'),
+  ('f6000000-0000-0000-0000-000000000002', 'f6010000-0000-0000-0000-000000000002', 's16-op2', 'Stage 16 Operator 2', 'platform_admin', 'active'),
+  ('f6000000-0000-0000-0000-000000000003', 'f6010000-0000-0000-0000-000000000003', 's16-support', 'Stage 16 Support Admin', 'support_admin', 'active'),
+  ('f6000000-0000-0000-0000-000000000004', 'f6010000-0000-0000-0000-000000000004', 's16-susp', 'Stage 16 Suspended Admin', 'platform_admin', 'suspended'),
+  ('f6000000-0000-0000-0000-000000000005', 'f6010000-0000-0000-0000-000000000005', 's16-revoked', 'Stage 16 Revoked Admin', 'platform_admin', 'revoked'),
+  ('f6000000-0000-0000-0000-000000000007', 'f6010000-0000-0000-0000-000000000007', 's16-unconf', 'Stage 16 Unconfirmed Admin', 'platform_admin', 'active'),
+  ('f6000000-0000-0000-0000-000000000008', 'f6010000-0000-0000-0000-000000000008', 's16-nonin', 'Stage 16 Foreign Phone Admin', 'platform_admin', 'active'),
+  ('f6000000-0000-0000-0000-000000000009', NULL, 's16-unlinked', 'Stage 16 Unlinked Admin', 'platform_admin', 'active');
+
+-- Seed an ordinary PG owned by f601...-0013 (non-admin owner)
+INSERT INTO public.properties (owner_user_id, name, address_line, city, state, postal_code, status)
+VALUES ('f6010000-0000-0000-0000-000000000013', 'Ordinary Owner Hostel', '12 MG Road', 'Bengaluru', 'Karnataka', '560001', 'active');
+
+-- ----------------------------------------------------------------------------
+-- 2. Operator Authorization Enforcement (8..16)
+-- ----------------------------------------------------------------------------
+
+-- 8: anon caller rejected
+SET LOCAL ROLE anon;
+SET LOCAL "request.jwt.claims" = '{"role":"anon"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Anon Biz', 'Anon PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  NULL,
+  'anon role is rejected on create_operator_managed_business (42501)'
+);
+
+-- 9: authenticated caller with NULL auth.uid() rejected
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'NoUid Biz', 'NoUid PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Authentication required',
+  'Authenticated session without auth.uid() is rejected on create_operator_managed_business'
+);
+
+-- 10: Non-admin with forged user_metadata/app_metadata (and forged JWT role claim) rejected
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000006","role":"authenticated","user_metadata":{"role":"platform_admin"},"app_metadata":{"role":"platform_admin"}}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Forged Biz', 'Forged PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Active platform_admin operator authorization is required',
+  'Authenticated non-admin with forged platform_admin metadata cannot call create_operator_managed_business'
+);
+
+-- 11: Ordinary PG owner (non-admin) rejected
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000013","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Ordinary Owner Biz', 'Ordinary PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Active platform_admin operator authorization is required',
+  'Ordinary PG owner without platform_admin linkage cannot use operator PG creation path'
+);
+
+-- 12: support_admin rejected
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000003","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Support Biz', 'Support PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Platform admin role is required for operator actions',
+  'Active support_admin is rejected on create_operator_managed_business'
+);
+
+-- 13: suspended platform_admin rejected
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Susp Biz', 'Susp PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Operator internal admin account is not active',
+  'Suspended platform_admin is rejected on create_operator_managed_business'
+);
+
+-- 14: revoked platform_admin rejected
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000005","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Revoked Biz', 'Revoked PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Operator internal admin account is not active',
+  'Revoked platform_admin is rejected on create_operator_managed_business'
+);
+
+-- 15: active platform_admin with unconfirmed phone rejected
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000007","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Unconf Biz', 'Unconf PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Confirmed OTP phone verification is required for operator actions',
+  'Active platform_admin without confirmed OTP phone is rejected'
+);
+
+-- 16: active platform_admin with non-Indian phone rejected
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000008","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Foreign Biz', 'Foreign PG', '1 Street', 'Bengaluru', 'Karnataka', '560001'
+    )$$,
+  '42501',
+  'Verified Indian mobile phone number is required for operator actions',
+  'Active platform_admin with non-Indian mobile phone is rejected'
+);
+
+-- ----------------------------------------------------------------------------
+-- 3. Operator-Managed PG Creation & Multi-PG Isolation (17..21)
+-- ----------------------------------------------------------------------------
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+-- 17: Eligible operator creates PG Alpha
+SELECT lives_ok(
+  $$
+    DO $create_alpha$
+    DECLARE
+      v_res jsonb;
+    BEGIN
+      v_res := public.create_operator_managed_business(
+        'Alpha Managed Living',
+        'Alpha Sunrise PG',
+        '42 Indiranagar 100ft Rd',
+        'Bengaluru',
+        'Karnataka',
+        '560038',
+        'Indiranagar',
+        'Alpha Managed Living Pvt Ltd',
+        'Operator One Verified'
+      );
+      PERFORM pg_catalog.set_config('binro_test.s16_alpha_res', v_res::text, true);
+      PERFORM pg_catalog.set_config('binro_test.s16_b_alpha', v_res ->> 'business_id', true);
+      PERFORM pg_catalog.set_config('binro_test.s16_p_alpha_1', v_res ->> 'property_id', true);
+      PERFORM pg_catalog.set_config('binro_test.s16_s_alpha', v_res ->> 'subscription_id', true);
+    END
+    $create_alpha$;
+  $$,
+  'Eligible active linked platform_admin with confirmed Indian phone creates PG Alpha via create_operator_managed_business'
+);
+
+-- 18: PG Alpha provisions dedicated business, property, business_properties link & trial subscription
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  (
+    SELECT
+      b.status || '|' ||
+      b.onboarding_status || '|' ||
+      b.owner_user_id::text || '|' ||
+      b.created_by_admin_id::text || '|' ||
+      b.created_by_user_id::text || '|' ||
+      p.owner_user_id::text || '|' ||
+      p.status || '|' ||
+      s.status || '|' ||
+      s.is_complimentary_trial::text || '|' ||
+      sp.code || '|' ||
+      (pg_catalog.current_setting('binro_test.s16_alpha_res', true)::jsonb ->> 'plan_code')
+    FROM public.businesses AS b
+    JOIN public.business_properties AS bp ON bp.business_id = b.id
+    JOIN public.properties AS p ON p.id = bp.property_id
+    JOIN public.subscriptions AS s ON s.business_id = b.id
+    JOIN public.subscription_plans AS sp ON sp.id = s.plan_id
+    WHERE b.id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid
+  ),
+  'active|accepted|f6010000-0000-0000-0000-000000000001|f6000000-0000-0000-0000-000000000001|f6010000-0000-0000-0000-000000000001|f6010000-0000-0000-0000-000000000001|active|trial|true|trial_14d|trial_14d',
+  'Operator-managed PG Alpha creates dedicated business, property, business_properties link, and 14-day trial subscription'
+);
+
+-- 19: Second PG creation (Beta) by the same operator allocates isolated business/property/subscription (no auto-link to Alpha)
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+DO $create_beta$
+DECLARE
+  v_res jsonb;
+BEGIN
+  v_res := public.create_operator_managed_business(
+    'Beta Managed Living',
+    'Beta Koramangala PG',
+    '77 Koramangala 4th Block',
+    'Bengaluru',
+    'Karnataka',
+    '560034'
+  );
+  PERFORM pg_catalog.set_config('binro_test.s16_b_beta', v_res ->> 'business_id', true);
+  PERFORM pg_catalog.set_config('binro_test.s16_p_beta_1', v_res ->> 'property_id', true);
+  PERFORM pg_catalog.set_config('binro_test.s16_s_beta', v_res ->> 'subscription_id', true);
 END
-$stage_16_verify$;
+$create_beta$;
+
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  (
+    (pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid <> pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid)::text || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_p_alpha_1', true)::uuid <> pg_catalog.current_setting('binro_test.s16_p_beta_1', true)::uuid)::text || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_s_alpha', true)::uuid <> pg_catalog.current_setting('binro_test.s16_s_beta', true)::uuid)::text || '|' ||
+    (SELECT count(*)::int FROM public.business_properties WHERE business_id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid)::text || '|' ||
+    (SELECT count(*)::int FROM public.business_properties WHERE business_id = pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid)::text
+  ),
+  'true|true|true|1|1',
+  'Second operator-managed PG creation allocates isolated business, property, and subscription without linking to Alpha'
+);
+
+-- 20: Invalid Indian PIN code rejected on create_operator_managed_business (23514)
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.create_operator_managed_business(
+      'Bad Pin Biz', 'Bad Pin PG', '1 Street', 'Bengaluru', 'Karnataka', '000001'
+    )$$,
+  '23514',
+  'postal_code must be a valid 6-digit Indian PIN code',
+  'create_operator_managed_business rejects invalid 6-digit Indian PIN code'
+);
+
+-- 21: Operator creation writes PII-free operator_managed_business_created & subscription_created audit records
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  (
+    (
+      SELECT count(*)::int
+      FROM app_private.platform_audit_logs AS l
+      WHERE l.business_id IN (
+        pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+        pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid
+      )
+      AND l.action = 'operator_managed_business_created'
+      AND l.actor_type = 'internal_admin'
+      AND l.actor_admin_id = 'f6000000-0000-0000-0000-000000000001'
+      AND l.actor_user_id = 'f6010000-0000-0000-0000-000000000001'
+    )::text || '|' ||
+    (
+      SELECT count(*)::int
+      FROM app_private.platform_audit_logs AS l
+      WHERE l.business_id IN (
+        pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+        pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid
+      )
+      AND l.action = 'subscription_created'
+      AND l.actor_type = 'internal_admin'
+    )::text || '|' ||
+    (
+      SELECT count(*)::int
+      FROM app_private.platform_audit_logs AS l
+      WHERE l.business_id IN (
+        pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+        pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid
+      )
+      AND (
+        COALESCE(l.new_state::text, '') ~ '9866600'
+        OR COALESCE(l.metadata::text, '') ~ '9866600'
+      )
+    )::text
+  ),
+  '2|2|0',
+  'Operator-managed PG creation records operator_managed_business_created and subscription_created audits without phone PII'
+);
+
+-- ----------------------------------------------------------------------------
+-- Seed Multi-Property, Warden & Full Financial Fixtures on Business Alpha
+-- ----------------------------------------------------------------------------
+
+-- Add second property P_alpha_2 to Business Alpha via Stage 14A admin_add_property_to_business
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+DO $seed_alpha_prop2$
+DECLARE
+  v_res jsonb;
+BEGIN
+  v_res := public.admin_add_property_to_business(
+    'f6000000-0000-0000-0000-000000000001',
+    pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+    'Alpha Annex PG',
+    '43 Indiranagar 100ft Rd',
+    'Bengaluru',
+    'Karnataka',
+    '560038'
+  );
+  PERFORM pg_catalog.set_config('binro_test.s16_p_alpha_2', v_res ->> 'property_id', true);
+END
+$seed_alpha_prop2$;
+
+-- Seed wardens & structure on P_alpha_1 + warden membership for recipient on P_alpha_2
+RESET ROLE;
+RESET "request.jwt.claims";
+
+DO $seed_alpha_structure_and_wardens$
+DECLARE
+  v_op1 uuid := 'f6010000-0000-0000-0000-000000000001';
+  v_target uuid := 'f6010000-0000-0000-0000-000000000009';
+  v_warden uuid := 'f6010000-0000-0000-0000-000000000011';
+  v_p1 uuid := pg_catalog.current_setting('binro_test.s16_p_alpha_1', true)::uuid;
+  v_p2 uuid := pg_catalog.current_setting('binro_test.s16_p_alpha_2', true)::uuid;
+  v_pm_target_1 uuid;
+  v_pm_target_2 uuid;
+  v_pm_warden uuid;
+  v_bldg uuid;
+  v_flr uuid;
+  v_rm uuid;
+  v_bed uuid;
+BEGIN
+  -- Target recipient pre-existing warden memberships across both properties (active on P1, invited on P2)
+  INSERT INTO public.property_members (property_id, user_id, role, status, invited_by)
+  VALUES (v_p1, v_target, 'warden', 'active', v_op1)
+  RETURNING id INTO v_pm_target_1;
+
+  INSERT INTO public.property_members (property_id, user_id, role, status, invited_by)
+  VALUES (v_p2, v_target, 'warden', 'invited', v_op1)
+  RETURNING id INTO v_pm_target_2;
+
+  -- Unrelated active warden on P1
+  INSERT INTO public.property_members (property_id, user_id, role, status, invited_by)
+  VALUES (v_p1, v_warden, 'warden', 'active', v_op1)
+  RETURNING id INTO v_pm_warden;
+
+  -- Structure on P1
+  INSERT INTO public.buildings (property_id, name, created_by)
+  VALUES (v_p1, 'Alpha Tower', v_op1)
+  RETURNING id INTO v_bldg;
+
+  INSERT INTO public.floors (property_id, building_id, floor_label, sort_order, created_by)
+  VALUES (v_p1, v_bldg, 'First', 1, v_op1)
+  RETURNING id INTO v_flr;
+
+  INSERT INTO public.rooms (property_id, floor_id, room_label, created_by)
+  VALUES (v_p1, v_flr, '101', v_op1)
+  RETURNING id INTO v_rm;
+
+  INSERT INTO public.beds (property_id, room_id, bed_label, created_by)
+  VALUES (v_p1, v_rm, '101-A', v_op1)
+  RETURNING id INTO v_bed;
+
+  PERFORM pg_catalog.set_config('binro_test.s16_pm_target_1', v_pm_target_1::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_pm_target_2', v_pm_target_2::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_pm_warden', v_pm_warden::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_alpha_bed', v_bed::text, true);
+END
+$seed_alpha_structure_and_wardens$;
+
+-- Seed tenant, stay, agreement, billing period, payment, allocation & security deposit as Operator 1
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+DO $seed_alpha_financials$
+DECLARE
+  v_op1 uuid := 'f6010000-0000-0000-0000-000000000001';
+  v_p1 uuid := pg_catalog.current_setting('binro_test.s16_p_alpha_1', true)::uuid;
+  v_bed uuid := pg_catalog.current_setting('binro_test.s16_alpha_bed', true)::uuid;
+  v_start_date date := pg_catalog.date_trunc('month', CURRENT_DATE - 40)::date;
+  v_through_date date := (pg_catalog.date_trunc('month', CURRENT_DATE - 40) + interval '1 month')::date;
+  v_tenant_id uuid;
+  v_stay_id uuid;
+  v_agmt_id uuid;
+  v_bp_id uuid;
+  v_pay_id uuid;
+  v_alloc_id uuid;
+  v_dep_id uuid;
+BEGIN
+  INSERT INTO public.tenants (property_id, full_name, phone_e164, status, created_by)
+  VALUES (v_p1, 'Resident Continuity S16', '+919866600199', 'active', v_op1)
+  RETURNING id INTO v_tenant_id;
+
+  INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date, status, notes, created_by)
+  VALUES (v_p1, v_tenant_id, v_bed, v_start_date, 'active', 'Pre-transfer resident', v_op1)
+  RETURNING id INTO v_stay_id;
+
+  v_agmt_id := public.create_rent_agreement(
+    v_p1, v_stay_id, 'monthly', v_start_date, 850000, 5, NULL, 'AGR-S16-001', true
+  );
+
+  PERFORM public.generate_rent_billing_periods(v_agmt_id, v_through_date);
+
+  SELECT rbp.id INTO v_bp_id
+  FROM public.rent_billing_periods AS rbp
+  WHERE rbp.agreement_id = v_agmt_id
+    AND rbp.status = 'calculated'
+  ORDER BY rbp.period_start ASC
+  LIMIT 1;
+
+  v_pay_id := public.record_rent_payment(
+    v_stay_id,
+    CURRENT_DATE - 5,
+    850000,
+    'upi',
+    'UPI-S16-CONT',
+    'Pre-transfer rent payment',
+    pg_catalog.jsonb_build_array(
+      pg_catalog.jsonb_build_object('billing_period_id', v_bp_id, 'amount_paise', 850000)
+    ),
+    's16-continuity-pay-1'
+  );
+
+  SELECT pa.id INTO v_alloc_id
+  FROM public.payment_allocations AS pa
+  WHERE pa.payment_id = v_pay_id
+    AND pa.status = 'active'
+  LIMIT 1;
+
+  v_dep_id := public.create_security_deposit(v_stay_id, 1700000, 'Pre-transfer deposit');
+
+  PERFORM pg_catalog.set_config('binro_test.s16_tenant_id', v_tenant_id::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_stay_id', v_stay_id::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_agmt_id', v_agmt_id::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_bp_id', v_bp_id::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_pay_id', v_pay_id::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_alloc_id', v_alloc_id::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_dep_id', v_dep_id::text, true);
+END
+$seed_alpha_financials$;
+
+-- ----------------------------------------------------------------------------
+-- 4. Transfer Initiation & Cancellation (22..29)
+-- ----------------------------------------------------------------------------
+
+-- 22: Wrong operator (Operator 2, active platform_admin who does not own B_alpha) cannot initiate transfer
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000002","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.initiate_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+      '+919866600009',
+      'Hijack Attempt'
+    )$$,
+  '42501',
+  'Only the current business owner may initiate an ownership transfer',
+  'Wrong operator cannot initiate ownership transfer for another operator business'
+);
+
+-- 23: Initiating transfer with self-owner phone rejected (23514)
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.initiate_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+      '+919866600001',
+      'Self Transfer'
+    )$$,
+  '23514',
+  'Target owner phone cannot match the current owner phone',
+  'initiate_business_ownership_transfer rejects target phone matching current owner phone'
+);
+
+-- 24: Initiating transfer with invalid expiry days rejected (23514)
+SELECT throws_ok(
+  $$SELECT public.initiate_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+      '+919866600009',
+      'Bad Expiry',
+      0
+    )$$,
+  '23514',
+  'expires_in_days must be between 1 and 90 days',
+  'initiate_business_ownership_transfer rejects expires_in_days outside 1..90'
+);
+
+-- 25: Authorized Operator 1 initiates transfer T1 across both linked properties
+DO $init_t1$
+DECLARE
+  v_res jsonb;
+BEGIN
+  v_res := public.initiate_business_ownership_transfer(
+    pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+    '98666 00009',
+    'Aarav Target Owner',
+    14
+  );
+  PERFORM pg_catalog.set_config('binro_test.s16_t1_res', v_res::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s16_t1_id', v_res ->> 'transfer_id', true);
+END
+$init_t1$;
+
+SELECT is(
+  (
+    (pg_catalog.current_setting('binro_test.s16_t1_res', true)::jsonb ->> 'status') || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_t1_res', true)::jsonb ->> 'target_owner_phone_e164') || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_t1_res', true)::jsonb ->> 'property_count') || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_t1_res', true)::jsonb ->> 'from_owner_user_id')
+  ),
+  'pending_acceptance|+919866600009|2|f6010000-0000-0000-0000-000000000001',
+  'Authorized operator initiates transfer T1 normalizing Indian phone and covering all 2 linked properties'
+);
+
+-- 26: Duplicate live pending transfer on same business rejected (23514)
+SELECT throws_ok(
+  $$SELECT public.initiate_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+      '+919866600010',
+      'Second Concurrent Target'
+    )$$,
+  '23514',
+  'A pending ownership transfer already exists for this business',
+  'Only one live pending_acceptance ownership transfer is allowed per business'
+);
+
+-- 27: Wrong operator cannot cancel T1 (42501)
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000002","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.cancel_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_t1_id', true)::uuid,
+      'Unauthorized cancel'
+    )$$,
+  '42501',
+  'Only the initiating current business owner may cancel this ownership transfer',
+  'Wrong operator cannot cancel a pending ownership transfer'
+);
+
+-- 28: Initiating operator cancels T1 cleanly
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+SELECT is(
+  (
+    SELECT
+      (res ->> 'status') || '|' ||
+      (res ->> 'transfer_id')
+    FROM (
+      SELECT public.cancel_business_ownership_transfer(
+        pg_catalog.current_setting('binro_test.s16_t1_id', true)::uuid,
+        'Phone typo correction'
+      ) AS res
+    ) AS q
+  ),
+  'cancelled|' || pg_catalog.current_setting('binro_test.s16_t1_id', true),
+  'Initiating operator cancels pending transfer T1 cleanly'
+);
+
+-- 29: Cancelled transfer T1 cannot be accepted by target recipient (23514)
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000009","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.accept_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_t1_id', true)::uuid,
+      'Aarav Target Owner'
+    )$$,
+  '23514',
+  'Ownership transfer in status cancelled cannot be accepted',
+  'Cancelled ownership transfer cannot be accepted by recipient'
+);
+
+-- ----------------------------------------------------------------------------
+-- 5. Recipient Discovery, Acceptance, Atomicity & Continuity (30..40)
+-- ----------------------------------------------------------------------------
+
+-- Initiate fresh live transfer T2 on Business Alpha, and seed expired transfer T_exp on Business Beta
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+DO $init_t2$
+DECLARE
+  v_res jsonb;
+BEGIN
+  v_res := public.initiate_business_ownership_transfer(
+    pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+    '+919866600009',
+    'Aarav Verified Owner',
+    14
+  );
+  PERFORM pg_catalog.set_config('binro_test.s16_t2_id', v_res ->> 'transfer_id', true);
+END
+$init_t2$;
+
+RESET ROLE;
+RESET "request.jwt.claims";
+
+DO $seed_expired_transfer$
+DECLARE
+  v_t_exp uuid;
+BEGIN
+  PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
+
+  INSERT INTO app_private.ownership_transfers (
+    business_id,
+    from_owner_user_id,
+    target_owner_phone_e164,
+    target_owner_name,
+    status,
+    initiated_by_admin_id,
+    expires_at,
+    created_at
+  )
+  VALUES (
+    pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid,
+    'f6010000-0000-0000-0000-000000000001',
+    '+919866600009',
+    'Expired Target',
+    'pending_acceptance',
+    'f6000000-0000-0000-0000-000000000001',
+    pg_catalog.now() - interval '1 day',
+    pg_catalog.now() - interval '15 days'
+  )
+  RETURNING id INTO v_t_exp;
+
+  PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'off', true);
+  PERFORM pg_catalog.set_config('binro_test.s16_t_exp_id', v_t_exp::text, true);
+END
+$seed_expired_transfer$;
+
+-- 30: Only live non-expired transfer T2 is visible to intended verified recipient (0009)
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000009","role":"authenticated"}';
+
+SELECT is(
+  (
+    SELECT
+      count(*)::int || '|' ||
+      COALESCE(max(transfer_id::text), '') || '|' ||
+      COALESCE(max(property_count)::text, '') || '|' ||
+      COALESCE(pg_catalog.array_length(max(property_names), 1)::text, '')
+    FROM public.get_my_pending_ownership_transfers()
+  ),
+  '1|' || pg_catalog.current_setting('binro_test.s16_t2_id', true) || '|2|2',
+  'get_my_pending_ownership_transfers returns only live pending transfer T2 for the matching verified phone'
+);
+
+-- 31: Other users (initiating operator, unrelated user, unconfirmed-phone user) discover 0 transfers
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+SELECT pg_catalog.set_config(
+  'binro_test.s16_disc_op1',
+  (SELECT count(*)::int::text FROM public.get_my_pending_ownership_transfers()),
+  true
+);
+
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000010","role":"authenticated"}';
+SELECT pg_catalog.set_config(
+  'binro_test.s16_disc_other',
+  (SELECT count(*)::int::text FROM public.get_my_pending_ownership_transfers()),
+  true
+);
+
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000007","role":"authenticated"}';
+SELECT pg_catalog.set_config(
+  'binro_test.s16_disc_unconf',
+  (SELECT count(*)::int::text FROM public.get_my_pending_ownership_transfers()),
+  true
+);
+
+SELECT is(
+  pg_catalog.current_setting('binro_test.s16_disc_op1', true) || '|' ||
+  pg_catalog.current_setting('binro_test.s16_disc_other', true) || '|' ||
+  pg_catalog.current_setting('binro_test.s16_disc_unconf', true),
+  '0|0|0',
+  'Non-recipient users (initiating operator, unrelated user, unconfirmed phone) discover zero pending transfers'
+);
+
+-- 32: Wrong user (0010) cannot accept T2 even with matching transfer_id (42501)
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000010","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.accept_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_t2_id', true)::uuid,
+      'Impostor Owner'
+    )$$,
+  '42501',
+  'Verified phone number does not match this ownership transfer',
+  'Different verified user cannot accept another recipient ownership transfer'
+);
+
+-- 33: Target recipient (0009) cannot accept expired transfer T_exp (23514)
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000009","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.accept_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_t_exp_id', true)::uuid,
+      'Aarav Verified Owner'
+    )$$,
+  '23514',
+  'Ownership transfer has expired',
+  'Expired ownership transfer cannot be accepted'
+);
+
+-- 34: Target recipient (0009) accepts T2 atomically (revoking both pre-existing warden rows)
+DO $accept_t2$
+DECLARE
+  v_res jsonb;
+BEGIN
+  v_res := public.accept_business_ownership_transfer(
+    pg_catalog.current_setting('binro_test.s16_t2_id', true)::uuid,
+    'Aarav Accepted Owner'
+  );
+  PERFORM pg_catalog.set_config('binro_test.s16_accept_res', v_res::text, true);
+END
+$accept_t2$;
+
+SELECT is(
+  (
+    (pg_catalog.current_setting('binro_test.s16_accept_res', true)::jsonb ->> 'status') || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_accept_res', true)::jsonb ->> 'previous_owner_user_id') || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_accept_res', true)::jsonb ->> 'owner_user_id') || '|' ||
+    (pg_catalog.current_setting('binro_test.s16_accept_res', true)::jsonb ->> 'revoked_warden_membership_count')
+  ),
+  'accepted|f6010000-0000-0000-0000-000000000001|f6010000-0000-0000-0000-000000000009|2',
+  'Intended phone-verified recipient accepts transfer T2 and revokes 2 prior warden memberships'
+);
+
+-- 35: Re-accepting already completed transfer T2 fails (23514)
+SELECT throws_ok(
+  $$SELECT public.accept_business_ownership_transfer(
+      pg_catalog.current_setting('binro_test.s16_t2_id', true)::uuid,
+      'Aarav Replay'
+    )$$,
+  '23514',
+  'Ownership transfer in status accepted cannot be accepted',
+  'Completed ownership transfer cannot be accepted a second time'
+);
+
+-- 36: Atomic DB state: business & all linked properties moved to 0009, subscription retained, context cleaned, old owner NOT added as warden
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  (
+    (
+      SELECT b.owner_user_id::text || '|' || b.onboarding_status
+      FROM public.businesses AS b
+      WHERE b.id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid
+    ) || '|' ||
+    (
+      SELECT count(*)::int
+      FROM public.properties AS p
+      JOIN public.business_properties AS bp ON bp.property_id = p.id
+      WHERE bp.business_id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid
+        AND p.owner_user_id = 'f6010000-0000-0000-0000-000000000009'
+    )::text || '|' ||
+    (
+      SELECT s.status || '|' || (s.id = pg_catalog.current_setting('binro_test.s16_s_alpha', true)::uuid)::text
+      FROM public.subscriptions AS s
+      WHERE s.business_id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid
+    ) || '|' ||
+    (
+      SELECT count(*)::int FROM app_private.ownership_transfer_contexts
+    )::text || '|' ||
+    (
+      SELECT count(*)::int
+      FROM public.property_members AS pm
+      JOIN public.business_properties AS bp ON bp.property_id = pm.property_id
+      WHERE bp.business_id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid
+        AND pm.user_id = 'f6010000-0000-0000-0000-000000000001'
+    )::text
+  ),
+  'f6010000-0000-0000-0000-000000000009|accepted|2|trial|true|0|0',
+  'Ownership transfer updates business & both properties atomically, retains subscription, clears context, and never adds old owner as warden'
+);
+
+-- 37: Recipient prior warden memberships revoked with audit entries while unrelated active warden remains active
+SELECT is(
+  (
+    (
+      SELECT count(*)::int
+      FROM public.property_members AS pm
+      WHERE pm.id IN (
+        pg_catalog.current_setting('binro_test.s16_pm_target_1', true)::uuid,
+        pg_catalog.current_setting('binro_test.s16_pm_target_2', true)::uuid
+      )
+      AND pm.status = 'revoked'
+    )::text || '|' ||
+    (
+      SELECT count(*)::int
+      FROM app_private.property_member_audit_logs AS pmal
+      WHERE pmal.property_member_id IN (
+        pg_catalog.current_setting('binro_test.s16_pm_target_1', true)::uuid,
+        pg_catalog.current_setting('binro_test.s16_pm_target_2', true)::uuid
+      )
+      AND pmal.action = 'revoked'
+      AND pmal.new_status = 'revoked'
+      AND pmal.metadata ->> 'source' = 'ownership_transfer_acceptance'
+    )::text || '|' ||
+    (
+      SELECT pm.status
+      FROM public.property_members AS pm
+      WHERE pm.id = pg_catalog.current_setting('binro_test.s16_pm_warden', true)::uuid
+    )
+  ),
+  '2|2|active',
+  'Recipient prior warden memberships are revoked with ownership_transfer_acceptance audits while unrelated warden stays active'
+);
+
+-- 38: Pre-existing tenant, stay, rent agreement, billing period, payment, allocation & security deposit remain intact
+SELECT is(
+  (
+    (SELECT t.status FROM public.tenants AS t WHERE t.id = pg_catalog.current_setting('binro_test.s16_tenant_id', true)::uuid) || '|' ||
+    (SELECT ts.status FROM public.tenant_stays AS ts WHERE ts.id = pg_catalog.current_setting('binro_test.s16_stay_id', true)::uuid) || '|' ||
+    (SELECT ra.status FROM public.rent_agreements AS ra WHERE ra.id = pg_catalog.current_setting('binro_test.s16_agmt_id', true)::uuid) || '|' ||
+    (SELECT rbp.status FROM public.rent_billing_periods AS rbp WHERE rbp.id = pg_catalog.current_setting('binro_test.s16_bp_id', true)::uuid) || '|' ||
+    (SELECT p.status FROM public.payments AS p WHERE p.id = pg_catalog.current_setting('binro_test.s16_pay_id', true)::uuid) || '|' ||
+    (SELECT pa.status FROM public.payment_allocations AS pa WHERE pa.id = pg_catalog.current_setting('binro_test.s16_alloc_id', true)::uuid) || '|' ||
+    (SELECT sd.status FROM public.security_deposits AS sd WHERE sd.id = pg_catalog.current_setting('binro_test.s16_dep_id', true)::uuid)
+  ),
+  'active|active|active|calculated|posted|active|open',
+  'Tenant, stay, rent agreement, billing period, payment, allocation, and security deposit remain intact across transfer'
+);
+
+-- 39: Old owner loses RLS visibility on Business Alpha & properties while new owner gains visibility and profile update access
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+SELECT pg_catalog.set_config(
+  'binro_test.s16_old_biz_cnt',
+  (
+    SELECT count(*)::int::text
+    FROM public.businesses AS b
+    WHERE b.id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid
+  ),
+  true
+);
+
+SELECT pg_catalog.set_config(
+  'binro_test.s16_old_prop_cnt',
+  (
+    SELECT count(*)::int::text
+    FROM public.properties AS p
+    WHERE p.id IN (
+      pg_catalog.current_setting('binro_test.s16_p_alpha_1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s16_p_alpha_2', true)::uuid
+    )
+  ),
+  true
+);
+
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000009","role":"authenticated"}';
+
+SELECT pg_catalog.set_config(
+  'binro_test.s16_new_prop_cnt',
+  (
+    SELECT count(*)::int::text
+    FROM public.properties AS p
+    WHERE p.id IN (
+      pg_catalog.current_setting('binro_test.s16_p_alpha_1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s16_p_alpha_2', true)::uuid
+    )
+  ),
+  true
+);
+
+SELECT pg_catalog.set_config(
+  'binro_test.s16_new_biz_name',
+  (
+    public.update_my_business_profile(
+      pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+      'Alpha Transferred Living'
+    ) ->> 'name'
+  ),
+  true
+);
+
+SELECT is(
+  pg_catalog.current_setting('binro_test.s16_old_biz_cnt', true) || '|' ||
+  pg_catalog.current_setting('binro_test.s16_old_prop_cnt', true) || '|' ||
+  pg_catalog.current_setting('binro_test.s16_new_prop_cnt', true) || '|' ||
+  pg_catalog.current_setting('binro_test.s16_new_biz_name', true),
+  '0|0|2|Alpha Transferred Living',
+  'Old owner loses RLS visibility on transferred business/properties while new owner gains access and can update profile'
+);
+
+-- 40: Old owner is denied owner RPC access on transferred business (42501)
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000001","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$SELECT public.update_my_business_profile(
+      pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+      'Old Owner Reclaim Attempt'
+    )$$,
+  '42501',
+  NULL,
+  'Old owner loses update_my_business_profile authority after transfer acceptance'
+);
+
+-- ----------------------------------------------------------------------------
+-- 6. Direct-Write Protections, Stage 14A Compatibility & PII-Free Audits (41..45)
+-- ----------------------------------------------------------------------------
+
+RESET ROLE;
+RESET "request.jwt.claims";
+
+-- 41: Direct business owner_user_id reassignment rejected even with forged GUCs (no ownership_transfer_contexts proof)
+SELECT throws_ok(
+  $$
+    DO $forged_biz_owner$
+    BEGIN
+      PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'on', true);
+      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
+
+      UPDATE public.businesses
+      SET owner_user_id = 'f6010000-0000-0000-0000-000000000010'
+      WHERE id = pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid;
+    END
+    $forged_biz_owner$;
+  $$,
+  '42501',
+  'Business owner_user_id may only change through accept_business_ownership_transfer()',
+  'Direct business owner_user_id reassignment is blocked even with forged GUCs when transfer context proof is absent'
+);
+
+-- 42: Direct property owner_user_id reassignment rejected even with forged GUC (no ownership_transfer_contexts proof)
+SELECT throws_ok(
+  $$
+    DO $forged_prop_owner$
+    BEGIN
+      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
+
+      UPDATE public.properties
+      SET owner_user_id = 'f6010000-0000-0000-0000-000000000010'
+      WHERE id = pg_catalog.current_setting('binro_test.s16_p_alpha_1', true)::uuid;
+    END
+    $forged_prop_owner$;
+  $$,
+  '42501',
+  'Property owner_user_id may only change through accept_business_ownership_transfer()',
+  'Direct property owner_user_id reassignment is blocked even with forged GUC when transfer context proof is absent'
+);
+
+-- 43: Direct write into app_private.ownership_transfer_contexts without approved transfer RPC is blocked
+SELECT throws_ok(
+  $$
+    INSERT INTO app_private.ownership_transfer_contexts (
+      transaction_xid, backend_pid, business_id, transfer_id, from_owner_user_id, to_owner_user_id
+    )
+    VALUES (
+      pg_catalog.pg_current_xact_id(),
+      pg_catalog.pg_backend_pid(),
+      pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+      pg_catalog.current_setting('binro_test.s16_t2_id', true)::uuid,
+      'f6010000-0000-0000-0000-000000000009',
+      'f6010000-0000-0000-0000-000000000010'
+    )
+  $$,
+  '42501',
+  'Ownership transfer context requires an approved transfer RPC',
+  'Direct insertion into app_private.ownership_transfer_contexts is blocked outside approved transfer RPCs'
+);
+
+-- 44: Stage 14A pending-owner creation + OTP claim still succeeds cleanly alongside Stage 16 guards
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+DO $s14a_compat_seed$
+DECLARE
+  v_res jsonb;
+BEGIN
+  v_res := public.admin_create_business_with_owner(
+    'f6000000-0000-0000-0000-000000000001',
+    'Stage 14A Compat Group',
+    'Stage 14A Compat PG',
+    '55 Residency Rd',
+    'Bengaluru',
+    'Karnataka',
+    '560025',
+    '+919866600012',
+    'Pending Claim Owner S16'
+  );
+  PERFORM pg_catalog.set_config('binro_test.s16_s14_reg_id', v_res ->> 'registration_id', true);
+  PERFORM pg_catalog.set_config('binro_test.s16_s14_biz_id', v_res ->> 'business_id', true);
+  PERFORM pg_catalog.set_config('binro_test.s16_s14_prop_id', v_res ->> 'property_id', true);
+END
+$s14a_compat_seed$;
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f6010000-0000-0000-0000-000000000012","role":"authenticated"}';
+
+DO $s14a_compat_claim$
+DECLARE
+  v_claim jsonb;
+BEGIN
+  v_claim := public.claim_pending_owner_business(
+    pg_catalog.current_setting('binro_test.s16_s14_reg_id', true)::uuid,
+    'Pending Claim Owner S16'
+  );
+  PERFORM pg_catalog.set_config('binro_test.s16_s14_claim_status', v_claim ->> 'status', true);
+END
+$s14a_compat_claim$;
+
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  (
+    pg_catalog.current_setting('binro_test.s16_s14_claim_status', true) || '|' ||
+    (SELECT b.owner_user_id::text FROM public.businesses AS b WHERE b.id = pg_catalog.current_setting('binro_test.s16_s14_biz_id', true)::uuid) || '|' ||
+    (SELECT p.owner_user_id::text FROM public.properties AS p WHERE p.id = pg_catalog.current_setting('binro_test.s16_s14_prop_id', true)::uuid)
+  ),
+  'accepted|f6010000-0000-0000-0000-000000000012|f6010000-0000-0000-0000-000000000012',
+  'Stage 14A claim_pending_owner_business remains functional with Stage 16 owner-transfer guards active'
+);
+
+-- 45: All Stage 16 audit entries contain expected actions and zero phone or secret PII
+SELECT is(
+  (
+    (
+      SELECT count(DISTINCT l.action)::int
+      FROM app_private.platform_audit_logs AS l
+      WHERE l.business_id IN (
+        pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+        pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid
+      )
+      AND l.action IN (
+        'operator_managed_business_created',
+        'ownership_transfer_initiated',
+        'ownership_transfer_cancelled',
+        'ownership_transferred'
+      )
+    )::text || '|' ||
+    (
+      SELECT count(*)::int
+      FROM app_private.platform_audit_logs AS l
+      WHERE l.business_id IN (
+        pg_catalog.current_setting('binro_test.s16_b_alpha', true)::uuid,
+        pg_catalog.current_setting('binro_test.s16_b_beta', true)::uuid
+      )
+      AND (
+        COALESCE(l.previous_state::text, '') ~ '9866600|98666 00009|target_owner_phone'
+        OR COALESCE(l.new_state::text, '') ~ '9866600|98666 00009|target_owner_phone'
+        OR COALESCE(l.reason, '') ~ '9866600|98666 00009|target_owner_phone'
+        OR COALESCE(l.metadata::text, '') ~ '9866600|98666 00009|target_owner_phone'
+      )
+    )::text
+  ),
+  '4|0',
+  'All 4 Stage 16 audit action types are recorded in platform_audit_logs without any phone or sensitive PII'
+);
+
+SELECT * FROM finish();
+
+ROLLBACK;

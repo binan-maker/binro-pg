@@ -54,6 +54,7 @@ export default function AppGroupLayout() {
                         <Stack.Screen name="settings/edit-property" />
                         <Stack.Screen name="settings/add-property" />
                         <Stack.Screen name="settings/archived-properties" />
+                        <Stack.Screen name="settings/ownership-transfer" />
                         <Stack.Screen name="payments/record" />
                         <Stack.Screen name="payments/replace/[paymentId]" />
                         <Stack.Screen name="deposits/create" />

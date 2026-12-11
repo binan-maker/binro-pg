@@ -35,6 +35,8 @@ import {
 import type {
   AuthSessionStorageAdapter,
   Database,
+  OwnershipTransferStatus,
+  PendingOwnershipTransferRpcRow,
   PropertyWardenInvitationRpcRow,
   PublicFunctionName,
   PublicTableName,
@@ -156,9 +158,16 @@ type ExpectedPublicFunctions =
   | 'admin_update_subscription_status'
   | 'admin_record_subscription_payment'
   | 'admin_verify_subscription_payment'
-  | 'admin_reject_or_reverse_subscription_payment';
+  | 'admin_reject_or_reverse_subscription_payment'
+  | 'create_operator_managed_business'
+  | 'initiate_business_ownership_transfer'
+  | 'cancel_business_ownership_transfer'
+  | 'get_my_pending_ownership_transfers'
+  | 'accept_business_ownership_transfer'
+  | 'get_my_operator_status'
+  | 'get_my_business_ownership_transfer';
 
-type _All60FunctionsPresent = Assert<
+type _All67FunctionsPresent = Assert<
   Exact<PublicFunctionName, ExpectedPublicFunctions>
 >;
 
@@ -290,6 +299,25 @@ type _SettleDepositVoidReturn = Assert<
   Exact<RpcReturn<'settle_security_deposit'>, undefined>
 >;
 
+type _OperatorStatusEmptyArgs = Assert<
+  Exact<RpcArgs<'get_my_operator_status'>, Record<PropertyKey, never>>
+>;
+type _PendingOwnershipTransfersEmptyArgs = Assert<
+  Exact<RpcArgs<'get_my_pending_ownership_transfers'>, Record<PropertyKey, never>>
+>;
+type _PendingOwnershipTransfersReturn = Assert<
+  Exact<
+    RpcReturn<'get_my_pending_ownership_transfers'>,
+    PendingOwnershipTransferRpcRow[]
+  >
+>;
+type _OwnershipTransferStatusCheck = Assert<
+  Exact<
+    OwnershipTransferStatus,
+    'pending_acceptance' | 'accepted' | 'cancelled' | 'expired'
+  >
+>;
+
 const SCHEMA_TYPE_VERIFICATION_PASS = true;
 const _typeCheckRefs: [
   _NoAppPrivateSchema,
@@ -297,7 +325,7 @@ const _typeCheckRefs: [
   _NoEnums,
   _NoCompositeTypes,
   _All25TablesPresent,
-  _All60FunctionsPresent,
+  _All67FunctionsPresent,
   _ProfilesInsertNever,
   _PropertyMembersInsertNever,
   _BillingPeriodsInsertNever,
@@ -341,7 +369,15 @@ const _typeCheckRefs: [
   _OnboardingStatusEmptyArgs,
   _ReverseAllocationVoidReturn,
   _SettleDepositVoidReturn,
+  _OperatorStatusEmptyArgs,
+  _PendingOwnershipTransfersEmptyArgs,
+  _PendingOwnershipTransfersReturn,
+  _OwnershipTransferStatusCheck,
 ] = [
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
+  SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
   SCHEMA_TYPE_VERIFICATION_PASS,
@@ -520,6 +556,42 @@ function createTypedQueryBuilderCheck(client: TypedSupabaseClient) {
         p_rent_amount_paise: 1100000,
         p_notes: null,
         p_clear_notes: true,
+      }),
+    operatorStatusRpc: () => client.rpc('get_my_operator_status'),
+    createOperatorManagedBusinessRpc: () =>
+      client.rpc('create_operator_managed_business', {
+        p_business_name: 'Sri Sai PG Ventures',
+        p_property_name: 'Sri Sai Mens Hostel',
+        p_address_line: '42 Main Road',
+        p_locality: null,
+        p_city: 'Bengaluru',
+        p_state: 'Karnataka',
+        p_postal_code: '560029',
+        p_legal_name: null,
+        p_operator_full_name: 'BinRo Field Operator',
+      }),
+    initiateOwnershipTransferRpc: () =>
+      client.rpc('initiate_business_ownership_transfer', {
+        p_business_id: 'biz-1',
+        p_target_owner_phone: '+919876543210',
+        p_target_owner_name: 'Ramesh Kumar',
+        p_expires_in_days: 14,
+      }),
+    cancelOwnershipTransferRpc: () =>
+      client.rpc('cancel_business_ownership_transfer', {
+        p_transfer_id: 'xfer-1',
+        p_reason: 'Incorrect phone number',
+      }),
+    listPendingOwnershipTransfersRpc: () =>
+      client.rpc('get_my_pending_ownership_transfers'),
+    acceptOwnershipTransferRpc: () =>
+      client.rpc('accept_business_ownership_transfer', {
+        p_transfer_id: 'xfer-1',
+        p_owner_full_name: 'Ramesh Kumar',
+      }),
+    recoverBusinessOwnershipTransferRpc: () =>
+      client.rpc('get_my_business_ownership_transfer', {
+        p_business_id: 'biz-1',
       }),
   };
 }

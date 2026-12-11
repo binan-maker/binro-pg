@@ -18,6 +18,7 @@ import {
 } from '@/features/access';
 import { formatIndianPhoneDisplay, useAuth } from '@/features/auth';
 import { useOnboarding } from '@/features/onboarding';
+import { useOwnership } from '@/features/ownership';
 import {
   type OwnerProfileSnapshot,
   createOwnerProfileController,
@@ -41,6 +42,11 @@ export default function SettingsScreen() {
   } = useAccess();
   const permissions = usePermissions();
   const { data: onboardingData } = useOnboarding();
+  const {
+    hasPendingTransfer: hasPendingIncomingTransfer,
+    transfers: pendingIncomingTransfers,
+    refreshPendingTransfers,
+  } = useOwnership();
 
   const [profileController] = useState(() =>
     createOwnerProfileController({
@@ -99,6 +105,7 @@ export default function SettingsScreen() {
     try {
       await Promise.all([
         refreshAccess({ forceFresh: true }),
+        refreshPendingTransfers(),
         currentUserId
           ? profileController.refreshProfile()
           : Promise.resolve(),
@@ -106,7 +113,13 @@ export default function SettingsScreen() {
     } finally {
       setIsRefreshingPull(false);
     }
-  }, [currentUserId, isSigningOut, profileController, refreshAccess]);
+  }, [
+    currentUserId,
+    isSigningOut,
+    profileController,
+    refreshAccess,
+    refreshPendingTransfers,
+  ]);
 
   const handleConfirmSignOut = async () => {
     if (busyRef.current || isSigningOut) {
@@ -300,8 +313,19 @@ export default function SettingsScreen() {
                 ) : undefined
               }
               showChevron
+              showDivider
               onPress={() =>
                 router.push(APP_ROUTES.SETTINGS_ARCHIVED_PROPERTIES)
+              }
+            />
+            <ListRow
+              title="Business Ownership Transfer"
+              subtitle="Transfer business and linked properties to a new owner"
+              leadingIcon="shield"
+              showChevron
+              trailingAccessory={<StatusBadge label="Owner" tone="success" />}
+              onPress={() =>
+                router.push(APP_ROUTES.SETTINGS_OWNERSHIP_TRANSFER)
               }
             />
           </>
@@ -343,8 +367,24 @@ export default function SettingsScreen() {
           subtitle="Enter or open an invitation link for another property"
           leadingIcon="add"
           showChevron
+          showDivider={hasPendingIncomingTransfer}
           onPress={() => router.push(APP_ROUTES.INVITE)}
         />
+        {hasPendingIncomingTransfer ? (
+          <ListRow
+            title="Incoming Ownership Transfers"
+            subtitle="Review and accept business ownership offered to your number"
+            leadingIcon="building"
+            showChevron
+            trailingAccessory={
+              <StatusBadge
+                label={`${pendingIncomingTransfers.length} Pending`}
+                tone="warning"
+              />
+            }
+            onPress={() => router.push(APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER)}
+          />
+        ) : null}
       </SurfaceCard>
 
       <SectionHeader

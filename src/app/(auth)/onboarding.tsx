@@ -22,6 +22,7 @@ import {
   useOnboarding,
   validateOwnerOnboardingForm,
 } from '@/features/onboarding';
+import { useOwnership } from '@/features/ownership';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
@@ -79,6 +80,13 @@ export default function OwnerOnboardingScreen() {
     errorMessage: accessErrorMessage,
     refreshAccess,
   } = useAccess();
+  const {
+    status: incomingTransferStatus,
+    transfers: incomingTransfers,
+    hasPendingTransfer: hasPendingIncomingTransfer,
+    isRefreshing: isRefreshingIncomingTransfers,
+    refreshPendingTransfers,
+  } = useOwnership();
 
   const [step, setStep] = useState<OnboardingStep>('form');
   const [form, setForm] = useState<OwnerOnboardingFormInput>(EMPTY_FORM);
@@ -510,6 +518,61 @@ export default function OwnerOnboardingScreen() {
           }
         />
       }>
+      {hasPendingIncomingTransfer && step === 'form' ? (
+        <SurfaceCard style={styles.card}>
+          <View style={styles.headerBlock}>
+            <StatusBadge
+              label={`${incomingTransfers.length} Pending Transfer`}
+              tone="info"
+            />
+            <AppText variant="subheading" color="textPrimary">
+              Existing PG business transfer waiting for you
+            </AppText>
+            <AppText variant="body" color="textSecondary">
+              You do not need to create a new PG property if you are taking over an existing business sent to your mobile number.
+            </AppText>
+          </View>
+          <AppButton
+            label="Review & Accept Business Transfer"
+            leadingIcon="building"
+            disabled={isSubmitting || isSigningOut}
+            fullWidth
+            onPress={() => router.replace(APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER)}
+          />
+        </SurfaceCard>
+      ) : null}
+
+      {incomingTransferStatus === 'error' && step === 'form' ? (
+        <View
+          style={[
+            styles.errorBanner,
+            {
+              backgroundColor: colors.warningSurface,
+              borderColor: colors.warningBorder,
+            },
+          ]}>
+          <AppIcon name="warning" size="sm" color={colors.warning} />
+          <View style={styles.bannerText}>
+            <AppText variant="caption" color="textPrimary">
+              Could not check if an existing PG business transfer was sent to your mobile number.
+            </AppText>
+            <AppButton
+              label={
+                isRefreshingIncomingTransfers
+                  ? 'Checking...'
+                  : 'Retry Transfer Check'
+              }
+              variant="ghost"
+              size="sm"
+              disabled={isRefreshingIncomingTransfers || isSubmitting}
+              onPress={() => {
+                void refreshPendingTransfers();
+              }}
+            />
+          </View>
+        </View>
+      ) : null}
+
       {activeBannerError ? (
         <View
           style={[

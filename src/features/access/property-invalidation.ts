@@ -17,7 +17,8 @@ export type PropertyInvalidationSource =
   | 'payments'
   | 'deposits'
   | 'staff'
-  | 'settings';
+  | 'settings'
+  | 'ownership';
 
 export type PropertyInvalidationReason = 'confirmed' | 'reconciled';
 

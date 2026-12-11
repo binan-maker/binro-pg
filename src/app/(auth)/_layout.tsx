@@ -25,6 +25,12 @@ export default function AuthLayout() {
         <Stack.Screen name="no-access" />
       </Stack.Protected>
 
+      <Stack.Protected
+        guard={guards.canAccessIncomingTransfer}
+        redirectTo={guards.incomingTransferRedirectTo}>
+        <Stack.Screen name="ownership-transfer" />
+      </Stack.Protected>
+
       <Stack.Screen name="invite" />
     </Stack>
   );

@@ -19,6 +19,8 @@ export const APP_ROUTES = {
   SETTINGS_EDIT_PROPERTY: '/settings/edit-property' as Href,
   SETTINGS_ADD_PROPERTY: '/settings/add-property' as Href,
   SETTINGS_ARCHIVED_PROPERTIES: '/settings/archived-properties' as Href,
+  SETTINGS_OWNERSHIP_TRANSFER: '/settings/ownership-transfer' as Href,
+  INCOMING_OWNERSHIP_TRANSFER: '/ownership-transfer' as Href,
   SIGN_IN: '/sign-in' as Href,
   OWNER_ONBOARDING: '/onboarding' as Href,
   NO_ACCESS: '/no-access' as Href,

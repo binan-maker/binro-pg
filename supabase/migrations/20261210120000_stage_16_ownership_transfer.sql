@@ -1433,14 +1433,14 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege';
   END IF;
 
-  IF v_transfer.from_owner_user_id = v_caller_id
-     OR v_business.owner_user_id = v_caller_id THEN
-    RAISE EXCEPTION 'Current owner cannot accept an ownership transfer to self'
+  IF v_transfer.status IS DISTINCT FROM 'pending_acceptance' THEN
+    RAISE EXCEPTION 'Ownership transfer in status % cannot be accepted', v_transfer.status
       USING ERRCODE = 'check_violation';
   END IF;
 
-  IF v_transfer.status IS DISTINCT FROM 'pending_acceptance' THEN
-    RAISE EXCEPTION 'Ownership transfer in status % cannot be accepted', v_transfer.status
+  IF v_transfer.from_owner_user_id = v_caller_id
+     OR v_business.owner_user_id = v_caller_id THEN
+    RAISE EXCEPTION 'Current owner cannot accept an ownership transfer to self'
       USING ERRCODE = 'check_violation';
   END IF;
 

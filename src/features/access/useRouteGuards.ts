@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { useAuth } from '@/features/auth';
 import { useWardenInvite } from '@/features/invitations';
 import { useOnboarding } from '@/features/onboarding';
+import { useOwnership } from '@/features/ownership/ownership-context-core';
 
 import { useAccess } from './access-context-core';
 import { type RouteAccessGuards, resolveRouteAccessGuards } from './route-guards';
@@ -17,6 +18,10 @@ export function useRouteGuards(): RouteAccessGuards {
   } = useAccess();
   const { status: onboardingStatus, completionResult } = useOnboarding();
   const { hasPendingToken } = useWardenInvite();
+  const {
+    status: incomingTransferStatus,
+    hasPendingTransfer: hasPendingIncomingTransfer,
+  } = useOwnership();
 
   const activeRole = activeProperty?.role ?? null;
   const hasOnboardingCompletion = Boolean(
@@ -35,6 +40,8 @@ export function useRouteGuards(): RouteAccessGuards {
         hasPendingToken,
         inactiveMembershipCount,
         archivedPropertyCount,
+        incomingTransferStatus,
+        hasPendingIncomingTransfer,
       }),
     [
       isAuthLoading,
@@ -46,6 +53,8 @@ export function useRouteGuards(): RouteAccessGuards {
       hasPendingToken,
       inactiveMembershipCount,
       archivedPropertyCount,
+      incomingTransferStatus,
+      hasPendingIncomingTransfer,
     ]
   );
 }

@@ -9,6 +9,7 @@ import { AccessProvider, useRouteGuards } from '@/features/access';
 import { AuthProvider } from '@/features/auth';
 import { WardenInviteProvider } from '@/features/invitations';
 import { OnboardingProvider } from '@/features/onboarding';
+import { OwnershipProvider } from '@/features/ownership';
 import { useTheme } from '@/hooks/use-theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
@@ -65,10 +66,12 @@ export default function RootLayout() {
         <AuthProvider>
           <OnboardingProvider>
             <AccessProvider>
-              <WardenInviteProvider>
-                <StatusBar style="dark" />
-                <RootNavigator />
-              </WardenInviteProvider>
+              <OwnershipProvider>
+                <WardenInviteProvider>
+                  <StatusBar style="dark" />
+                  <RootNavigator />
+                </WardenInviteProvider>
+              </OwnershipProvider>
             </AccessProvider>
           </OnboardingProvider>
         </AuthProvider>

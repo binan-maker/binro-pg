@@ -25,6 +25,7 @@ import {
 } from '@/features/auth';
 import { useWardenInvite } from '@/features/invitations';
 import { useOnboarding } from '@/features/onboarding';
+import { useOwnership } from '@/features/ownership';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
@@ -51,6 +52,10 @@ export default function SignInScreen() {
     refreshStatus: refreshOnboardingStatus,
   } = useOnboarding();
   const { hasPendingToken } = useWardenInvite();
+  const {
+    status: incomingTransferStatus,
+    hasPendingTransfer: hasPendingIncomingTransfer,
+  } = useOwnership();
   const guards = useRouteGuards();
 
   const remainingCooldownSeconds = useOtpCooldown(resendCooldownEndsAtMs);
@@ -223,19 +228,24 @@ export default function SignInScreen() {
       );
     }
 
-    if (onboardingStatus === 'loading' || onboardingStatus === 'unauthenticated') {
+    if (
+      onboardingStatus === 'loading' ||
+      onboardingStatus === 'unauthenticated' ||
+      incomingTransferStatus === 'loading' ||
+      incomingTransferStatus === 'unauthenticated'
+    ) {
       return (
         <ScreenContainer
           header={
             <ScreenHeader
               title="Account Verified"
-              subtitle="Checking owner setup"
+              subtitle="Checking account access"
               showBack
             />
           }>
           <LoadingState
-            title="Checking owner setup..."
-            description="Verifying your owner profile and PG property setup."
+            title="Checking account setup..."
+            description="Checking pending business ownership transfers and your PG property setup."
           />
         </ScreenContainer>
       );
@@ -351,6 +361,15 @@ export default function SignInScreen() {
                 disabled={isSigningOut}
                 fullWidth
                 onPress={() => router.replace(guards.defaultAuthenticatedDestination)}
+              />
+            ) : hasPendingIncomingTransfer ? (
+              <AppButton
+                label="Review Incoming Ownership Transfer"
+                disabled={isSigningOut}
+                fullWidth
+                onPress={() =>
+                  router.replace(APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER)
+                }
               />
             ) : (
               <AppButton

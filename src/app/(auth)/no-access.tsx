@@ -16,6 +16,7 @@ import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { useAccess } from '@/features/access';
 import { formatIndianPhoneDisplay, useAuth } from '@/features/auth';
 import { useOnboarding } from '@/features/onboarding';
+import { useOwnership } from '@/features/ownership';
 import {
   type OwnedPropertyRecord,
   type PropertyManagementSnapshot,
@@ -40,6 +41,10 @@ export default function NoAccessScreen() {
   } = useAccess();
   const { status: onboardingStatus, refreshStatus: refreshOnboardingStatus } =
     useOnboarding();
+  const {
+    hasPendingTransfer: hasPendingIncomingTransfer,
+    refreshPendingTransfers,
+  } = useOwnership();
 
   const [controller] = useState(() =>
     createPropertyManagementController({
@@ -117,6 +122,7 @@ export default function NoAccessScreen() {
       await Promise.all([
         refreshAccess({ forceFresh: true }),
         refreshOnboardingStatus(),
+        refreshPendingTransfers(),
         shouldCheckOwnedArchived
           ? controller.refreshArchivedProperties()
           : Promise.resolve(),
@@ -414,9 +420,26 @@ export default function NoAccessScreen() {
         ) : null}
 
         <View style={styles.actionStack}>
+          {hasPendingIncomingTransfer ? (
+            <AppButton
+              label="Review Pending Business Ownership Transfer"
+              variant="primary"
+              leadingIcon="building"
+              disabled={isRefreshing || isSigningOut || isReactivating}
+              fullWidth
+              onPress={() =>
+                router.push(APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER)
+              }
+            />
+          ) : null}
+
           <AppButton
             label="Open Warden Invitation"
-            variant={hasOwnedArchived ? 'outline' : 'primary'}
+            variant={
+              hasOwnedArchived || hasPendingIncomingTransfer
+                ? 'outline'
+                : 'primary'
+            }
             leadingIcon="staff"
             disabled={isRefreshing || isSigningOut || isReactivating}
             fullWidth
