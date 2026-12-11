@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 
@@ -45,6 +46,11 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Pending Owners',
     href: '/pending-owners',
     icon: UserCheck,
+  },
+  {
+    label: 'Tenants',
+    href: '/tenants',
+    icon: Users,
   },
   {
     label: 'Subscription Plans',

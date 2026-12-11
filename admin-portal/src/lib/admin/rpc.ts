@@ -5,8 +5,10 @@ import {
   auditLogFilterSchema,
   businessFilterSchema,
   pendingRegistrationFilterSchema,
+  propertyInventoryQuerySchema,
   subscriptionFilterSchema,
   subscriptionPaymentFilterSchema,
+  tenantFilterSchema,
   uuidSchema,
 } from '@/lib/validation/admin-queries';
 import {
@@ -37,6 +39,12 @@ import type {
   AddPropertyToBusinessResult,
   AdminBusinessDetail,
   AdminBusinessListItem,
+  AdminTenantAuditLogItem,
+  AdminTenantCurrentOccupancy,
+  AdminTenantDetail,
+  AdminTenantListItem,
+  AdminTenantStayItem,
+  BusinessStatus,
   CancelPendingOwnerResult,
   CreateBusinessWithOwnerResult,
   CreateSubscriptionResult,
@@ -44,11 +52,14 @@ import type {
   PendingOwnerRegistrationItem,
   PlatformAuditLogItem,
   PortalOverviewMetrics,
+  PropertyInventoryBedItem,
   RecordSubscriptionPaymentResult,
   RejectOrReversePaymentResult,
   SubscriptionListItem,
   SubscriptionPaymentListItem,
   SubscriptionPlanItem,
+  TenantStatus,
+  TenantStayStatus,
   UpdateBusinessStatusResult,
   UpdateSubscriptionStatusResult,
   VerifiedPlatformAdmin,
@@ -641,5 +652,390 @@ export async function rejectOrReverseSubscriptionPayment(
   }
 
   return data as RejectOrReversePaymentResult;
+}
+
+const DISALLOWED_AUDIT_RECORD_KEYS = new Set([
+  'actor_user_id',
+  'created_by',
+  'closed_by',
+  'owner_user_id',
+  'user_id',
+]);
+
+function sanitizeAuditRecord(
+  value: unknown,
+): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const result: Record<string, unknown> = {};
+  for (const [key, entryValue] of Object.entries(
+    value as Record<string, unknown>,
+  )) {
+    if (!DISALLOWED_AUDIT_RECORD_KEYS.has(key)) {
+      result[key] = entryValue;
+    }
+  }
+  return result;
+}
+
+function asNullableString(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function asRequiredString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+function asBoolean(value: unknown): boolean {
+  return value === true;
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return fallback;
+}
+
+export async function listTenants(
+  admin: VerifiedPlatformAdmin,
+  rawParams: Record<string, unknown> = {},
+): Promise<AdminTenantListItem[]> {
+  assertVerifiedPlatformAdmin(admin);
+  const params = tenantFilterSchema.parse(rawParams);
+  const offset = (params.page - 1) * params.limit;
+  const client = getAdminServerClient();
+
+  const { data, error } = await client.rpc('admin_list_tenants', {
+    p_admin_id: admin.id,
+    p_business_id: params.businessId,
+    p_property_id: params.propertyId,
+    p_status: params.status,
+    p_occupancy: params.occupancy,
+    p_search: params.search,
+    p_limit: params.limit,
+    p_offset: offset,
+  });
+
+  if (error) {
+    throw new Error('Unable to load tenants directory.');
+  }
+
+  if (!Array.isArray(data)) {
+    return [];
+  }
+
+  return data.map((row) => {
+    const raw = (row ?? {}) as Record<string, unknown>;
+    return {
+      tenant_id: asRequiredString(raw.tenant_id),
+      property_id: asRequiredString(raw.property_id),
+      property_name: asRequiredString(raw.property_name),
+      property_status: asRequiredString(raw.property_status),
+      business_id: asNullableString(raw.business_id),
+      business_name: asNullableString(raw.business_name),
+      business_status: asNullableString(raw.business_status) as BusinessStatus | null,
+      full_name: asRequiredString(raw.full_name),
+      phone_e164: asNullableString(raw.phone_e164),
+      alternate_phone_e164: asNullableString(raw.alternate_phone_e164),
+      emergency_contact_name: asNullableString(raw.emergency_contact_name),
+      emergency_contact_phone_e164: asNullableString(
+        raw.emergency_contact_phone_e164,
+      ),
+      status: asRequiredString(raw.status, 'active') as TenantStatus,
+      has_active_stay: asBoolean(raw.has_active_stay),
+      active_stay_id: asNullableString(raw.active_stay_id),
+      check_in_date: asNullableString(raw.check_in_date),
+      bed_id: asNullableString(raw.bed_id),
+      bed_label: asNullableString(raw.bed_label),
+      room_id: asNullableString(raw.room_id),
+      room_label: asNullableString(raw.room_label),
+      floor_id: asNullableString(raw.floor_id),
+      floor_label: asNullableString(raw.floor_label),
+      building_id: asNullableString(raw.building_id),
+      building_name: asNullableString(raw.building_name),
+      created_by_admin_id: asNullableString(raw.created_by_admin_id),
+      created_by_admin_name: asNullableString(raw.created_by_admin_name),
+      import_batch_id: asNullableString(raw.import_batch_id),
+      created_at: asRequiredString(raw.created_at),
+      updated_at: asRequiredString(raw.updated_at),
+      total_count: asNumber(raw.total_count, 0),
+    };
+  });
+}
+
+export async function getTenantDetail(
+  admin: VerifiedPlatformAdmin,
+  tenantId: string,
+): Promise<AdminTenantDetail | null> {
+  assertVerifiedPlatformAdmin(admin);
+  const parsedId = uuidSchema.parse(tenantId);
+  const client = getAdminServerClient();
+
+  const { data, error } = await client.rpc('admin_get_tenant_detail', {
+    p_admin_id: admin.id,
+    p_tenant_id: parsedId,
+  });
+
+  if (error) {
+    if (
+      error.code === '23503' ||
+      error.message?.includes('Tenant not found')
+    ) {
+      return null;
+    }
+    throw new Error('Unable to load tenant detail record.');
+  }
+
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return null;
+  }
+
+  const raw = data as Record<string, unknown>;
+  const rawTenant = raw.tenant;
+  const rawProperty = raw.property;
+
+  if (
+    !rawTenant ||
+    typeof rawTenant !== 'object' ||
+    Array.isArray(rawTenant) ||
+    !rawProperty ||
+    typeof rawProperty !== 'object' ||
+    Array.isArray(rawProperty)
+  ) {
+    throw new Error('Unable to load tenant detail record.');
+  }
+
+  const tenantObj = rawTenant as Record<string, unknown>;
+  const propertyObj = rawProperty as Record<string, unknown>;
+  const businessObj =
+    raw.business &&
+    typeof raw.business === 'object' &&
+    !Array.isArray(raw.business)
+      ? (raw.business as Record<string, unknown>)
+      : null;
+
+  const occupancyObj =
+    raw.current_occupancy &&
+    typeof raw.current_occupancy === 'object' &&
+    !Array.isArray(raw.current_occupancy)
+      ? (raw.current_occupancy as Record<string, unknown>)
+      : null;
+
+  const currentOccupancy: AdminTenantCurrentOccupancy | null = occupancyObj
+    ? {
+        stay_id: asRequiredString(occupancyObj.stay_id),
+        status: asRequiredString(occupancyObj.status, 'active') as TenantStayStatus,
+        check_in_date: asRequiredString(occupancyObj.check_in_date),
+        notes: asNullableString(occupancyObj.notes),
+        bed_id: asRequiredString(occupancyObj.bed_id),
+        bed_label: asRequiredString(occupancyObj.bed_label),
+        bed_is_active: asBoolean(occupancyObj.bed_is_active),
+        room_id: asRequiredString(occupancyObj.room_id),
+        room_label: asRequiredString(occupancyObj.room_label),
+        room_is_active: asBoolean(occupancyObj.room_is_active),
+        floor_id: asRequiredString(occupancyObj.floor_id),
+        floor_label: asRequiredString(occupancyObj.floor_label),
+        floor_is_active: asBoolean(occupancyObj.floor_is_active),
+        building_id: asRequiredString(occupancyObj.building_id),
+        building_name: asRequiredString(occupancyObj.building_name),
+        building_is_active: asBoolean(occupancyObj.building_is_active),
+        created_by_admin_id: asNullableString(occupancyObj.created_by_admin_id),
+        created_by_admin_name: asNullableString(
+          occupancyObj.created_by_admin_name,
+        ),
+        import_batch_id: asNullableString(occupancyObj.import_batch_id),
+        created_at: asRequiredString(occupancyObj.created_at),
+      }
+    : null;
+
+  const rawStays = Array.isArray(raw.stays) ? raw.stays : [];
+  const stays: AdminTenantStayItem[] = rawStays
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+    )
+    .map((stay) => ({
+      stay_id: asRequiredString(stay.stay_id),
+      status: asRequiredString(stay.status, 'active') as TenantStayStatus,
+      previous_stay_id: asNullableString(stay.previous_stay_id),
+      check_in_date: asRequiredString(stay.check_in_date),
+      check_out_date: asNullableString(stay.check_out_date),
+      notes: asNullableString(stay.notes),
+      bed_id: asRequiredString(stay.bed_id),
+      bed_label: asRequiredString(stay.bed_label),
+      room_id: asRequiredString(stay.room_id),
+      room_label: asRequiredString(stay.room_label),
+      floor_id: asRequiredString(stay.floor_id),
+      floor_label: asRequiredString(stay.floor_label),
+      building_id: asRequiredString(stay.building_id),
+      building_name: asRequiredString(stay.building_name),
+      created_by_admin_id: asNullableString(stay.created_by_admin_id),
+      created_by_admin_name: asNullableString(stay.created_by_admin_name),
+      import_batch_id: asNullableString(stay.import_batch_id),
+      created_at: asRequiredString(stay.created_at),
+      updated_at: asRequiredString(stay.updated_at),
+    }));
+
+  const rawAuditLogs = Array.isArray(raw.audit_logs) ? raw.audit_logs : [];
+  const auditLogs: AdminTenantAuditLogItem[] = rawAuditLogs
+    .filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+    )
+    .map((log) => ({
+      id: asRequiredString(log.id),
+      entity_type: asRequiredString(log.entity_type),
+      entity_id: asRequiredString(log.entity_id),
+      action: asRequiredString(log.action),
+      actor_type: asRequiredString(log.actor_type),
+      actor_admin_id: asNullableString(log.actor_admin_id),
+      previous_state: sanitizeAuditRecord(log.previous_state),
+      new_state: sanitizeAuditRecord(log.new_state),
+      reason: asNullableString(log.reason),
+      metadata: sanitizeAuditRecord(log.metadata) ?? {},
+      created_at: asRequiredString(log.created_at),
+    }));
+
+  return {
+    tenant: {
+      id: asRequiredString(tenantObj.id),
+      property_id: asRequiredString(tenantObj.property_id),
+      full_name: asRequiredString(tenantObj.full_name),
+      phone_e164: asNullableString(tenantObj.phone_e164),
+      alternate_phone_e164: asNullableString(tenantObj.alternate_phone_e164),
+      emergency_contact_name: asNullableString(
+        tenantObj.emergency_contact_name,
+      ),
+      emergency_contact_phone_e164: asNullableString(
+        tenantObj.emergency_contact_phone_e164,
+      ),
+      notes: asNullableString(tenantObj.notes),
+      status: asRequiredString(tenantObj.status, 'active') as TenantStatus,
+      created_by_admin_id: asNullableString(tenantObj.created_by_admin_id),
+      created_by_admin_name: asNullableString(tenantObj.created_by_admin_name),
+      import_batch_id: asNullableString(tenantObj.import_batch_id),
+      created_at: asRequiredString(tenantObj.created_at),
+      updated_at: asRequiredString(tenantObj.updated_at),
+    },
+    business: businessObj
+      ? {
+          id: asRequiredString(businessObj.id),
+          name: asRequiredString(businessObj.name),
+          legal_name: asNullableString(businessObj.legal_name),
+          status: asRequiredString(businessObj.status) as BusinessStatus,
+          onboarding_status: asRequiredString(businessObj.onboarding_status),
+        }
+      : null,
+    property: {
+      id: asRequiredString(propertyObj.id),
+      name: asRequiredString(propertyObj.name),
+      city: asNullableString(propertyObj.city),
+      state: asNullableString(propertyObj.state),
+      status: asRequiredString(propertyObj.status),
+    },
+    current_occupancy: currentOccupancy,
+    stays,
+    audit_logs: auditLogs,
+  };
+}
+
+function mapPropertyInventoryError(error: {
+  code?: string;
+  message?: string;
+}): string | null {
+  const message = error.message ?? '';
+
+  if (
+    error.code === '23503' ||
+    message.includes('Target property or linked business not found')
+  ) {
+    return 'The selected property could not be found or is not linked to an eligible business.';
+  }
+  if (message.includes('Target property must be active')) {
+    return 'Property bed inventory is only available for active properties.';
+  }
+  if (message.includes('not eligible for internal tenant operations')) {
+    return 'Property bed inventory is only available for properties under active or pending-owner businesses.';
+  }
+  if (message.includes('property_id is required')) {
+    return 'Select a valid property to browse bed inventory.';
+  }
+  if (error.code === '23514') {
+    return 'This property is not currently eligible for bed inventory lookup.';
+  }
+
+  return null;
+}
+
+export async function listPropertyInventoryBeds(
+  admin: VerifiedPlatformAdmin,
+  rawParams: {
+    propertyId: string;
+    includeInactive?: boolean;
+  },
+): Promise<PropertyInventoryBedItem[]> {
+  assertVerifiedPlatformAdmin(admin);
+  const params = propertyInventoryQuerySchema.parse(rawParams);
+  const client = getAdminServerClient();
+
+  const { data, error } = await client.rpc(
+    'admin_list_property_inventory_beds',
+    {
+      p_admin_id: admin.id,
+      p_property_id: params.propertyId,
+      p_include_inactive: params.includeInactive,
+    },
+  );
+
+  if (error) {
+    const domainMessage = mapPropertyInventoryError(error);
+    if (domainMessage) {
+      throw new AdminRpcDomainError(domainMessage);
+    }
+    throw new Error('Unable to load property bed inventory.');
+  }
+
+  if (!Array.isArray(data)) {
+    return [];
+  }
+
+  return data.map((row) => {
+    const raw = (row ?? {}) as Record<string, unknown>;
+    return {
+      property_id: asRequiredString(raw.property_id),
+      property_name: asRequiredString(raw.property_name),
+      property_status: asRequiredString(raw.property_status),
+      business_id: asRequiredString(raw.business_id),
+      business_name: asRequiredString(raw.business_name),
+      business_status: asRequiredString(raw.business_status) as BusinessStatus,
+      building_id: asRequiredString(raw.building_id),
+      building_name: asRequiredString(raw.building_name),
+      building_is_active: asBoolean(raw.building_is_active),
+      floor_id: asRequiredString(raw.floor_id),
+      floor_label: asRequiredString(raw.floor_label),
+      floor_sort_order: asNumber(raw.floor_sort_order, 0),
+      floor_is_active: asBoolean(raw.floor_is_active),
+      room_id: asRequiredString(raw.room_id),
+      room_label: asRequiredString(raw.room_label),
+      room_is_active: asBoolean(raw.room_is_active),
+      bed_id: asRequiredString(raw.bed_id),
+      bed_label: asRequiredString(raw.bed_label),
+      bed_is_active: asBoolean(raw.bed_is_active),
+      is_effectively_active: asBoolean(raw.is_effectively_active),
+      is_occupied: asBoolean(raw.is_occupied),
+      active_stay_id: asNullableString(raw.active_stay_id),
+      active_tenant_id: asNullableString(raw.active_tenant_id),
+      active_tenant_name: asNullableString(raw.active_tenant_name),
+      active_check_in_date: asNullableString(raw.active_check_in_date),
+    };
+  });
 }
 

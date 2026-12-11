@@ -3,9 +3,12 @@ import test from 'node:test';
 
 import {
   businessFilterSchema,
+  normalizeOptionalQueryParam,
   paginationSchema,
   pendingRegistrationFilterSchema,
   searchTextSchema,
+  subscriptionFilterSchema,
+  subscriptionPaymentFilterSchema,
   uuidSchema,
 } from '@/lib/validation/admin-queries';
 import {
@@ -21,11 +24,13 @@ import {
 
 const VALID_UUID = '11111111-1111-4111-8111-111111111111';
 
-test('searchTextSchema trims, converts blank strings to null, and rejects control characters or oversize queries', () => {
+test('searchTextSchema trims, converts blank/null/undefined to null, and rejects control characters or oversize queries', () => {
   assert.equal(searchTextSchema.parse('   BinRo Residency   '), 'BinRo Residency');
   assert.equal(searchTextSchema.parse('   '), null);
   assert.equal(searchTextSchema.parse(undefined), null);
+  assert.equal(searchTextSchema.parse(null), null);
 
+  assert.throws(() => searchTextSchema.parse(123));
   assert.throws(() => searchTextSchema.parse('a'.repeat(121)), /120 characters/);
   assert.throws(() => searchTextSchema.parse('test\u0000drop'), /disallowed/);
   assert.throws(() => searchTextSchema.parse('line1\nline2'), /disallowed/);
@@ -40,6 +45,10 @@ test('uuidSchema accepts valid UUIDs and rejects malformed or injected values', 
 
 test('paginationSchema enforces defaults and bounds (1..200 limit, 0..100000 offset)', () => {
   assert.deepEqual(paginationSchema.parse({}), { limit: 50, offset: 0 });
+  assert.deepEqual(paginationSchema.parse({ limit: null, offset: null }), {
+    limit: 50,
+    offset: 0,
+  });
   assert.deepEqual(paginationSchema.parse({ limit: '25', offset: '100' }), {
     limit: 25,
     offset: 100,
@@ -52,11 +61,15 @@ test('paginationSchema enforces defaults and bounds (1..200 limit, 0..100000 off
   assert.throws(() => paginationSchema.parse({ limit: 12.5 }));
 });
 
-test('businessFilterSchema and pendingRegistrationFilterSchema accept only supported statuses', () => {
+test('directory filter schemas accept only supported statuses and allow re-parsing defaults with null fields', () => {
   for (const status of ['pending_owner', 'active', 'suspended', 'archived']) {
     const parsed = businessFilterSchema.parse({ status, limit: 25, offset: 0 });
     assert.equal(parsed.status, status);
   }
+  assert.deepEqual(
+    businessFilterSchema.parse(businessFilterSchema.parse({})),
+    { search: null, status: null, limit: 50, offset: 0 },
+  );
   assert.throws(() => businessFilterSchema.parse({ status: 'deleted' }));
 
   for (const status of [
@@ -70,7 +83,44 @@ test('businessFilterSchema and pendingRegistrationFilterSchema accept only suppo
     const parsed = pendingRegistrationFilterSchema.parse({ status });
     assert.equal(parsed.status, status);
   }
+  assert.deepEqual(
+    pendingRegistrationFilterSchema.parse(
+      pendingRegistrationFilterSchema.parse({}),
+    ),
+    { search: null, status: null, limit: 50, offset: 0 },
+  );
   assert.throws(() => pendingRegistrationFilterSchema.parse({ status: 'claimed' }));
+
+  const emptyParams = new URLSearchParams('');
+  assert.deepEqual(
+    subscriptionFilterSchema.parse({
+      businessId: normalizeOptionalQueryParam(emptyParams.get('businessId')),
+      status: normalizeOptionalQueryParam(emptyParams.get('status')),
+      limit: emptyParams.get('limit'),
+      offset: emptyParams.get('offset'),
+    }),
+    { businessId: null, status: null, limit: 50, offset: 0 },
+  );
+  assert.deepEqual(
+    subscriptionPaymentFilterSchema.parse({
+      verificationStatus: normalizeOptionalQueryParam(
+        emptyParams.get('verificationStatus'),
+      ),
+      businessId: normalizeOptionalQueryParam(emptyParams.get('businessId')),
+      subscriptionId: normalizeOptionalQueryParam(
+        emptyParams.get('subscriptionId'),
+      ),
+      limit: emptyParams.get('limit'),
+      offset: emptyParams.get('offset'),
+    }),
+    {
+      verificationStatus: null,
+      businessId: null,
+      subscriptionId: null,
+      limit: 50,
+      offset: 0,
+    },
+  );
 });
 
 test('normalizeIndianPhoneStrict and indianOwnerPhoneSchema normalize valid numbers and reject truncation or non-Indian numbers', () => {

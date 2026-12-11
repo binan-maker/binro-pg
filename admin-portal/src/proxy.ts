@@ -7,6 +7,7 @@ const PROTECTED_PREFIXES = [
   '/dashboard',
   '/businesses',
   '/pending-owners',
+  '/tenants',
   '/subscription-plans',
   '/subscriptions',
   '/payments',

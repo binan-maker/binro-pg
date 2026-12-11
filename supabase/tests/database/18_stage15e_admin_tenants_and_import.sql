@@ -1167,7 +1167,7 @@ SELECT is(
     SELECT
       count(*)::int || '|' ||
       max(created_by_admin_name) || '|' ||
-      bool_and(has_active_stay AND bed_label = 'B2-Free')
+      bool_and(has_active_stay AND bed_label = 'B2-Free')::text
     FROM public.admin_list_tenants(
       'e5000000-0000-0000-0000-000000000001',
       pg_catalog.current_setting('binro_test.s15e_biz_active', true)::uuid,
@@ -1179,7 +1179,7 @@ SELECT is(
       0
     )
   ),
-  '1|Stage 15E Platform Admin|t',
+  '1|Stage 15E Platform Admin|true',
   'admin_list_tenants filters cleanly by business, property, occupancy, and search while exposing admin attribution'
 );
 

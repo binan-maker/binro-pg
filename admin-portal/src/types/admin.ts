@@ -389,4 +389,164 @@ export interface RejectOrReversePaymentResult {
   reason: string;
 }
 
+export type TenantStatus = 'active' | 'archived';
 
+export type TenantOccupancyFilter = 'all' | 'occupied' | 'unassigned';
+
+export type TenantStayStatus = 'active' | 'vacated' | 'transferred';
+
+export interface AdminTenantListItem {
+  tenant_id: string;
+  property_id: string;
+  property_name: string;
+  property_status: string;
+  business_id: string | null;
+  business_name: string | null;
+  business_status: BusinessStatus | null;
+  full_name: string;
+  phone_e164: string | null;
+  alternate_phone_e164: string | null;
+  emergency_contact_name: string | null;
+  emergency_contact_phone_e164: string | null;
+  status: TenantStatus;
+  has_active_stay: boolean;
+  active_stay_id: string | null;
+  check_in_date: string | null;
+  bed_id: string | null;
+  bed_label: string | null;
+  room_id: string | null;
+  room_label: string | null;
+  floor_id: string | null;
+  floor_label: string | null;
+  building_id: string | null;
+  building_name: string | null;
+  created_by_admin_id: string | null;
+  created_by_admin_name: string | null;
+  import_batch_id: string | null;
+  created_at: string;
+  updated_at: string;
+  total_count: number;
+}
+
+export interface AdminTenantCurrentOccupancy {
+  stay_id: string;
+  status: TenantStayStatus;
+  check_in_date: string;
+  notes: string | null;
+  bed_id: string;
+  bed_label: string;
+  bed_is_active: boolean;
+  room_id: string;
+  room_label: string;
+  room_is_active: boolean;
+  floor_id: string;
+  floor_label: string;
+  floor_is_active: boolean;
+  building_id: string;
+  building_name: string;
+  building_is_active: boolean;
+  created_by_admin_id: string | null;
+  created_by_admin_name: string | null;
+  import_batch_id: string | null;
+  created_at: string;
+}
+
+export interface AdminTenantStayItem {
+  stay_id: string;
+  status: TenantStayStatus;
+  previous_stay_id: string | null;
+  check_in_date: string;
+  check_out_date: string | null;
+  notes: string | null;
+  bed_id: string;
+  bed_label: string;
+  room_id: string;
+  room_label: string;
+  floor_id: string;
+  floor_label: string;
+  building_id: string;
+  building_name: string;
+  created_by_admin_id: string | null;
+  created_by_admin_name: string | null;
+  import_batch_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminTenantAuditLogItem {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  action: string;
+  actor_type: string;
+  actor_admin_id: string | null;
+  previous_state: Record<string, unknown> | null;
+  new_state: Record<string, unknown> | null;
+  reason: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AdminTenantDetail {
+  tenant: {
+    id: string;
+    property_id: string;
+    full_name: string;
+    phone_e164: string | null;
+    alternate_phone_e164: string | null;
+    emergency_contact_name: string | null;
+    emergency_contact_phone_e164: string | null;
+    notes: string | null;
+    status: TenantStatus;
+    created_by_admin_id: string | null;
+    created_by_admin_name: string | null;
+    import_batch_id: string | null;
+    created_at: string;
+    updated_at: string;
+  };
+  business: {
+    id: string;
+    name: string;
+    legal_name: string | null;
+    status: BusinessStatus;
+    onboarding_status: string;
+  } | null;
+  property: {
+    id: string;
+    name: string;
+    city: string | null;
+    state: string | null;
+    status: string;
+  };
+  current_occupancy: AdminTenantCurrentOccupancy | null;
+  stays: AdminTenantStayItem[];
+  audit_logs: AdminTenantAuditLogItem[];
+}
+
+export interface PropertyInventoryBedItem {
+  property_id: string;
+  property_name: string;
+  property_status: string;
+  business_id: string;
+  business_name: string;
+  business_status: BusinessStatus;
+  building_id: string;
+  building_name: string;
+  building_is_active: boolean;
+  floor_id: string;
+  floor_label: string;
+  floor_sort_order: number;
+  floor_is_active: boolean;
+  room_id: string;
+  room_label: string;
+  room_is_active: boolean;
+  bed_id: string;
+  bed_label: string;
+  bed_is_active: boolean;
+  is_effectively_active: boolean;
+  is_occupied: boolean;
+  active_stay_id: string | null;
+  active_tenant_id: string | null;
+  active_tenant_name: string | null;
+  active_check_in_date: string | null;
+}
