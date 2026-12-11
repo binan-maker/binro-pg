@@ -44,3 +44,13 @@ example
 # generated native folders
 /ios
 /android
+
+# Admin Portal (standalone Next.js app — source stays tracked)
+/admin-portal/node_modules/
+/admin-portal/.next/
+/admin-portal/out/
+/admin-portal/.env
+/admin-portal/.env.*
+/admin-portal/.env*.local
+!/admin-portal/.env.example
+/admin-portal/*.tsbuildinfo

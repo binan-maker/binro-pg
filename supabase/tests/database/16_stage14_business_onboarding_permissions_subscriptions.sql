@@ -28,7 +28,7 @@ CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
 SET LOCAL search_path = extensions, public, pg_catalog;
 
-SELECT plan(80);
+SELECT plan(111);
 
 -- ----------------------------------------------------------------------------
 -- 1. Schema, RLS, Privileges & Stage 10 / 13 Invariants (1..14)
@@ -323,7 +323,7 @@ SELECT is(
 -- Auth users:
 --   d401...-0001 : forged-metadata attacker (claims is_admin in user/app meta, phone +919844400099)
 --   d401...-0002 : assigned initial warden W1 (+919844400002, phone confirmed)
---   d401...-0003 : unverified pending phone user (+919844400001, phone_confirmed_at IS NULL)
+--   d401...-0003 : unverified pending phone user (+919844400003, phone_confirmed_at IS NULL)
 --   d401...-0004 : real OTP-verified Owner O1 (+919844400001, phone_confirmed_at IS NOT NULL)
 --   d401...-0005 : second owner O2 for self-onboarding test (+919844400005, phone confirmed)
 --   d401...-0006 : second owner O3 for rejection test (+919844400006, phone confirmed)
@@ -363,7 +363,7 @@ VALUES
     'authenticated',
     'authenticated',
     'unverified.s14@example.test',
-    '+919844400001',
+    '+919844400003',
     NULL,
     '{"full_name":"Unverified Claimer"}'::jsonb,
     '{}'::jsonb,
@@ -418,13 +418,6 @@ VALUES
     now(),
     now()
   );
-
--- Note: handle_new_user() populated profiles; clear/avoid phone_e164 unique collision
--- between unverified user (0003) and verified owner (0004) by setting 0003 profile phone NULL
--- while preserving 0003 auth.users.phone = '+919844400001' with phone_confirmed_at IS NULL.
-UPDATE public.profiles
-SET full_name = 'Unverified Claimer', phone_e164 = NULL
-WHERE id = 'd4010000-0000-0000-0000-000000000003';
 
 INSERT INTO app_private.internal_admins (id, auth_user_id, admin_identifier, display_name, role, status)
 VALUES
@@ -606,6 +599,7 @@ SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
 DO $s14_create_pending$
 DECLARE
   v_res jsonb;
+  v_res_unverified jsonb;
 BEGIN
   v_res := public.admin_create_business_with_owner(
     'd4000000-0000-0000-0000-000000000001',
@@ -623,10 +617,23 @@ BEGIN
     'Initial onboarding without owner auth user'
   );
 
+  v_res_unverified := public.admin_create_business_with_owner(
+    'd4000000-0000-0000-0000-000000000001',
+    'Unverified Phone Ventures',
+    'Unverified Phone PG',
+    '15 MG Road',
+    'Bengaluru',
+    'Karnataka',
+    '560001',
+    '+919844400003',
+    'Unverified Claimer'
+  );
+
   PERFORM pg_catalog.set_config('binro_test.s14_b1', v_res ->> 'business_id', true);
   PERFORM pg_catalog.set_config('binro_test.s14_p1', v_res ->> 'property_id', true);
   PERFORM pg_catalog.set_config('binro_test.s14_r1', v_res ->> 'registration_id', true);
   PERFORM pg_catalog.set_config('binro_test.s14_w1_mem', v_res ->> 'initial_warden_membership_id', true);
+  PERFORM pg_catalog.set_config('binro_test.s14_r_unverified', v_res_unverified ->> 'registration_id', true);
 END
 $s14_create_pending$;
 
@@ -687,7 +694,7 @@ SELECT is(
 SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000003","role":"authenticated"}';
 
 SELECT is(
-  (SELECT count(*)::int FROM public.pending_owner_registrations WHERE id = pg_catalog.current_setting('binro_test.s14_r1', true)::uuid),
+  (SELECT count(*)::int FROM public.pending_owner_registrations WHERE id = pg_catalog.current_setting('binro_test.s14_r_unverified', true)::uuid),
   0,
   'Unverified phone user cannot read pending_owner_registrations via RLS even if raw phone matches'
 );
@@ -695,7 +702,7 @@ SELECT is(
 -- 30
 SELECT throws_ok(
   $$SELECT public.claim_pending_owner_business(
-      pg_catalog.current_setting('binro_test.s14_r1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14_r_unverified', true)::uuid,
       'Fake Owner'
     )$$,
   '42501',
@@ -1072,8 +1079,6 @@ DECLARE
   v_rm1 uuid;
   v_bed1 uuid;
   v_bed2 uuid;
-  v_ten uuid;
-  v_stay uuid;
 BEGIN
   INSERT INTO public.buildings (property_id, name, created_by)
   VALUES (v_p1, 'Main Wing', v_o1)
@@ -1101,21 +1106,36 @@ BEGIN
   VALUES (v_p1, v_rm1, '101-B', v_o1)
   RETURNING id INTO v_bed2;
 
-  v_ten := pg_catalog.current_setting('binro_test.s14_preclaim_tenant_id', true)::uuid;
-
-  INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date, status, created_by)
-  VALUES (v_p1, v_ten, v_bed1, CURRENT_DATE - 10, 'active', v_o1)
-  RETURNING id INTO v_stay;
-
   PERFORM pg_catalog.set_config('binro_test.s14_bldg1', v_bldg::text, true);
   PERFORM pg_catalog.set_config('binro_test.s14_flr1', v_flr1::text, true);
   PERFORM pg_catalog.set_config('binro_test.s14_flr_inactive', v_flr2::text, true);
   PERFORM pg_catalog.set_config('binro_test.s14_rm1', v_rm1::text, true);
   PERFORM pg_catalog.set_config('binro_test.s14_bed1', v_bed1::text, true);
   PERFORM pg_catalog.set_config('binro_test.s14_bed2', v_bed2::text, true);
-  PERFORM pg_catalog.set_config('binro_test.s14_stay1', v_stay::text, true);
 END
 $s14_seed_inventory$;
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+DO $s14_seed_initial_stay$
+DECLARE
+  v_p1 uuid := pg_catalog.current_setting('binro_test.s14_p1', true)::uuid;
+  v_o1 uuid := 'd4010000-0000-0000-0000-000000000004';
+  v_bed1 uuid := pg_catalog.current_setting('binro_test.s14_bed1', true)::uuid;
+  v_ten uuid := pg_catalog.current_setting('binro_test.s14_preclaim_tenant_id', true)::uuid;
+  v_stay uuid;
+BEGIN
+  INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date, status, created_by)
+  VALUES (v_p1, v_ten, v_bed1, CURRENT_DATE - 10, 'active', v_o1)
+  RETURNING id INTO v_stay;
+
+  PERFORM pg_catalog.set_config('binro_test.s14_stay1', v_stay::text, true);
+END
+$s14_seed_initial_stay$;
+
+RESET ROLE;
+RESET "request.jwt.claims";
 
 -- ----------------------------------------------------------------------------
 -- 5. Subscriptions, Payment Verification Gate & Write Gating (47..60)
@@ -1408,8 +1428,6 @@ SELECT throws_ok(
 
 -- 60: Reject pay2 cleanly, reactivate sub1, and verify cancelled subscription is terminal (23514)
 DO $s14_reactivate_sub1$
-DECLARE
-  v_b2_sub_id uuid;
 BEGIN
   PERFORM public.admin_reject_or_reverse_subscription_payment(
     'd4000000-0000-0000-0000-000000000001',
@@ -1424,24 +1442,40 @@ BEGIN
     CURRENT_DATE + 30,
     'Restored after clearance'
   );
+END
+$s14_reactivate_sub1$;
 
+RESET ROLE;
+RESET "request.jwt.claims";
+
+DO $s14_lookup_b2_sub$
+DECLARE
+  v_b2_sub_id uuid;
+BEGIN
   SELECT s.id
   INTO v_b2_sub_id
   FROM public.subscriptions AS s
   WHERE s.business_id = pg_catalog.current_setting('binro_test.s14_b2', true)::uuid
   LIMIT 1;
 
+  PERFORM pg_catalog.set_config('binro_test.s14_b2_sub', v_b2_sub_id::text, true);
+END
+$s14_lookup_b2_sub$;
+
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+DO $s14_cancel_b2_sub$
+BEGIN
   PERFORM public.admin_update_subscription_status(
     'd4000000-0000-0000-0000-000000000001',
-    v_b2_sub_id,
+    pg_catalog.current_setting('binro_test.s14_b2_sub', true)::uuid,
     'cancelled',
     NULL,
     'Permanent cancellation test'
   );
-
-  PERFORM pg_catalog.set_config('binro_test.s14_b2_sub', v_b2_sub_id::text, true);
 END
-$s14_reactivate_sub1$;
+$s14_cancel_b2_sub$;
 
 SELECT throws_ok(
   $$SELECT public.admin_update_subscription_status(
@@ -1789,10 +1823,9 @@ DECLARE
   v_arch_bed1 uuid;
   v_arch_bed2 uuid;
   v_arch_t uuid;
-  v_arch_stay uuid;
 BEGIN
   INSERT INTO public.properties (owner_user_id, name, city, status)
-  VALUES (v_o1, 'Archived Test PG', 'Bengaluru', 'archived')
+  VALUES (v_o1, 'Archived Test PG', 'Bengaluru', 'active')
   RETURNING id INTO v_arch_p;
 
   INSERT INTO public.buildings (property_id, name, created_by)
@@ -1819,14 +1852,41 @@ BEGIN
   VALUES (v_arch_p, 'Arch Tenant', '+919855500088', 'active', v_o1)
   RETURNING id INTO v_arch_t;
 
+  PERFORM pg_catalog.set_config('binro_test.s14_arch_p', v_arch_p::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14_arch_bed1', v_arch_bed1::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14_arch_bed2', v_arch_bed2::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14_arch_t', v_arch_t::text, true);
+END
+$s14_seed_archived_prop$;
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+DO $s14_seed_archived_stay$
+DECLARE
+  v_o1 uuid := 'd4010000-0000-0000-0000-000000000004';
+  v_arch_p uuid := pg_catalog.current_setting('binro_test.s14_arch_p', true)::uuid;
+  v_arch_bed1 uuid := pg_catalog.current_setting('binro_test.s14_arch_bed1', true)::uuid;
+  v_arch_t uuid := pg_catalog.current_setting('binro_test.s14_arch_t', true)::uuid;
+  v_arch_stay uuid;
+BEGIN
   INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date, status, created_by)
   VALUES (v_arch_p, v_arch_t, v_arch_bed1, CURRENT_DATE - 5, 'active', v_o1)
   RETURNING id INTO v_arch_stay;
 
   PERFORM pg_catalog.set_config('binro_test.s14_arch_stay', v_arch_stay::text, true);
-  PERFORM pg_catalog.set_config('binro_test.s14_arch_bed2', v_arch_bed2::text, true);
 END
-$s14_seed_archived_prop$;
+$s14_seed_archived_stay$;
+
+RESET ROLE;
+RESET "request.jwt.claims";
+
+-- Construct defensive fixture (archived property retaining an active stay) inside the rolled-back transaction.
+ALTER TABLE public.properties DISABLE TRIGGER guard_property_archival_trg;
+UPDATE public.properties
+SET status = 'archived'
+WHERE id = pg_catalog.current_setting('binro_test.s14_arch_p', true)::uuid;
+ALTER TABLE public.properties ENABLE TRIGGER guard_property_archival_trg;
 
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
@@ -1876,7 +1936,702 @@ SELECT throws_ok(
   'Direct DELETE on Stage 14 protected tables (property_member_permissions) is rejected with 42501'
 );
 
+-- ----------------------------------------------------------------------------
+-- 7. Stage 14D Regression Coverage: Entitlement ACLs, Inventory RLS &
+--    Cross-Property Occupancy Isolation (81..111)
+-- ----------------------------------------------------------------------------
+
+-- 81: Private entitlement helpers deny EXECUTE to authenticated and anon
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  (
+    pg_catalog.has_function_privilege('authenticated', 'app_private.is_property_entitled_for_write(uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.is_property_entitled_for_write(uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.is_property_entitled_for_read(uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.is_property_entitled_for_read(uuid)', 'EXECUTE')
+  ),
+  false,
+  'Stage 14D: Private entitlement helpers deny EXECUTE to authenticated and anon'
+);
+
+-- 82: Private entitlement helpers deny EXECUTE to PUBLIC via explicit pg_catalog.aclexplode inspection
+SELECT is(
+  (
+    SELECT count(*)::int
+    FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'app_private'
+      AND p.proname IN ('is_property_entitled_for_write', 'is_property_entitled_for_read')
+      AND (
+        p.proacl IS NULL
+        OR EXISTS (
+          SELECT 1
+          FROM pg_catalog.aclexplode(p.proacl) AS a
+          WHERE a.grantee = 0::oid
+            AND a.privilege_type = 'EXECUTE'
+        )
+      )
+  ),
+  0,
+  'Stage 14D: Private entitlement helpers do not grant EXECUTE to PUBLIC (grantee 0) in pg_proc.proacl'
+);
+
+-- Seed cross-property & warden-isolation regression fixtures (as postgres)
+DO $s14d_seed_regression$
+DECLARE
+  v_o1 uuid := 'd4010000-0000-0000-0000-000000000004';
+  v_o3 uuid := 'd4010000-0000-0000-0000-000000000006';
+  v_w_outsider uuid := 'd4010000-0000-0000-0000-000000000007';
+  v_b1 uuid := pg_catalog.current_setting('binro_test.s14_b1', true)::uuid;
+  v_p1 uuid := pg_catalog.current_setting('binro_test.s14_p1', true)::uuid;
+  v_p1_annex uuid;
+  v_annex_bldg uuid;
+  v_annex_flr uuid;
+  v_annex_rm uuid;
+  v_annex_bed uuid;
+  v_annex_ten uuid;
+  v_p3 uuid;
+  v_p3_bldg uuid;
+  v_p3_flr uuid;
+  v_p3_rm uuid;
+  v_p3_bed uuid;
+  v_p3_ten uuid;
+  v_p1_extra_ten uuid;
+  v_p1_active_stay uuid;
+  v_w_p1_mem uuid;
+  v_w_annex_mem uuid;
+BEGIN
+  -- Locate Owner O1's second property created in Test 46
+  SELECT bp.property_id
+  INTO v_p1_annex
+  FROM public.business_properties AS bp
+  WHERE bp.business_id = v_b1
+    AND bp.property_id <> v_p1
+  LIMIT 1;
+
+  INSERT INTO public.buildings (property_id, name, created_by)
+  VALUES (v_p1_annex, 'Annex Block 14D', v_o1)
+  RETURNING id INTO v_annex_bldg;
+
+  INSERT INTO public.floors (property_id, building_id, floor_label, sort_order, created_by)
+  VALUES (v_p1_annex, v_annex_bldg, 'Annex Ground', 0, v_o1)
+  RETURNING id INTO v_annex_flr;
+
+  INSERT INTO public.rooms (property_id, floor_id, room_label, created_by)
+  VALUES (v_p1_annex, v_annex_flr, 'AX-101', v_o1)
+  RETURNING id INTO v_annex_rm;
+
+  INSERT INTO public.beds (property_id, room_id, bed_label, created_by)
+  VALUES (v_p1_annex, v_annex_rm, 'AX-101-A', v_o1)
+  RETURNING id INTO v_annex_bed;
+
+  INSERT INTO public.tenants (property_id, full_name, phone_e164, status, created_by)
+  VALUES (v_p1_annex, 'Annex Cross Tenant', '+919855500101', 'active', v_o1)
+  RETURNING id INTO v_annex_ten;
+
+  -- Seed Owner O3's active, entitled foreign property for pure cross-tenant isolation checks
+  INSERT INTO public.properties (owner_user_id, name, city, status)
+  VALUES (v_o3, 'Foreign Entitled PG 14D', 'Pune', 'active')
+  RETURNING id INTO v_p3;
+
+  INSERT INTO public.buildings (property_id, name, created_by)
+  VALUES (v_p3, 'Foreign Block', v_o3)
+  RETURNING id INTO v_p3_bldg;
+
+  INSERT INTO public.floors (property_id, building_id, floor_label, sort_order, created_by)
+  VALUES (v_p3, v_p3_bldg, 'Foreign Floor', 0, v_o3)
+  RETURNING id INTO v_p3_flr;
+
+  INSERT INTO public.rooms (property_id, floor_id, room_label, created_by)
+  VALUES (v_p3, v_p3_flr, 'F-101', v_o3)
+  RETURNING id INTO v_p3_rm;
+
+  INSERT INTO public.beds (property_id, room_id, bed_label, created_by)
+  VALUES (v_p3, v_p3_rm, 'F-101-A', v_o3)
+  RETURNING id INTO v_p3_bed;
+
+  INSERT INTO public.tenants (property_id, full_name, phone_e164, status, created_by)
+  VALUES (v_p3, 'Foreign Tenant 14D', '+919855500102', 'active', v_o3)
+  RETURNING id INTO v_p3_ten;
+
+  -- Extra vacant tenant & current active stay on P1
+  INSERT INTO public.tenants (property_id, full_name, phone_e164, status, created_by)
+  VALUES (v_p1, 'P1 Vacant Tenant 14D', '+919855500103', 'active', v_o1)
+  RETURNING id INTO v_p1_extra_ten;
+
+  SELECT ts.id
+  INTO v_p1_active_stay
+  FROM public.tenant_stays AS ts
+  WHERE ts.property_id = v_p1
+    AND ts.status = 'active'
+  LIMIT 1;
+
+  -- Assign user 0007 as active warden on BOTH P1 (occupancy edit) and P1 Annex (zero inspection)
+  INSERT INTO public.property_members (property_id, user_id, role, status, invited_by)
+  VALUES (v_p1, v_w_outsider, 'warden', 'active', v_o1)
+  RETURNING id INTO v_w_p1_mem;
+
+  INSERT INTO public.property_members (property_id, user_id, role, status, invited_by)
+  VALUES (v_p1_annex, v_w_outsider, 'warden', 'active', v_o1)
+  RETURNING id INTO v_w_annex_mem;
+
+  PERFORM pg_catalog.set_config('binro_test.s14d_p1_annex', v_p1_annex::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14d_annex_bed', v_annex_bed::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14d_annex_ten', v_annex_ten::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14d_p3_bed', v_p3_bed::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14d_p3_ten', v_p3_ten::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14d_p1_extra_ten', v_p1_extra_ten::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14d_p1_active_stay', v_p1_active_stay::text, true);
+  PERFORM pg_catalog.set_config('binro_test.s14d_w_annex_mem', v_w_annex_mem::text, true);
+END
+$s14d_seed_regression$;
+
+-- Owner O1 revokes room/tenant/occupancy inspection on P1 Annex for dual-assigned warden 0007
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+DO $s14d_restrict_warden_annex$
+DECLARE
+  v_annex uuid := pg_catalog.current_setting('binro_test.s14d_p1_annex', true)::uuid;
+  v_w_mem uuid := pg_catalog.current_setting('binro_test.s14d_w_annex_mem', true)::uuid;
+BEGIN
+  PERFORM public.set_warden_permission(v_annex, v_w_mem, 'room_bed_management', 'none');
+  PERFORM public.set_warden_permission(v_annex, v_w_mem, 'tenant_management', 'none');
+  PERFORM public.set_warden_permission(v_annex, v_w_mem, 'occupancy_management', 'none');
+END
+$s14d_restrict_warden_annex$;
+
+-- 83: Direct INSERT on buildings, floors, rooms, beds succeeds for active entitled owner
+SELECT lives_ok(
+  $$
+    DO $ins$
+    DECLARE
+      v_p1 uuid := pg_catalog.current_setting('binro_test.s14_p1', true)::uuid;
+      v_b uuid;
+      v_f uuid;
+      v_r uuid;
+      v_bed uuid;
+    BEGIN
+      INSERT INTO public.buildings (property_id, name)
+      VALUES (v_p1, 'Direct RLS Wing 14D')
+      RETURNING id INTO v_b;
+
+      INSERT INTO public.floors (property_id, building_id, floor_label, sort_order)
+      VALUES (v_p1, v_b, 'Direct RLS Floor 1', 1)
+      RETURNING id INTO v_f;
+
+      INSERT INTO public.rooms (property_id, floor_id, room_label)
+      VALUES (v_p1, v_f, 'DR-101')
+      RETURNING id INTO v_r;
+
+      INSERT INTO public.beds (property_id, room_id, bed_label)
+      VALUES (v_p1, v_r, 'DR-101-A')
+      RETURNING id INTO v_bed;
+
+      PERFORM pg_catalog.set_config('binro_test.s14d_dir_b', v_b::text, true);
+      PERFORM pg_catalog.set_config('binro_test.s14d_dir_f', v_f::text, true);
+      PERFORM pg_catalog.set_config('binro_test.s14d_dir_r', v_r::text, true);
+      PERFORM pg_catalog.set_config('binro_test.s14d_dir_bed', v_bed::text, true);
+    END
+    $ins$;
+  $$,
+  'Stage 14D: Active entitled authenticated owner can directly INSERT buildings, floors, rooms, and beds'
+);
+
+-- 84: Direct UPDATE on buildings, floors, rooms, beds succeeds for active entitled owner
+SELECT lives_ok(
+  $$
+    DO $upd$
+    BEGIN
+      UPDATE public.buildings
+      SET name = 'Direct RLS Wing 14D Updated'
+      WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_b', true)::uuid;
+
+      UPDATE public.floors
+      SET floor_label = 'Direct RLS Floor 1 Updated'
+      WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_f', true)::uuid;
+
+      UPDATE public.rooms
+      SET room_label = 'DR-101-Upd'
+      WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_r', true)::uuid;
+
+      UPDATE public.beds
+      SET bed_label = 'DR-101-A-Upd'
+      WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_bed', true)::uuid;
+    END
+    $upd$;
+  $$,
+  'Stage 14D: Active entitled authenticated owner can directly UPDATE buildings, floors, rooms, and beds'
+);
+
+-- 85: Direct INSERT still enforces created_by = auth.uid()
+SELECT throws_ok(
+  $$INSERT INTO public.buildings (property_id, name, created_by)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      'Spoofed Creator Wing',
+      'd4010000-0000-0000-0000-000000000002'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "buildings"',
+  'Stage 14D: Direct buildings INSERT still rejects spoofed created_by via RLS'
+);
+
+-- 86: Direct INSERT still enforces active parent hierarchy check
+SELECT throws_ok(
+  $$INSERT INTO public.rooms (property_id, floor_id, room_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14_flr_inactive', true)::uuid,
+      'Inactive-Parent-Room'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "rooms"',
+  'Stage 14D: Direct rooms INSERT still rejects inactive parent floor via RLS'
+);
+
+-- 87..91: Expired / read_only_grace subscription denies direct owner inventory INSERT & UPDATE via RLS
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+SELECT public.admin_update_subscription_status(
+  'd4000000-0000-0000-0000-000000000001',
+  pg_catalog.current_setting('binro_test.s14_sub1', true)::uuid,
+  'active',
+  CURRENT_DATE - 1,
+  'Stage 14D expired read_only_grace inventory check'
+);
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+-- 87
+SELECT throws_ok(
+  $$INSERT INTO public.buildings (property_id, name)
+    VALUES (pg_catalog.current_setting('binro_test.s14_p1', true)::uuid, 'Grace Blocked Bldg')$$,
+  '42501',
+  'new row violates row-level security policy for table "buildings"',
+  'Stage 14D: read_only_grace denies direct buildings INSERT with RLS 42501 (not helper permission denied)'
+);
+
+-- 88
+SELECT throws_ok(
+  $$INSERT INTO public.floors (property_id, building_id, floor_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_b', true)::uuid,
+      'Grace Blocked Flr'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "floors"',
+  'Stage 14D: read_only_grace denies direct floors INSERT with RLS 42501'
+);
+
+-- 89
+SELECT throws_ok(
+  $$INSERT INTO public.rooms (property_id, floor_id, room_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_f', true)::uuid,
+      'Grace Blocked Rm'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "rooms"',
+  'Stage 14D: read_only_grace denies direct rooms INSERT with RLS 42501'
+);
+
+-- 90
+SELECT throws_ok(
+  $$INSERT INTO public.beds (property_id, room_id, bed_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_r', true)::uuid,
+      'Grace Blocked Bed'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "beds"',
+  'Stage 14D: read_only_grace denies direct beds INSERT with RLS 42501'
+);
+
+-- 91
+WITH upd_b AS (
+  UPDATE public.buildings SET name = 'Grace Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_b', true)::uuid
+  RETURNING 1
+),
+upd_f AS (
+  UPDATE public.floors SET floor_label = 'Grace Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_f', true)::uuid
+  RETURNING 1
+),
+upd_r AS (
+  UPDATE public.rooms SET room_label = 'Grace Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_r', true)::uuid
+  RETURNING 1
+),
+upd_bed AS (
+  UPDATE public.beds SET bed_label = 'Grace Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_bed', true)::uuid
+  RETURNING 1
+)
+SELECT is(
+  (SELECT count(*)::int FROM upd_b) +
+  (SELECT count(*)::int FROM upd_f) +
+  (SELECT count(*)::int FROM upd_r) +
+  (SELECT count(*)::int FROM upd_bed),
+  0,
+  'Stage 14D: read_only_grace denies direct UPDATE across buildings, floors, rooms, and beds cleanly (0 rows)'
+);
+
+-- 92..96: Pending subscription denies direct owner inventory INSERT & UPDATE via RLS
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+SELECT public.admin_update_subscription_status(
+  'd4000000-0000-0000-0000-000000000001',
+  pg_catalog.current_setting('binro_test.s14_sub1', true)::uuid,
+  'pending',
+  NULL,
+  'Stage 14D pending inventory check'
+);
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+-- 92
+SELECT throws_ok(
+  $$INSERT INTO public.buildings (property_id, name)
+    VALUES (pg_catalog.current_setting('binro_test.s14_p1', true)::uuid, 'Pending Blocked Bldg')$$,
+  '42501',
+  'new row violates row-level security policy for table "buildings"',
+  'Stage 14D: pending subscription denies direct buildings INSERT with RLS 42501'
+);
+
+-- 93
+SELECT throws_ok(
+  $$INSERT INTO public.floors (property_id, building_id, floor_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_b', true)::uuid,
+      'Pending Blocked Flr'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "floors"',
+  'Stage 14D: pending subscription denies direct floors INSERT with RLS 42501'
+);
+
+-- 94
+SELECT throws_ok(
+  $$INSERT INTO public.rooms (property_id, floor_id, room_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_f', true)::uuid,
+      'Pending Blocked Rm'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "rooms"',
+  'Stage 14D: pending subscription denies direct rooms INSERT with RLS 42501'
+);
+
+-- 95
+SELECT throws_ok(
+  $$INSERT INTO public.beds (property_id, room_id, bed_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_r', true)::uuid,
+      'Pending Blocked Bed'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "beds"',
+  'Stage 14D: pending subscription denies direct beds INSERT with RLS 42501'
+);
+
+-- 96
+WITH upd_b AS (
+  UPDATE public.buildings SET name = 'Pending Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_b', true)::uuid
+  RETURNING 1
+),
+upd_f AS (
+  UPDATE public.floors SET floor_label = 'Pending Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_f', true)::uuid
+  RETURNING 1
+),
+upd_r AS (
+  UPDATE public.rooms SET room_label = 'Pending Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_r', true)::uuid
+  RETURNING 1
+),
+upd_bed AS (
+  UPDATE public.beds SET bed_label = 'Pending Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_bed', true)::uuid
+  RETURNING 1
+)
+SELECT is(
+  (SELECT count(*)::int FROM upd_b) +
+  (SELECT count(*)::int FROM upd_f) +
+  (SELECT count(*)::int FROM upd_r) +
+  (SELECT count(*)::int FROM upd_bed),
+  0,
+  'Stage 14D: pending subscription denies direct UPDATE across buildings, floors, rooms, and beds cleanly (0 rows)'
+);
+
+-- 97..101: Suspended subscription denies direct owner inventory INSERT & UPDATE via RLS
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+SELECT public.admin_update_subscription_status(
+  'd4000000-0000-0000-0000-000000000001',
+  pg_catalog.current_setting('binro_test.s14_sub1', true)::uuid,
+  'suspended',
+  NULL,
+  'Stage 14D suspended inventory check'
+);
+
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+-- 97
+SELECT throws_ok(
+  $$INSERT INTO public.buildings (property_id, name)
+    VALUES (pg_catalog.current_setting('binro_test.s14_p1', true)::uuid, 'Susp Blocked Bldg')$$,
+  '42501',
+  'new row violates row-level security policy for table "buildings"',
+  'Stage 14D: suspended subscription denies direct buildings INSERT with RLS 42501'
+);
+
+-- 98
+SELECT throws_ok(
+  $$INSERT INTO public.floors (property_id, building_id, floor_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_b', true)::uuid,
+      'Susp Blocked Flr'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "floors"',
+  'Stage 14D: suspended subscription denies direct floors INSERT with RLS 42501'
+);
+
+-- 99
+SELECT throws_ok(
+  $$INSERT INTO public.rooms (property_id, floor_id, room_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_f', true)::uuid,
+      'Susp Blocked Rm'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "rooms"',
+  'Stage 14D: suspended subscription denies direct rooms INSERT with RLS 42501'
+);
+
+-- 100
+SELECT throws_ok(
+  $$INSERT INTO public.beds (property_id, room_id, bed_label)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_dir_r', true)::uuid,
+      'Susp Blocked Bed'
+    )$$,
+  '42501',
+  'new row violates row-level security policy for table "beds"',
+  'Stage 14D: suspended subscription denies direct beds INSERT with RLS 42501'
+);
+
+-- 101
+WITH upd_b AS (
+  UPDATE public.buildings SET name = 'Susp Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_b', true)::uuid
+  RETURNING 1
+),
+upd_f AS (
+  UPDATE public.floors SET floor_label = 'Susp Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_f', true)::uuid
+  RETURNING 1
+),
+upd_r AS (
+  UPDATE public.rooms SET room_label = 'Susp Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_r', true)::uuid
+  RETURNING 1
+),
+upd_bed AS (
+  UPDATE public.beds SET bed_label = 'Susp Noop'
+  WHERE id = pg_catalog.current_setting('binro_test.s14d_dir_bed', true)::uuid
+  RETURNING 1
+)
+SELECT is(
+  (SELECT count(*)::int FROM upd_b) +
+  (SELECT count(*)::int FROM upd_f) +
+  (SELECT count(*)::int FROM upd_r) +
+  (SELECT count(*)::int FROM upd_bed),
+  0,
+  'Stage 14D: suspended subscription denies direct UPDATE across buildings, floors, rooms, and beds cleanly (0 rows)'
+);
+
+-- Restore s14_sub1 to active for cross-property occupancy tests
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+SELECT public.admin_update_subscription_status(
+  'd4000000-0000-0000-0000-000000000001',
+  pg_catalog.current_setting('binro_test.s14_sub1', true)::uuid,
+  'active',
+  CURRENT_DATE + 30,
+  'Restore active subscription for Stage 14D occupancy checks'
+);
+
+-- 102..107: Cross-property occupancy checks as Owner O1 (foreign = 42501, same-owner = 23503)
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000004","role":"authenticated"}';
+
+-- 102
+SELECT throws_ok(
+  $$INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_p1_extra_ten', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_p3_bed', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '42501',
+  NULL,
+  'Stage 14D: Direct tenant_stays INSERT referencing unauthorized foreign bed fails with 42501 (not 40001)'
+);
+
+-- 103
+SELECT throws_ok(
+  $$INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_p3_ten', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14_bed1', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '42501',
+  NULL,
+  'Stage 14D: Direct tenant_stays INSERT referencing unauthorized foreign tenant fails with 42501 (not 40001)'
+);
+
+-- 104
+SELECT throws_ok(
+  $$SELECT public.transfer_tenant_bed(
+      pg_catalog.current_setting('binro_test.s14d_p1_active_stay', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_p3_bed', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '42501',
+  NULL,
+  'Stage 14D: transfer_tenant_bed targeting unauthorized foreign bed fails with 42501 (not 40001)'
+);
+
+-- 105
+SELECT throws_ok(
+  $$INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_p1_extra_ten', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_annex_bed', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '23503',
+  NULL,
+  'Stage 14D: Direct tenant_stays INSERT referencing same-owner second property bed fails with 23503 (not 40001)'
+);
+
+-- 106
+SELECT throws_ok(
+  $$INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_annex_ten', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14_bed1', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '23503',
+  NULL,
+  'Stage 14D: Direct tenant_stays INSERT referencing same-owner second property tenant fails with 23503 (not 40001)'
+);
+
+-- 107
+SELECT throws_ok(
+  $$SELECT public.transfer_tenant_bed(
+      pg_catalog.current_setting('binro_test.s14d_p1_active_stay', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_annex_bed', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '23503',
+  NULL,
+  'Stage 14D: transfer_tenant_bed targeting same-owner second property bed fails with 23503 (not 40001)'
+);
+
+-- 108..110: Dual-assigned warden without inspection permission on second property gets 42501
+SET LOCAL "request.jwt.claims" = '{"sub":"d4010000-0000-0000-0000-000000000007","role":"authenticated"}';
+
+-- 108
+SELECT throws_ok(
+  $$INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_p1_extra_ten', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_annex_bed', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '42501',
+  NULL,
+  'Stage 14D: Warden without room_bed_management on second property gets 42501 on cross-property stay INSERT'
+);
+
+-- 109
+SELECT throws_ok(
+  $$INSERT INTO public.tenant_stays (property_id, tenant_id, bed_id, check_in_date)
+    VALUES (
+      pg_catalog.current_setting('binro_test.s14_p1', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_annex_ten', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14_bed1', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '42501',
+  NULL,
+  'Stage 14D: Warden without tenant_management on second property gets 42501 on cross-property tenant INSERT'
+);
+
+-- 110
+SELECT throws_ok(
+  $$SELECT public.transfer_tenant_bed(
+      pg_catalog.current_setting('binro_test.s14d_p1_active_stay', true)::uuid,
+      pg_catalog.current_setting('binro_test.s14d_annex_bed', true)::uuid,
+      CURRENT_DATE
+    )$$,
+  '42501',
+  NULL,
+  'Stage 14D: Warden without room_bed_management on second property gets 42501 on transfer_tenant_bed'
+);
+
+-- 111: Verify lock_and_validate_stay_target preserves top-down FOR SHARE locking and 40001 concurrency revalidation
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  (
+    SELECT
+      (def ~ 'FOR SHARE')
+      AND (def ~ 'serialization_failure')
+      AND (def ~ 'v_bed_room_id IS DISTINCT FROM v_disc_room_id')
+      AND (def ~ 'v_room_floor_id IS DISTINCT FROM v_disc_floor_id')
+      AND (def ~ 'v_floor_building_id IS DISTINCT FROM v_disc_building_id')
+    FROM (
+      SELECT pg_catalog.pg_get_functiondef('app_private.lock_and_validate_stay_target(uuid,uuid,uuid)'::regprocedure) AS def
+    ) AS q
+  ),
+  true,
+  'Stage 14D: lock_and_validate_stay_target retains top-down FOR SHARE locking and 40001 hierarchy revalidation guard'
+);
+
 SELECT * FROM finish();
 
 ROLLBACK;
+
 
