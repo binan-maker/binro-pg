@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 
 import { useAuth } from '@/features/auth';
-import { useWardenInvite } from '@/features/invitations';
+import { useWardenInvite } from '@/features/invitations/invite-flow-context-core';
 import { useOnboarding } from '@/features/onboarding';
 import { useOwnership } from '@/features/ownership/ownership-context-core';
 
