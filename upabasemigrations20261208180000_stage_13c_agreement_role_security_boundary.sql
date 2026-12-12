@@ -1,0 +1,88 @@
+warning: in the working copy of 'supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql', LF will be replaced by CRLF the next time Git touches it
+[1mdiff --git a/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql b/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql[m
+[1mindex 362a3ff..1a015ce 100644[m
+[1m--- a/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql[m
+[1m+++ b/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql[m
+[36m@@ -146,14 +146,29 @@[m [mBEGIN[m
+     JOIN pg_catalog.pg_roles AS r ON r.oid = am.roleid[m
+     JOIN pg_catalog.pg_roles AS m ON m.oid = am.member[m
+     WHERE ([m
+[31m-      r.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')[m
+[31m-      AND ([m
+[31m-        m.rolname IN ('anon', 'authenticated', 'authenticator', 'service_role', 'binro_agreement_writer', 'binro_stay_close_sync')[m
+[31m-        OR NOT m.rolsuper[m
+[32m+[m[32m  ([m
+[32m+[m[32m    r.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')[m
+[32m+[m[32m    AND ([m
+[32m+[m[32m      m.rolname IN ([m
+[32m+[m[32m        'anon',[m
+[32m+[m[32m        'authenticated',[m
+[32m+[m[32m        'authenticator',[m
+[32m+[m[32m        'service_role',[m
+[32m+[m[32m        'binro_agreement_writer',[m
+[32m+[m[32m        'binro_stay_close_sync'[m
+       )[m
+[31m-    ) OR ([m
+[31m-      m.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')[m
+[32m+[m[32m      OR NOT m.rolsuper[m
+     )[m
+[32m+[m[32m  )[m
+[32m+[m[32m  OR ([m
+[32m+[m[32m    m.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')[m
+[32m+[m[32m  )[m
+[32m+[m[32m)[m
+[32m+[m[32mAND NOT ([m
+[32m+[m[32m  r.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')[m
+[32m+[m[32m  AND m.rolname = current_user[m
+[32m+[m[32m  AND am.admin_option[m
+[32m+[m[32m)[m
+   LOOP[m
+     EXECUTE pg_catalog.format('REVOKE %I FROM %I', v_edge.role_name, v_edge.member_name);[m
+   END LOOP;[m
+[36m@@ -181,7 +196,11 @@[m [mBEGIN[m
+   PERFORM pg_catalog.set_config('app_private._stage13c_temp_sync_mem', 'off', true);[m
+ [m
+   IF NOT COALESCE(v_is_super, false) THEN[m
+[31m-    FOREACH v_exec_role IN ARRAY ARRAY['binro_agreement_writer', 'binro_stay_close_sync'] LOOP[m
+[32m+[m[32m    FOREACH v_exec_role IN ARRAY ARRAY[[m
+[32m+[m[32m      'binro_agreement_writer',[m
+[32m+[m[32m      'binro_stay_close_sync'[m
+[32m+[m[32m    ] LOOP[m
+[32m+[m
+       IF NOT EXISTS ([m
+         SELECT 1[m
+         FROM pg_catalog.pg_auth_members AS am[m
+[36m@@ -189,13 +208,27 @@[m [mBEGIN[m
+         JOIN pg_catalog.pg_roles AS m ON m.oid = am.member[m
+         WHERE r.rolname = v_exec_role[m
+           AND m.rolname = current_user[m
+[32m+[m[32m          AND am.admin_option[m
+       ) THEN[m
+[31m-        EXECUTE pg_catalog.format('GRANT %I TO %I', v_exec_role, current_user);[m
+[31m-        IF v_exec_role = 'binro_agreement_writer' THEN[m
+[31m-          PERFORM pg_catalog.set_config('app_private._stage13c_temp_writer_mem', 'on', true);[m
+[31m-        ELSE[m
+[31m-          PERFORM pg_catalog.set_config('app_private._stage13c_temp_sync_mem', 'on', true);[m
+[31m-        END IF;[m
+[32m+[m[32m        RAISE EXCEPTION[m
+[32m+[m[32m          'Migration role "%" lacks ADMIN OPTION on execution role "%"',[m
+[32m+[m[32m          current_user, v_exec_role;[m
+[32m+[m[32m      END IF;[m
+[32m+[m
+[32m+[m[32m      EXECUTE pg_catalog.format([m
+[32m+[m[32m        'GRANT %I TO %I WITH SET TRUE, INHERIT FALSE',[m
+[32m+[m[32m        v_exec_role,[m
+[32m+[m[32m        current_user[m
+[32m+[m[32m      );[m
+[32m+[m
+[32m+[m[32m      IF v_exec_role = 'binro_agreement_writer' THEN[m
+[32m+[m[32m        PERFORM pg_catalog.set_config([m
+[32m+[m[32m          'app_private._stage13c_temp_writer_mem', 'on', true[m
+[32m+[m[32m        );[m
+[32m+[m[32m      ELSE[m
+[32m+[m[32m        PERFORM pg_catalog.set_config([m
+[32m+[m[32m          'app_private._stage13c_temp_sync_mem', 'on', true[m
+[32m+[m[32m        );[m
+       END IF;[m
+     END LOOP;[m
+   END IF;[m

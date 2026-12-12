@@ -1,0 +1,447 @@
+﻿diff --git a/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql b/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql
+index 362a3ff..26c87c0 100644
+--- a/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql
++++ b/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql
+@@ -134,32 +134,108 @@ BEGIN
+ END
+ $stage_13c_create_roles$;
+ 
++
++
+ DO $stage_13c_isolate_memberships$
+ DECLARE
+   v_edge RECORD;
++  v_server_version integer :=
++    current_setting('server_version_num')::integer;
+ BEGIN
+-  -- Remove any direct membership from client roles, cross-role links, or
+-  -- non-superuser roles into either execution role (or vice versa).
+-  FOR v_edge IN
+-    SELECT DISTINCT r.rolname AS role_name, m.rolname AS member_name
+-    FROM pg_catalog.pg_auth_members AS am
+-    JOIN pg_catalog.pg_roles AS r ON r.oid = am.roleid
+-    JOIN pg_catalog.pg_roles AS m ON m.oid = am.member
+-    WHERE (
+-      r.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')
+-      AND (
+-        m.rolname IN ('anon', 'authenticated', 'authenticator', 'service_role', 'binro_agreement_writer', 'binro_stay_close_sync')
+-        OR NOT m.rolsuper
++  IF v_server_version >= 160000 THEN
++    FOR v_edge IN
++      SELECT DISTINCT
++        r.rolname AS role_name,
++        m.rolname AS member_name
++      FROM pg_catalog.pg_auth_members AS am
++      JOIN pg_catalog.pg_roles AS r ON r.oid = am.roleid
++      JOIN pg_catalog.pg_roles AS m ON m.oid = am.member
++      JOIN pg_catalog.pg_roles AS g ON g.oid = am.grantor
++      WHERE (
++        (
++          r.rolname IN (
++            'binro_agreement_writer',
++            'binro_stay_close_sync'
++          )
++          AND (
++            m.rolname IN (
++              'anon',
++              'authenticated',
++              'authenticator',
++              'service_role',
++              'binro_agreement_writer',
++              'binro_stay_close_sync'
++            )
++            OR NOT m.rolsuper
++          )
++        )
++        OR m.rolname IN (
++          'binro_agreement_writer',
++          'binro_stay_close_sync'
++        )
+       )
+-    ) OR (
+-      m.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')
+-    )
+-  LOOP
+-    EXECUTE pg_catalog.format('REVOKE %I FROM %I', v_edge.role_name, v_edge.member_name);
+-  END LOOP;
++      AND NOT (
++        r.rolname IN (
++          'binro_agreement_writer',
++          'binro_stay_close_sync'
++        )
++        AND m.rolname = current_user
++        AND g.rolsuper
++        AND am.admin_option
++        AND NOT am.set_option
++        AND NOT am.inherit_option
++      )
++    LOOP
++      EXECUTE pg_catalog.format(
++        'REVOKE %I FROM %I',
++        v_edge.role_name,
++        v_edge.member_name
++      );
++    END LOOP;
++  ELSE
++    FOR v_edge IN
++      SELECT DISTINCT
++        r.rolname AS role_name,
++        m.rolname AS member_name
++      FROM pg_catalog.pg_auth_members AS am
++      JOIN pg_catalog.pg_roles AS r ON r.oid = am.roleid
++      JOIN pg_catalog.pg_roles AS m ON m.oid = am.member
++      WHERE (
++        (
++          r.rolname IN (
++            'binro_agreement_writer',
++            'binro_stay_close_sync'
++          )
++          AND (
++            m.rolname IN (
++              'anon',
++              'authenticated',
++              'authenticator',
++              'service_role',
++              'binro_agreement_writer',
++              'binro_stay_close_sync'
++            )
++            OR NOT m.rolsuper
++          )
++        )
++        OR m.rolname IN (
++          'binro_agreement_writer',
++          'binro_stay_close_sync'
++        )
++      )
++    LOOP
++      EXECUTE pg_catalog.format(
++        'REVOKE %I FROM %I',
++        v_edge.role_name,
++        v_edge.member_name
++      );
++    END LOOP;
++  END IF;
+ END
+ $stage_13c_isolate_memberships$;
+ 
++
++
+ -- ----------------------------------------------------------------------------
+ -- 2. Establish Temporary Ownership-Transfer Prerequisites
+ -- ----------------------------------------------------------------------------
+@@ -167,41 +243,89 @@ $stage_13c_isolate_memberships$;
+ GRANT USAGE, CREATE ON SCHEMA public TO binro_agreement_writer;
+ GRANT USAGE, CREATE ON SCHEMA app_private TO binro_stay_close_sync;
+ 
++
+ DO $stage_13c_temp_membership$
+ DECLARE
+   v_is_super boolean;
+   v_exec_role text;
++  v_server_version integer :=
++    current_setting('server_version_num')::integer;
++  v_has_admin_membership boolean;
+ BEGIN
+   SELECT r.rolsuper
+   INTO v_is_super
+   FROM pg_catalog.pg_roles AS r
+   WHERE r.rolname = current_user;
+ 
+-  PERFORM pg_catalog.set_config('app_private._stage13c_temp_writer_mem', 'off', true);
+-  PERFORM pg_catalog.set_config('app_private._stage13c_temp_sync_mem', 'off', true);
++  PERFORM pg_catalog.set_config(
++    'app_private._stage13c_temp_writer_mem', 'off', true
++  );
++  PERFORM pg_catalog.set_config(
++    'app_private._stage13c_temp_sync_mem', 'off', true
++  );
+ 
+   IF NOT COALESCE(v_is_super, false) THEN
+-    FOREACH v_exec_role IN ARRAY ARRAY['binro_agreement_writer', 'binro_stay_close_sync'] LOOP
+-      IF NOT EXISTS (
+-        SELECT 1
+-        FROM pg_catalog.pg_auth_members AS am
+-        JOIN pg_catalog.pg_roles AS r ON r.oid = am.roleid
+-        JOIN pg_catalog.pg_roles AS m ON m.oid = am.member
+-        WHERE r.rolname = v_exec_role
+-          AND m.rolname = current_user
+-      ) THEN
+-        EXECUTE pg_catalog.format('GRANT %I TO %I', v_exec_role, current_user);
+-        IF v_exec_role = 'binro_agreement_writer' THEN
+-          PERFORM pg_catalog.set_config('app_private._stage13c_temp_writer_mem', 'on', true);
+-        ELSE
+-          PERFORM pg_catalog.set_config('app_private._stage13c_temp_sync_mem', 'on', true);
++    FOREACH v_exec_role IN ARRAY ARRAY[
++      'binro_agreement_writer',
++      'binro_stay_close_sync'
++    ]
++    LOOP
++      IF v_server_version >= 160000 THEN
++        EXECUTE $check$
++          SELECT EXISTS (
++            SELECT 1
++            FROM pg_catalog.pg_auth_members AS am
++            JOIN pg_catalog.pg_roles AS r
++              ON r.oid = am.roleid
++            JOIN pg_catalog.pg_roles AS m
++              ON m.oid = am.member
++            JOIN pg_catalog.pg_roles AS g
++              ON g.oid = am.grantor
++            WHERE r.rolname = $1
++              AND m.rolname = $2
++              AND g.rolsuper
++              AND am.admin_option
++              AND NOT am.set_option
++              AND NOT am.inherit_option
++          )
++        $check$
++        INTO v_has_admin_membership
++        USING v_exec_role, current_user;
++
++        IF NOT COALESCE(v_has_admin_membership, false) THEN
++          RAISE EXCEPTION
++            'Migration role "%" lacks the expected creator ADMIN membership for execution role "%"',
++            current_user, v_exec_role;
+         END IF;
++
++        EXECUTE pg_catalog.format(
++          'GRANT %I TO %I WITH SET TRUE, INHERIT FALSE',
++          v_exec_role,
++          current_user
++        );
++      ELSE
++        EXECUTE pg_catalog.format(
++          'GRANT %I TO %I',
++          v_exec_role,
++          current_user
++        );
++      END IF;
++
++      IF v_exec_role = 'binro_agreement_writer' THEN
++        PERFORM pg_catalog.set_config(
++          'app_private._stage13c_temp_writer_mem', 'on', true
++        );
++      ELSE
++        PERFORM pg_catalog.set_config(
++          'app_private._stage13c_temp_sync_mem', 'on', true
++        );
+       END IF;
+     END LOOP;
+   END IF;
+ END
+ $stage_13c_temp_membership$;
+ 
++
+ -- ----------------------------------------------------------------------------
+ -- 3. Establish Permanent Minimal Schema & Narrow FOR SHARE Helpers (OWNER TO postgres)
+ -- ----------------------------------------------------------------------------
+@@ -1842,43 +1966,178 @@ BEGIN
+     RAISE EXCEPTION 'Stage 13C verification failed: execution roles missing or over-privileged';
+   END IF;
+ 
+-  -- 10b. Verify complete membership isolation:
+-  --      * zero direct/transitive membership from client roles or cross-roles
+-  --      * zero direct/transitive non-superuser members (including migration actor)
+-  --      * zero outbound memberships held by execution roles
+-  WITH RECURSIVE role_graph(member_oid, role_oid) AS (
+-    SELECT am.member, am.roleid
+-    FROM pg_catalog.pg_auth_members AS am
+-    UNION
+-    SELECT rg.member_oid, am.roleid
+-    FROM role_graph AS rg
+-    JOIN pg_catalog.pg_auth_members AS am ON am.member = rg.role_oid
+-  )
+-  SELECT (
+-    EXISTS (
+-      SELECT 1
++
++  -- 10b. Verify complete membership isolation.
++  -- PostgreSQL 16+ permits only the restricted automatic creator
++  -- membership. PostgreSQL 15 permits no residual non-superuser membership.
++
++  IF current_setting('server_version_num')::integer >= 160000 THEN
++
++    EXECUTE $stage_13c_verify_pg16$
++      WITH RECURSIVE role_graph(member_oid, role_oid, depth, path) AS (
++        SELECT
++          am.member,
++          am.roleid,
++          1,
++          ARRAY[am.member, am.roleid]::oid[]
++        FROM pg_catalog.pg_auth_members AS am
++
++        UNION ALL
++
++        SELECT
++          rg.member_oid,
++          am.roleid,
++          rg.depth + 1,
++          rg.path || am.roleid
++        FROM role_graph AS rg
++        JOIN pg_catalog.pg_auth_members AS am
++          ON am.member = rg.role_oid
++        WHERE NOT (am.roleid = ANY(rg.path))
++      )
++      SELECT (
++        EXISTS (
++          SELECT 1
++          FROM role_graph AS rg
++          JOIN pg_catalog.pg_roles AS m ON m.oid = rg.member_oid
++          JOIN pg_catalog.pg_roles AS r ON r.oid = rg.role_oid
++          WHERE r.rolname IN (
++            'binro_agreement_writer',
++            'binro_stay_close_sync'
++          )
++          AND (
++            m.rolname IN (
++              'anon',
++              'authenticated',
++              'authenticator',
++              'service_role',
++              'binro_agreement_writer',
++              'binro_stay_close_sync'
++            )
++            OR (
++              NOT m.rolsuper
++              AND NOT (
++                m.rolname = current_user
++                AND rg.depth = 1
++                AND EXISTS (
++                  SELECT 1
++                  FROM pg_catalog.pg_auth_members AS am
++                  JOIN pg_catalog.pg_roles AS ar
++                    ON ar.oid = am.roleid
++                  JOIN pg_catalog.pg_roles AS ag
++                    ON ag.oid = am.grantor
++                  WHERE am.member = m.oid
++                    AND ar.oid = r.oid
++                    AND ag.rolsuper
++                    AND am.admin_option
++                    AND NOT am.set_option
++                    AND NOT am.inherit_option
++                )
++              )
++            )
++          )
++        )
++        OR EXISTS (
++          SELECT 1
++          FROM role_graph AS rg
++          JOIN pg_catalog.pg_roles AS m ON m.oid = rg.member_oid
++          WHERE m.rolname IN (
++            'binro_agreement_writer',
++            'binro_stay_close_sync'
++          )
++        )
++        OR EXISTS (
++          SELECT 1
++          FROM pg_catalog.pg_auth_members AS am
++          JOIN pg_catalog.pg_roles AS r ON r.oid = am.roleid
++          JOIN pg_catalog.pg_roles AS g ON g.oid = am.grantor
++          JOIN pg_catalog.pg_roles AS m ON m.oid = am.member
++          WHERE r.rolname IN (
++            'binro_agreement_writer',
++            'binro_stay_close_sync'
++          )
++          AND m.rolname = current_user
++          AND NOT (
++            g.rolsuper
++            AND am.admin_option
++            AND NOT am.set_option
++            AND NOT am.inherit_option
++          )
++        )
++        OR current_setting(
++          'app_private._stage13c_temp_writer_mem', true
++        ) = 'on'
++        OR current_setting(
++          'app_private._stage13c_temp_sync_mem', true
++        ) = 'on'
++      )
++    $stage_13c_verify_pg16$
++    INTO v_member_leak_exists;
++
++  ELSE
++
++    WITH RECURSIVE role_graph(member_oid, role_oid, path) AS (
++      SELECT
++        am.member,
++        am.roleid,
++        ARRAY[am.member, am.roleid]::oid[]
++      FROM pg_catalog.pg_auth_members AS am
++
++      UNION ALL
++
++      SELECT
++        rg.member_oid,
++        am.roleid,
++        rg.path || am.roleid
+       FROM role_graph AS rg
+-      JOIN pg_catalog.pg_roles AS m ON m.oid = rg.member_oid
+-      JOIN pg_catalog.pg_roles AS r ON r.oid = rg.role_oid
+-      WHERE r.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')
++      JOIN pg_catalog.pg_auth_members AS am
++        ON am.member = rg.role_oid
++      WHERE NOT (am.roleid = ANY(rg.path))
++    )
++    SELECT (
++      EXISTS (
++        SELECT 1
++        FROM role_graph AS rg
++        JOIN pg_catalog.pg_roles AS m ON m.oid = rg.member_oid
++        JOIN pg_catalog.pg_roles AS r ON r.oid = rg.role_oid
++        WHERE r.rolname IN (
++          'binro_agreement_writer',
++          'binro_stay_close_sync'
++        )
+         AND (
+-          m.rolname IN ('anon', 'authenticated', 'authenticator', 'service_role', 'binro_agreement_writer', 'binro_stay_close_sync')
++          m.rolname IN (
++            'anon',
++            'authenticated',
++            'authenticator',
++            'service_role',
++            'binro_agreement_writer',
++            'binro_stay_close_sync'
++          )
+           OR NOT m.rolsuper
+         )
++      )
++      OR EXISTS (
++        SELECT 1
++        FROM role_graph AS rg
++        JOIN pg_catalog.pg_roles AS m ON m.oid = rg.member_oid
++        WHERE m.rolname IN (
++          'binro_agreement_writer',
++          'binro_stay_close_sync'
++        )
++      )
++      OR current_setting(
++        'app_private._stage13c_temp_writer_mem', true
++      ) = 'on'
++      OR current_setting(
++        'app_private._stage13c_temp_sync_mem', true
++      ) = 'on'
+     )
+-    OR EXISTS (
+-      SELECT 1
+-      FROM role_graph AS rg
+-      JOIN pg_catalog.pg_roles AS m ON m.oid = rg.member_oid
+-      WHERE m.rolname IN ('binro_agreement_writer', 'binro_stay_close_sync')
+-    )
+-    OR pg_catalog.current_setting('app_private._stage13c_temp_writer_mem', true) = 'on'
+-    OR pg_catalog.current_setting('app_private._stage13c_temp_sync_mem', true) = 'on'
+-  )
+-  INTO v_member_leak_exists;
++    INTO v_member_leak_exists;
++
++  END IF;
+ 
+-  IF v_member_leak_exists THEN
+-    RAISE EXCEPTION 'Stage 13C verification failed: unexpected direct, transitive, cross-role, or non-superuser membership detected';
++  IF COALESCE(v_member_leak_exists, true) THEN
++    RAISE EXCEPTION
++      'Stage 13C verification failed: unexpected direct, transitive, cross-role, or non-superuser membership detected';
+   END IF;
+ 
+   -- 10c. Verify all 7 RPCs ownership, security mode, search_path, ACLs, helper usage, and zero direct FOR SHARE on properties/stays
