@@ -26,7 +26,7 @@ function asErrorLike(error: unknown): InvitationErrorLike {
  */
 export function classifyAndMapInvitationError(
   error: unknown,
-  operation: 'list' | 'create' | 'revoke' | 'accept'
+  operation: 'list' | 'create' | 'revoke' | 'accept' | 'validate'
 ): ClassifiedInvitationError {
   if (error instanceof SupabaseConfigurationError) {
     return {
@@ -285,6 +285,7 @@ export function classifyAndMapInvitationError(
     create: 'Unable to create the warden invitation right now. Please try again.',
     revoke: 'Unable to revoke this invitation right now. Please try again.',
     accept: 'Unable to accept this invitation right now. Please try again.',
+    validate: 'Unable to verify this invitation link right now. Please try again.',
   };
 
   return {

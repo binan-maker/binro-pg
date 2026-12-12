@@ -1,4 +1,4 @@
-﻿diff --git a/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql b/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql
+diff --git a/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql b/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql
 index 362a3ff..26c87c0 100644
 --- a/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql
 +++ b/supabase/migrations/20261208180000_stage_13c_agreement_role_security_boundary.sql

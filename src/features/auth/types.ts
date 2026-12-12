@@ -1,10 +1,53 @@
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 
+import type {
+  AuthAccountClientResolverResult,
+  AuthenticatedAccountStateData,
+  RegisterVerifiedOwnerOutcome,
+} from './account';
+import type { OtpDeliveryChannel } from './channel';
+import type {
+  RecordPreAuthConsentInput,
+  RecordPreAuthConsentOutcome,
+} from './consent';
+
+export type AuthFlowOrigin = 'login' | 'signup' | 'invite';
+
+export interface AuthFlowDraft {
+  origin: AuthFlowOrigin;
+  phoneDigits: string;
+  phoneE164: string;
+  ownerFullName: string;
+  consentAccepted: boolean;
+  preVerified?: boolean;
+  noticeMessage?: string | null;
+}
+
 export interface AuthActionResult {
   ok: boolean;
   error: string | null;
   normalizedPhone?: string;
 }
+
+export type FetchAccountStateActionResult =
+  | {
+      ok: true;
+      state: AuthenticatedAccountStateData;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type RegisterOwnerActionResult =
+  | {
+      ok: true;
+      outcome: RegisterVerifiedOwnerOutcome;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
 
 export interface AuthStateSnapshot {
   session: Session | null;
@@ -22,11 +65,25 @@ export interface AuthContextValue {
   isAuthenticated: boolean;
   authError: string | null;
   resendCooldownEndsAtMs: number | null;
+  otpDeliveryChannel: OtpDeliveryChannel;
+  authFlowDraft: AuthFlowDraft | null;
+  pendingSignupFullName: string | null;
+  isPostOtpResolving: boolean;
+  setAuthFlowDraft: (draft: AuthFlowDraft | null) => void;
+  clearPendingSignupFullName: () => void;
+  beginPostOtpResolution: () => void;
+  endPostOtpResolution: () => void;
   sendPhoneOtp: (phoneInput: string) => Promise<AuthActionResult>;
   verifyPhoneOtp: (phoneInput: string, tokenInput: string) => Promise<AuthActionResult>;
   resendPhoneOtp: (phoneInput: string) => Promise<AuthActionResult>;
   signOut: () => Promise<AuthActionResult>;
   clearAuthError: () => void;
+  recordPreAuthConsent: (
+    input: RecordPreAuthConsentInput
+  ) => Promise<RecordPreAuthConsentOutcome>;
+  clearPendingConsent: () => void;
+  fetchAuthenticatedAccountState: () => Promise<FetchAccountStateActionResult>;
+  registerVerifiedOwner: (fullName: string) => Promise<RegisterOwnerActionResult>;
 }
 
 export interface AuthSubscriptionLike {
@@ -53,7 +110,7 @@ export interface SupabaseAuthClientLike {
   signInWithOtp(credentials: {
     phone: string;
     options?: {
-      channel?: 'sms';
+      channel?: OtpDeliveryChannel;
     };
   }): Promise<{
     data: { user: User | null; session: Session | null; messageId?: string | null } | null;
@@ -82,3 +139,5 @@ export type AuthClientResolverResult =
       error: unknown;
       message: string;
     };
+
+export type { AuthAccountClientResolverResult };

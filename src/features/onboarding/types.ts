@@ -1,4 +1,8 @@
-import type { Json, RpcArgs } from '@/lib/supabase/types';
+import type {
+  AuthenticatedAccountStateKey,
+  Json,
+  RpcArgs,
+} from '@/lib/supabase/types';
 
 export type OnboardingResolutionStatus =
   | 'unauthenticated'
@@ -25,6 +29,10 @@ export interface OwnerOnboardingStatusData {
   activeWardenMembershipCount: number;
   firstPropertyId: string | null;
   firstPropertyName: string | null;
+  hasOwnerRegistration: boolean;
+  pendingOwnerClaimCount: number;
+  isBlocked: boolean;
+  accountState: AuthenticatedAccountStateKey | null;
 }
 
 export interface OwnerOnboardingFormInput {

@@ -34,11 +34,14 @@ export {
   acceptWardenInvitationRpc,
   createWardenInvitationRpc,
   listPropertyWardenInvitationsRpc,
+  mapLinkPreviewStatusToError,
   parseAcceptedWardenInvitationPayload,
   parseCreatedWardenInvitationPayload,
+  parseResolveWardenOnboardingLinkPayload,
   parseRevokedWardenInvitationPayload,
   parseWardenInvitationListPayload,
   resolveInvitationDisplayStatus,
+  resolveWardenOnboardingLinkRpc,
   revokeWardenInvitationRpc,
 } from './repository';
 export {
@@ -67,6 +70,7 @@ export {
   type InvitationRpcResultLike,
   type InviteAcceptanceStatus,
   type InviteFlowSnapshot,
+  type InviteLinkValidationStatus,
   type OnboardingDataForAccess,
   type OwnerAccessCheck,
   type OwnerInvitationsLoadStatus,
@@ -75,9 +79,11 @@ export {
   type RevokedWardenInvitation,
   type ShareableInvitationSummary,
   type StageTokenResult,
+  type ValidateInvitationLinkResult,
   type WardenInvitationDisplayStatus,
   type WardenInvitationRecord,
   type WardenInviteContextValue,
+  type WardenOnboardingLinkPreview,
 } from './types';
 export {
   resolveOwnerInvitationAccess,

@@ -13,6 +13,10 @@ export interface RoutingSnapshotInput {
   activeRole: PropertyRole | null;
   onboardingStatus: OnboardingResolutionStatus;
   hasOnboardingCompletion?: boolean;
+  hasOwnerRegistration?: boolean;
+  hasPendingOwnerClaim?: boolean;
+  isAccountBlocked?: boolean;
+  isPostOtpResolving?: boolean;
   hasPendingToken: boolean;
   inactiveMembershipCount: number;
   archivedPropertyCount: number;
@@ -28,6 +32,8 @@ export interface RouteAccessGuards {
   loadingRedirectTo: Href;
   canAccessSignIn: boolean;
   signInRedirectTo: Href;
+  canAccessSignUp: boolean;
+  signUpRedirectTo: Href;
   canAccessOnboarding: boolean;
   onboardingRedirectTo: Href;
   canAccessNoAccess: boolean;
@@ -46,16 +52,17 @@ export interface RouteAccessGuards {
  * Single authoritative route-guard and destination evaluator for Root, (auth),
  * (app), and (tabs) Expo Router layouts.
  *
- * Designed as a total, loop-free state machine:
+ * Security & navigation invariants:
  * - Every `redirectTo` destination ALWAYS has `guard === true` in that exact state.
  * - Protected `(app)` screens never have `canAccessApp === true` while loading,
- *   unauthenticated, errored, or unassigned.
- * - Incoming ownership transfer discovery completes before mandatory owner
- *   onboarding redirects so recipients with zero properties are never trapped.
- * - Owner-only `(app)/settings/ownership-transfer` and `(app)/staff` routes
- *   require verified active `owner` role.
- * - Invitation routes `(auth)/invite` remain reachable unauthenticated, loading,
- *   and during account switching / multi-property invitation acceptance.
+ *   unauthenticated, blocked, errored, or unassigned.
+ * - OTP authentication alone does NOT authorize `(auth)/onboarding`: `canAccessOnboarding`
+ *   requires `hasOwnerRegistration === true` (or active completion transition).
+ *   Unregistered OTP-authenticated users are restricted to `(auth)/sign-up` (Case B)
+ *   until Owner Registration is verified.
+ * - While `isPostOtpResolving` is active on `/verify-otp`, sign-in/sign-up/verify-otp
+ *   remain reachable so post-OTP RPC checks (`register_verified_owner` /
+ *   `get_authenticated_account_state`) complete before any route transition.
  */
 export function resolveRouteAccessGuards(
   input: RoutingSnapshotInput
@@ -67,12 +74,45 @@ export function resolveRouteAccessGuards(
     activeRole,
     onboardingStatus,
     hasOnboardingCompletion = false,
+    hasOwnerRegistration = false,
+    hasPendingOwnerClaim = false,
+    isAccountBlocked = false,
+    isPostOtpResolving = false,
     hasPendingToken,
     inactiveMembershipCount,
     archivedPropertyCount,
     incomingTransferStatus = 'ready',
     hasPendingIncomingTransfer = false,
   } = input;
+
+  if (!isAuthLoading && isAuthenticated && isPostOtpResolving) {
+    const onboardingAllowed = Boolean(hasOwnerRegistration) && !isAccountBlocked;
+    return {
+      isResolving: false,
+      canAccessApp: false,
+      appRedirectTo: APP_ROUTES.VERIFY_OTP,
+      canAccessLoading: false,
+      loadingRedirectTo: APP_ROUTES.VERIFY_OTP,
+      canAccessSignIn: true,
+      signInRedirectTo: APP_ROUTES.SIGN_IN,
+      canAccessSignUp: true,
+      signUpRedirectTo: APP_ROUTES.SIGN_UP,
+      canAccessOnboarding: onboardingAllowed,
+      onboardingRedirectTo: onboardingAllowed
+        ? APP_ROUTES.OWNER_ONBOARDING
+        : APP_ROUTES.SIGN_UP,
+      canAccessNoAccess: true,
+      noAccessRedirectTo: APP_ROUTES.NO_ACCESS,
+      canAccessIncomingTransfer: true,
+      incomingTransferRedirectTo: APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER,
+      canAccessInvite: true,
+      canAccessOwnerRoutes: false,
+      ownerRedirectTo: APP_ROUTES.VERIFY_OTP,
+      canAccessWardenRoutes: false,
+      wardenRedirectTo: APP_ROUTES.VERIFY_OTP,
+      defaultAuthenticatedDestination: APP_ROUTES.VERIFY_OTP,
+    };
+  }
 
   const isOnboardingLoadingForUnassigned =
     isAuthenticated &&
@@ -97,11 +137,15 @@ export function resolveRouteAccessGuards(
   const hasVerifiedAppAccess =
     !isResolving &&
     isAuthenticated &&
+    !isAccountBlocked &&
     (accessStatus === 'owner' || accessStatus === 'warden') &&
     activeRole !== null &&
     accessStatus === activeRole;
 
   if (isResolving) {
+    const resolvingTarget = hasPendingToken
+      ? APP_ROUTES.INVITE
+      : APP_ROUTES.LOADING;
     return {
       isResolving: true,
       canAccessApp: false,
@@ -109,7 +153,9 @@ export function resolveRouteAccessGuards(
       canAccessLoading: true,
       loadingRedirectTo: APP_ROUTES.LOADING,
       canAccessSignIn: false,
-      signInRedirectTo: hasPendingToken ? APP_ROUTES.INVITE : APP_ROUTES.LOADING,
+      signInRedirectTo: resolvingTarget,
+      canAccessSignUp: false,
+      signUpRedirectTo: resolvingTarget,
       canAccessOnboarding: false,
       onboardingRedirectTo: APP_ROUTES.LOADING,
       canAccessNoAccess: false,
@@ -134,6 +180,8 @@ export function resolveRouteAccessGuards(
       loadingRedirectTo: hasPendingToken ? APP_ROUTES.INVITE : APP_ROUTES.SIGN_IN,
       canAccessSignIn: true,
       signInRedirectTo: APP_ROUTES.SIGN_IN,
+      canAccessSignUp: true,
+      signUpRedirectTo: APP_ROUTES.SIGN_UP,
       canAccessOnboarding: false,
       onboardingRedirectTo: APP_ROUTES.SIGN_IN,
       canAccessNoAccess: false,
@@ -161,6 +209,8 @@ export function resolveRouteAccessGuards(
       loadingRedirectTo: postAuthTarget,
       canAccessSignIn: false,
       signInRedirectTo: postAuthTarget,
+      canAccessSignUp: false,
+      signUpRedirectTo: postAuthTarget,
       canAccessOnboarding: false,
       onboardingRedirectTo: APP_ROUTES.HOME,
       canAccessNoAccess: false,
@@ -176,36 +226,64 @@ export function resolveRouteAccessGuards(
     };
   }
 
-  // Authenticated without active property access (`no_access` or `error`).
-  const isFirstTimeUnonboardedUser =
-    accessStatus === 'no_access' &&
-    onboardingStatus === 'incomplete' &&
-    inactiveMembershipCount === 0 &&
-    archivedPropertyCount === 0;
+  // Authenticated without active property access (`no_access`, `error`, or blocked).
+  const hasRegisteredOwner =
+    Boolean(hasOwnerRegistration) ||
+    (onboardingStatus === 'completed' && Boolean(hasOnboardingCompletion));
 
-  // Keep newly onboarded user on the Setup Complete / access verification view
-  // until database-backed owner access resolves (or allow retry on refresh failure).
   const isPostOnboardingTransition =
-    onboardingStatus === 'completed' && hasOnboardingCompletion;
+    !isAccountBlocked &&
+    onboardingStatus === 'completed' &&
+    Boolean(hasOnboardingCompletion);
 
   const hasActionableIncomingTransfer =
-    accessStatus === 'no_access' && Boolean(hasPendingIncomingTransfer);
+    !isAccountBlocked &&
+    accessStatus === 'no_access' &&
+    Boolean(hasPendingIncomingTransfer);
 
-  const fallbackUnassignedRoute = isPostOnboardingTransition
-    ? APP_ROUTES.OWNER_ONBOARDING
-    : hasActionableIncomingTransfer
-      ? APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER
-      : isFirstTimeUnonboardedUser
-        ? APP_ROUTES.OWNER_ONBOARDING
-        : APP_ROUTES.NO_ACCESS;
+  const isOwnerOnboardingRequired =
+    !isAccountBlocked &&
+    accessStatus === 'no_access' &&
+    onboardingStatus === 'incomplete' &&
+    hasRegisteredOwner &&
+    inactiveMembershipCount === 0 &&
+    archivedPropertyCount === 0 &&
+    !hasPendingOwnerClaim;
+
+  const isOwnerRegistrationRequired =
+    !isAccountBlocked &&
+    accessStatus === 'no_access' &&
+    onboardingStatus === 'incomplete' &&
+    !hasRegisteredOwner &&
+    inactiveMembershipCount === 0 &&
+    archivedPropertyCount === 0 &&
+    !hasPendingOwnerClaim;
+
+  const fallbackUnassignedRoute = isAccountBlocked
+    ? APP_ROUTES.NO_ACCESS
+    : isPostOnboardingTransition
+      ? APP_ROUTES.OWNER_ONBOARDING
+      : hasActionableIncomingTransfer
+        ? APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER
+        : hasPendingOwnerClaim
+          ? APP_ROUTES.NO_ACCESS
+          : isOwnerOnboardingRequired
+            ? APP_ROUTES.OWNER_ONBOARDING
+            : isOwnerRegistrationRequired
+              ? APP_ROUTES.SIGN_UP
+              : APP_ROUTES.NO_ACCESS;
 
   const targetDestination = hasPendingToken
     ? APP_ROUTES.INVITE
     : fallbackUnassignedRoute;
 
   const canAccessOnboarding =
-    (accessStatus === 'no_access' && onboardingStatus !== 'completed') ||
-    isPostOnboardingTransition;
+    !isAccountBlocked &&
+    accessStatus === 'no_access' &&
+    ((hasRegisteredOwner && onboardingStatus !== 'completed') ||
+      isPostOnboardingTransition);
+
+  const canAccessSignUp = !isAccountBlocked && isOwnerRegistrationRequired;
 
   return {
     isResolving: false,
@@ -215,12 +293,16 @@ export function resolveRouteAccessGuards(
     loadingRedirectTo: targetDestination,
     canAccessSignIn: false,
     signInRedirectTo: targetDestination,
+    canAccessSignUp,
+    signUpRedirectTo: targetDestination,
     canAccessOnboarding,
     onboardingRedirectTo: fallbackUnassignedRoute,
     canAccessNoAccess: true,
     noAccessRedirectTo: APP_ROUTES.NO_ACCESS,
-    canAccessIncomingTransfer: true,
-    incomingTransferRedirectTo: APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER,
+    canAccessIncomingTransfer: !isAccountBlocked,
+    incomingTransferRedirectTo: isAccountBlocked
+      ? APP_ROUTES.NO_ACCESS
+      : APP_ROUTES.INCOMING_OWNERSHIP_TRANSFER,
     canAccessInvite: true,
     canAccessOwnerRoutes: false,
     ownerRedirectTo: fallbackUnassignedRoute,
@@ -257,6 +339,8 @@ export type AppRouteIdentifier =
   | '/settings/ownership-transfer'
   | '/rent-preview'
   | '/sign-in'
+  | '/sign-up'
+  | '/verify-otp'
   | '/onboarding'
   | '/no-access'
   | '/ownership-transfer'
@@ -287,9 +371,15 @@ export function evaluateRouteNavigation(
         redirectTo: guards.canAccessLoading ? null : guards.loadingRedirectTo,
       };
     case '/sign-in':
+    case '/verify-otp':
       return {
         allowed: guards.canAccessSignIn,
         redirectTo: guards.canAccessSignIn ? null : guards.signInRedirectTo,
+      };
+    case '/sign-up':
+      return {
+        allowed: guards.canAccessSignUp,
+        redirectTo: guards.canAccessSignUp ? null : guards.signUpRedirectTo,
       };
     case '/onboarding':
       return {

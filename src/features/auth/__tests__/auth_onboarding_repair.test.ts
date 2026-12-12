@@ -541,8 +541,22 @@ describe('Auth, Responsive UI & Onboarding Repair Verification', () => {
       'utf8'
     );
     assert.match(signInSource, /IndianPhoneField/);
-    assert.match(signInSource, /OtpCodeInput/);
+    assert.match(signInSource, /LoginHeroIllustration/);
     assert.match(signInSource, /useResponsiveLayout/);
+
+    const signUpSource = fs.readFileSync(
+      path.join(repoRoot, 'src/app/(auth)/sign-up.tsx'),
+      'utf8'
+    );
+    assert.match(signUpSource, /IndianPhoneField/);
+    assert.match(signUpSource, /useResponsiveLayout/);
+
+    const verifyOtpSource = fs.readFileSync(
+      path.join(repoRoot, 'src/app/(auth)/verify-otp.tsx'),
+      'utf8'
+    );
+    assert.match(verifyOtpSource, /OtpCodeInput/);
+    assert.match(verifyOtpSource, /useResponsiveLayout/);
 
     const onboardingSource = fs.readFileSync(
       path.join(repoRoot, 'src/app/(auth)/onboarding.tsx'),

@@ -319,6 +319,72 @@ export type BusinessOwnershipTransferRecoveryRpcPayload =
       updated_at: string;
     };
 
+export type AuthenticatedAccountStateKey =
+  | 'blocked'
+  | 'active_owner'
+  | 'active_warden'
+  | 'incoming_transfer_pending'
+  | 'pending_owner_claim'
+  | 'archived_owner'
+  | 'owner_onboarding_required'
+  | 'warden_inactive'
+  | 'owner_registration_required';
+
+export type RecommendedAuthDestination =
+  | '/'
+  | '/onboarding'
+  | '/sign-up'
+  | '/ownership-transfer'
+  | '/no-access';
+
+export interface AuthenticatedAccountStateRpcPayload {
+  user_id: string;
+  phone_e164: string | null;
+  phone_confirmed: boolean;
+  full_name: string | null;
+  has_owner_registration: boolean;
+  owned_active_property_count: number;
+  owned_archived_property_count: number;
+  active_warden_membership_count: number;
+  inactive_warden_membership_count: number;
+  pending_incoming_transfer_count: number;
+  pending_owner_claim_count: number;
+  is_blocked: boolean;
+  can_access_dashboard: boolean;
+  account_state: AuthenticatedAccountStateKey;
+  recommended_destination: RecommendedAuthDestination;
+}
+
+export interface RegisterVerifiedOwnerRpcPayload {
+  status: 'registered' | 'already_registered' | 'pending_owner_claim';
+  already_registered: boolean;
+  existing_role: 'owner' | 'warden' | 'pending_owner' | null;
+  user_id: string;
+  phone_e164: string;
+  full_name: string | null;
+  has_owner_registration: boolean;
+  onboarding_completed: boolean;
+  can_access_dashboard: boolean;
+  account_state: AuthenticatedAccountStateKey;
+  recommended_destination: RecommendedAuthDestination;
+}
+
+export type WardenOnboardingLinkStatus =
+  | 'pending'
+  | 'expired'
+  | 'revoked'
+  | 'accepted'
+  | 'inactive_property'
+  | 'invalid';
+
+export interface ResolveWardenOnboardingLinkRpcPayload {
+  valid: boolean;
+  status: WardenOnboardingLinkStatus;
+  property_id: string | null;
+  property_name: string | null;
+  expires_at: string | null;
+}
+
 export interface Database {
   public: {
     Tables: {
@@ -1872,6 +1938,51 @@ export interface Database {
       get_my_business_ownership_transfer: {
         Args: {
           p_business_id: string;
+        };
+        Returns: Json;
+      };
+      record_pre_auth_consent: {
+        Args: {
+          p_phone: string;
+          p_consent_accepted: boolean;
+          p_terms_version: string;
+          p_privacy_version: string;
+          p_consent_category?: string;
+          p_platform?: string | null;
+        };
+        Returns: Json;
+      };
+      link_verified_auth_consent: {
+        Args: {
+          p_consent_id: string;
+          p_claim_secret: string;
+        };
+        Returns: Json;
+      };
+      get_my_consent_records: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          id: string;
+          consent_category: string;
+          terms_version: string;
+          privacy_version: string;
+          pre_auth_accepted_at: string;
+          linked_at: string;
+        }[];
+      };
+      get_authenticated_account_state: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      register_verified_owner: {
+        Args: {
+          p_full_name: string;
+        };
+        Returns: Json;
+      };
+      resolve_warden_onboarding_link: {
+        Args: {
+          p_token: string;
         };
         Returns: Json;
       };

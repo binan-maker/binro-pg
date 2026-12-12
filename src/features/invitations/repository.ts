@@ -1,14 +1,20 @@
-import type { Json, PropertyWardenInvitationRpcRow } from '@/lib/supabase/types';
+import type {
+  Json,
+  PropertyWardenInvitationRpcRow,
+  WardenOnboardingLinkStatus,
+} from '@/lib/supabase/types';
 
 import type {
   AcceptedWardenInvitation,
   CreateWardenInvitationInput,
   CreatedWardenInvitation,
+  InvitationErrorCategory,
   InvitationRpcClientLike,
   ListPropertyWardenInvitationsResponse,
   RevokedWardenInvitation,
   WardenInvitationDisplayStatus,
   WardenInvitationRecord,
+  WardenOnboardingLinkPreview,
 } from './types';
 
 function isJsonObject(
@@ -255,4 +261,90 @@ export async function acceptWardenInvitationRpc(
   }
 
   return parseAcceptedWardenInvitationPayload(data);
+}
+
+const VALID_LINK_STATUSES: ReadonlySet<WardenOnboardingLinkStatus> = new Set([
+  'pending',
+  'expired',
+  'revoked',
+  'accepted',
+  'inactive_property',
+  'invalid',
+]);
+
+function isWardenOnboardingLinkStatus(
+  value: string
+): value is WardenOnboardingLinkStatus {
+  return VALID_LINK_STATUSES.has(value as never);
+}
+
+export function parseResolveWardenOnboardingLinkPayload(
+  raw: Json | null
+): WardenOnboardingLinkPreview {
+  if (!isJsonObject(raw)) {
+    throw new Error('Invalid warden onboarding link response.');
+  }
+
+  const valid = readRequiredBoolean(raw, 'valid');
+  const statusRaw = readRequiredString(raw, 'status');
+  if (!isWardenOnboardingLinkStatus(statusRaw)) {
+    throw new Error(`Unexpected warden onboarding link status: ${statusRaw}`);
+  }
+
+  return {
+    valid,
+    status: statusRaw,
+    propertyId: readOptionalString(raw, 'property_id'),
+    propertyName: readOptionalString(raw, 'property_name'),
+    expiresAt: readOptionalString(raw, 'expires_at'),
+  };
+}
+
+export function mapLinkPreviewStatusToError(
+  status: WardenOnboardingLinkStatus
+): { category: InvitationErrorCategory; message: string } {
+  switch (status) {
+    case 'expired':
+      return {
+        category: 'expired',
+        message:
+          'This invitation has expired. Ask the property owner to send a new invitation.',
+      };
+    case 'revoked':
+      return {
+        category: 'revoked',
+        message: 'This invitation was revoked by the property owner.',
+      };
+    case 'accepted':
+      return {
+        category: 'already_accepted',
+        message: 'This invitation has already been accepted.',
+      };
+    case 'inactive_property':
+      return {
+        category: 'inactive_property',
+        message:
+          'This property is inactive or archived, so this invitation cannot be used.',
+      };
+    default:
+      return {
+        category: 'invalid_token',
+        message: 'This invitation link or token is invalid or unrecognized.',
+      };
+  }
+}
+
+export async function resolveWardenOnboardingLinkRpc(
+  client: InvitationRpcClientLike,
+  token: string
+): Promise<WardenOnboardingLinkPreview> {
+  const { data, error } = await client.rpc('resolve_warden_onboarding_link', {
+    p_token: token,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return parseResolveWardenOnboardingLinkPayload(data);
 }

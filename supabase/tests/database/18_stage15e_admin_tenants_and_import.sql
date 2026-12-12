@@ -91,27 +91,38 @@ SELECT is(
 -- 3: All 6 Stage 15E-A public RPCs deny PUBLIC/anon/authenticated and grant ONLY service_role
 SELECT is(
   (
-    NOT pg_catalog.has_function_privilege('public', 'public.admin_list_tenants(uuid,uuid,uuid,text,text,text,integer,integer)', 'EXECUTE')
+    NOT EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_proc AS p
+      CROSS JOIN LATERAL pg_catalog.aclexplode(
+        COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
+      ) AS a
+      WHERE p.oid IN (
+        'public.admin_list_tenants(uuid,uuid,uuid,text,text,text,integer,integer)'::regprocedure,
+        'public.admin_get_tenant_detail(uuid,uuid)'::regprocedure,
+        'public.admin_list_property_inventory_beds(uuid,uuid,boolean)'::regprocedure,
+        'public.admin_preview_tenant_import(uuid,uuid,jsonb)'::regprocedure,
+        'public.admin_commit_tenant_import(uuid,uuid,text,text,jsonb,text,boolean)'::regprocedure,
+        'public.admin_list_tenant_import_batches(uuid,uuid,uuid,text,integer,integer)'::regprocedure
+      )
+        AND a.grantee = 0::oid
+        AND a.privilege_type = 'EXECUTE'
+    )
     AND NOT pg_catalog.has_function_privilege('anon', 'public.admin_list_tenants(uuid,uuid,uuid,text,text,text,integer,integer)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('authenticated', 'public.admin_list_tenants(uuid,uuid,uuid,text,text,text,integer,integer)', 'EXECUTE')
     AND pg_catalog.has_function_privilege('service_role', 'public.admin_list_tenants(uuid,uuid,uuid,text,text,text,integer,integer)', 'EXECUTE')
-    AND NOT pg_catalog.has_function_privilege('public', 'public.admin_get_tenant_detail(uuid,uuid)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('anon', 'public.admin_get_tenant_detail(uuid,uuid)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('authenticated', 'public.admin_get_tenant_detail(uuid,uuid)', 'EXECUTE')
     AND pg_catalog.has_function_privilege('service_role', 'public.admin_get_tenant_detail(uuid,uuid)', 'EXECUTE')
-    AND NOT pg_catalog.has_function_privilege('public', 'public.admin_list_property_inventory_beds(uuid,uuid,boolean)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('anon', 'public.admin_list_property_inventory_beds(uuid,uuid,boolean)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('authenticated', 'public.admin_list_property_inventory_beds(uuid,uuid,boolean)', 'EXECUTE')
     AND pg_catalog.has_function_privilege('service_role', 'public.admin_list_property_inventory_beds(uuid,uuid,boolean)', 'EXECUTE')
-    AND NOT pg_catalog.has_function_privilege('public', 'public.admin_preview_tenant_import(uuid,uuid,jsonb)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('anon', 'public.admin_preview_tenant_import(uuid,uuid,jsonb)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('authenticated', 'public.admin_preview_tenant_import(uuid,uuid,jsonb)', 'EXECUTE')
     AND pg_catalog.has_function_privilege('service_role', 'public.admin_preview_tenant_import(uuid,uuid,jsonb)', 'EXECUTE')
-    AND NOT pg_catalog.has_function_privilege('public', 'public.admin_commit_tenant_import(uuid,uuid,text,text,jsonb,text,boolean)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('anon', 'public.admin_commit_tenant_import(uuid,uuid,text,text,jsonb,text,boolean)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('authenticated', 'public.admin_commit_tenant_import(uuid,uuid,text,text,jsonb,text,boolean)', 'EXECUTE')
     AND pg_catalog.has_function_privilege('service_role', 'public.admin_commit_tenant_import(uuid,uuid,text,text,jsonb,text,boolean)', 'EXECUTE')
-    AND NOT pg_catalog.has_function_privilege('public', 'public.admin_list_tenant_import_batches(uuid,uuid,uuid,text,integer,integer)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('anon', 'public.admin_list_tenant_import_batches(uuid,uuid,uuid,text,integer,integer)', 'EXECUTE')
     AND NOT pg_catalog.has_function_privilege('authenticated', 'public.admin_list_tenant_import_batches(uuid,uuid,uuid,text,integer,integer)', 'EXECUTE')
     AND pg_catalog.has_function_privilege('service_role', 'public.admin_list_tenant_import_batches(uuid,uuid,uuid,text,integer,integer)', 'EXECUTE')
@@ -123,7 +134,15 @@ SELECT is(
 -- 4: Private tables & helpers in app_private expose zero direct access
 SELECT is(
   (
-    pg_catalog.has_table_privilege('public', 'app_private.admin_tenant_write_contexts', 'SELECT')
+    EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_class AS c
+      CROSS JOIN LATERAL pg_catalog.aclexplode(
+        COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))
+      ) AS a
+      WHERE c.oid = 'app_private.admin_tenant_write_contexts'::regclass
+        AND a.grantee = 0::oid
+    )
     OR pg_catalog.has_table_privilege('anon', 'app_private.admin_tenant_write_contexts', 'SELECT')
     OR pg_catalog.has_table_privilege('authenticated', 'app_private.admin_tenant_write_contexts', 'SELECT')
     OR pg_catalog.has_table_privilege('service_role', 'app_private.admin_tenant_write_contexts', 'SELECT')
@@ -274,8 +293,16 @@ DECLARE
   v_susp_rm uuid;
   v_susp_bed uuid;
 BEGIN
-  -- 1) pending_owner business + active property (zero subscription/payment)
-  v_pending_res := public.admin_create_business_with_owner(
+  -- Open transaction-scoped trusted DB execution context required by Stage 14H
+  -- before calling privileged admin RPCs as postgres without JWT claims.
+  PERFORM app_private.begin_trusted_db_admin_execution(
+    v_adm_plat,
+    'Stage 15E pgTAP fixture seed'
+  );
+
+  BEGIN
+    -- 1) pending_owner business + active property (zero subscription/payment)
+    v_pending_res := public.admin_create_business_with_owner(
     v_adm_plat,
     'Pending Onboarding PG 15E',
     'Pending Sunrise Hostel',
@@ -455,6 +482,14 @@ BEGIN
   v_biz_archived := (v_pending_res ->> 'business_id')::uuid;
   v_prop_of_arch_biz := (v_pending_res ->> 'property_id')::uuid;
   PERFORM public.admin_update_business_status(v_adm_plat, v_biz_archived, 'archived', 'Offboarded');
+
+    -- Close trusted DB execution context immediately after final privileged admin RPC call.
+    PERFORM app_private.end_trusted_db_admin_execution();
+  EXCEPTION
+    WHEN OTHERS THEN
+      PERFORM app_private.end_trusted_db_admin_execution();
+      RAISE;
+  END;
 
   -- Save config handles for subsequent setup & tests
   PERFORM pg_catalog.set_config('binro_test.s15e_biz_pending', v_biz_pending::text, true);

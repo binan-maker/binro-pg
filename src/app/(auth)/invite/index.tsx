@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 
+import { IndianPhoneField } from '@/components/auth';
 import { ScreenContainer, ScreenHeader } from '@/components/layout';
 import {
   AppButton,
@@ -15,7 +16,12 @@ import {
 } from '@/components/ui';
 import { LayoutConstants, Radii, Spacing } from '@/constants/theme';
 import { useAccess, useRouteGuards } from '@/features/access';
-import { formatIndianPhoneDisplay, useAuth } from '@/features/auth';
+import {
+  DEFAULT_PHONE_COUNTRY,
+  formatIndianPhoneDisplay,
+  normalizeIndianPhoneNumber,
+  useAuth,
+} from '@/features/auth';
 import {
   type InvitationErrorCategory,
   extractInvitationToken,
@@ -118,6 +124,11 @@ export default function InviteScreen() {
     user,
     isLoading: isAuthLoading,
     isAuthenticated,
+    authFlowDraft,
+    setAuthFlowDraft,
+    sendPhoneOtp,
+    recordPreAuthConsent,
+    clearAuthError,
     signOut,
   } = useAuth();
   const {
@@ -147,6 +158,11 @@ export default function InviteScreen() {
 
   const [manualInput, setManualInput] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
+  const [invitedPhoneDigits, setInvitedPhoneDigits] = useState(() =>
+    authFlowDraft?.origin === 'invite' ? authFlowDraft.phoneDigits : ''
+  );
+  const [invitedPhoneError, setInvitedPhoneError] = useState<string | null>(null);
+  const [isSendingInviteOtp, setIsSendingInviteOtp] = useState(false);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
   const [isConfirmingAccess, setIsConfirmingAccess] = useState(false);
 
@@ -243,14 +259,72 @@ export default function InviteScreen() {
   };
 
   const handleCancelFlow = () => {
-    if (actionBusyRef.current || isSubmitting || isSwitchingAccount || isConfirmingAccess) {
+    if (
+      actionBusyRef.current ||
+      isSubmitting ||
+      isSendingInviteOtp ||
+      isSwitchingAccount ||
+      isConfirmingAccess
+    ) {
       return;
     }
     lastAutoAttemptKeyRef.current = null;
     setManualInput('');
     setManualError(null);
+    setInvitedPhoneDigits('');
+    setInvitedPhoneError(null);
     cancelInviteFlow();
     router.replace(guards.defaultAuthenticatedDestination);
+  };
+
+  const handleSendInviteOtp = async () => {
+    if (actionBusyRef.current || isSendingInviteOtp || isSubmitting) {
+      return;
+    }
+
+    const validation = normalizeIndianPhoneNumber(invitedPhoneDigits);
+    if (!validation.isValid) {
+      setInvitedPhoneError(validation.error);
+      return;
+    }
+
+    const platformTag =
+      Platform.OS === 'ios' ? 'ios' : Platform.OS === 'web' ? 'web' : 'android';
+
+    actionBusyRef.current = true;
+    setIsSendingInviteOtp(true);
+    setInvitedPhoneError(null);
+    clearAuthError();
+
+    try {
+      const consentOutcome = await recordPreAuthConsent({
+        phoneInput: validation.e164,
+        accepted: true,
+        platform: platformTag,
+      });
+
+      if (!consentOutcome.ok) {
+        setInvitedPhoneError(consentOutcome.error);
+        return;
+      }
+
+      const result = await sendPhoneOtp(validation.e164);
+      if (result.ok) {
+        setAuthFlowDraft({
+          origin: 'invite',
+          phoneDigits: validation.localNumber,
+          phoneE164: result.normalizedPhone ?? validation.e164,
+          ownerFullName: '',
+          consentAccepted: true,
+        });
+        router.push(APP_ROUTES.VERIFY_OTP);
+      } else {
+        setInvitedPhoneError(result.error ?? 'Unable to send OTP right now.');
+      }
+    } finally {
+      actionBusyRef.current = false;
+      setIsSendingInviteOtp(false);
+    }
   };
 
   if (queryTokenOutcome && !queryTokenOutcome.ok) {
@@ -573,6 +647,9 @@ export default function InviteScreen() {
   }
 
   if (hasPendingToken && !isAuthenticated) {
+    const isInvitedPhoneValid =
+      normalizeIndianPhoneNumber(invitedPhoneDigits).isValid;
+
     return (
       <ScreenContainer
         centered
@@ -580,31 +657,57 @@ export default function InviteScreen() {
         header={
           <ScreenHeader
             title="Warden Invitation"
-            subtitle="Phone verification required"
+            subtitle="Verify your invited mobile number"
             showBack
             maxWidth={layout.authMaxWidth}
           />
         }>
         <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
           <View style={styles.headerBlock}>
-            <StatusBadge label="Sign In Required" tone="info" />
+            <StatusBadge label="Invitation Verified" tone="info" />
             <AppText variant="heading" color="textPrimary">
-              Verify your invited mobile number
+              Join your assigned PG
             </AppText>
             <AppText variant="body" color="textSecondary">
-              Sign in with the Indian mobile number (+91) your PG owner invited. Once verified with SMS OTP, we will activate your warden access automatically.
+              Enter the Indian mobile number (+91) invited by your PG owner.
+              After verifying OTP, your assigned property workspace will open
+              automatically.
             </AppText>
           </View>
 
+          <IndianPhoneField
+            label="Invited Mobile Number"
+            showLabel
+            value={invitedPhoneDigits}
+            country={DEFAULT_PHONE_COUNTRY}
+            editable={!isSendingInviteOtp}
+            onChangeDigits={(nextDigits) => {
+              setInvitedPhoneDigits(nextDigits);
+              if (invitedPhoneError) setInvitedPhoneError(null);
+              clearAuthError();
+            }}
+            onSubmitEditing={() => {
+              if (isInvitedPhoneValid && !isSendingInviteOtp) {
+                void handleSendInviteOtp();
+              }
+            }}
+            errorText={invitedPhoneError}
+          />
+
           <View style={styles.actionStack}>
             <AppButton
-              label="Verify Phone & Accept"
+              label="Send OTP"
+              loading={isSendingInviteOtp}
+              disabled={!isInvitedPhoneValid || isSendingInviteOtp}
               fullWidth
-              onPress={() => router.push(APP_ROUTES.SIGN_IN)}
+              onPress={() => {
+                void handleSendInviteOtp();
+              }}
             />
             <AppButton
               label="Cancel Invitation"
               variant="outline"
+              disabled={isSendingInviteOtp}
               fullWidth
               onPress={handleCancelFlow}
             />

@@ -64,6 +64,8 @@ export default function OwnerOnboardingScreen() {
     user,
     isLoading: isAuthLoading,
     isAuthenticated,
+    pendingSignupFullName,
+    clearPendingSignupFullName,
     signOut,
   } = useAuth();
   const {
@@ -138,18 +140,25 @@ export default function OwnerOnboardingScreen() {
   }, [user?.id]);
 
   useEffect(() => {
-    if (!user?.id || !data?.fullName) {
+    const resolvedFullName = data?.fullName ?? pendingSignupFullName;
+    if (!user?.id || !resolvedFullName) {
       return;
     }
     if (prefilledForUserRef.current === user.id) {
       return;
     }
     prefilledForUserRef.current = user.id;
-    const savedFullName = data.fullName;
+    const savedFullName = resolvedFullName;
     setForm((prev) =>
       prev.fullName.trim().length > 0 ? prev : { ...prev, fullName: savedFullName }
     );
-  }, [user?.id, data?.fullName]);
+  }, [user?.id, data?.fullName, pendingSignupFullName]);
+
+  useEffect(() => {
+    if (status === 'completed') {
+      clearPendingSignupFullName();
+    }
+  }, [status, clearPendingSignupFullName]);
 
   useEffect(() => {
     if (

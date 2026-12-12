@@ -2,6 +2,7 @@ import type {
   Json,
   PropertyWardenInvitationRpcRow,
   RpcArgs,
+  WardenOnboardingLinkStatus,
 } from '@/lib/supabase/types';
 import type { OwnerOnboardingStatusData } from '@/features/onboarding';
 
@@ -148,6 +149,10 @@ export interface InvitationRpcClientLike {
     fn: 'accept_warden_invitation',
     args: RpcArgs<'accept_warden_invitation'>
   ): PromiseLike<InvitationRpcResultLike>;
+  rpc(
+    fn: 'resolve_warden_onboarding_link',
+    args: RpcArgs<'resolve_warden_onboarding_link'>
+  ): PromiseLike<InvitationRpcResultLike>;
 }
 
 export type InvitationClientResolverResult =
@@ -201,6 +206,21 @@ export type RevokeInvitationActionResult =
       category: InvitationErrorCategory;
     };
 
+export interface WardenOnboardingLinkPreview {
+  valid: boolean;
+  status: WardenOnboardingLinkStatus;
+  propertyId: string | null;
+  propertyName: string | null;
+  expiresAt: string | null;
+}
+
+export type InviteLinkValidationStatus =
+  | 'idle'
+  | 'validating'
+  | 'valid'
+  | 'invalid'
+  | 'error';
+
 export type InviteAcceptanceStatus =
   | 'idle'
   | 'staged'
@@ -211,6 +231,8 @@ export type InviteAcceptanceStatus =
 export interface InviteFlowSnapshot {
   hasPendingToken: boolean;
   tokenRevision: number;
+  linkValidationStatus: InviteLinkValidationStatus;
+  linkPreview: WardenOnboardingLinkPreview | null;
   acceptanceStatus: InviteAcceptanceStatus;
   acceptedResult: AcceptedWardenInvitation | null;
   errorMessage: string | null;
@@ -238,9 +260,21 @@ export type AcceptInvitationActionResult =
       category: InvitationErrorCategory;
     };
 
+export type ValidateInvitationLinkResult =
+  | {
+      ok: true;
+      preview: WardenOnboardingLinkPreview;
+    }
+  | {
+      ok: false;
+      error: string;
+      category: InvitationErrorCategory;
+    };
+
 export interface WardenInviteContextValue extends InviteFlowSnapshot {
   stageTokenFromDeepLink: (rawInput: string) => StageTokenResult;
   submitManualInvitationInput: (rawInput: string) => StageTokenResult;
+  validateStagedInvitationLink: () => Promise<ValidateInvitationLinkResult>;
   acceptPendingInvitation: () => Promise<AcceptInvitationActionResult>;
   clearAcceptanceError: () => void;
   cancelInviteFlow: () => void;

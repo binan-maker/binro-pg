@@ -44,6 +44,7 @@ export {
   INDIAN_PIN_CODE_REGEX,
   createOnboardingPayloadSignature,
   generateOnboardingIdempotencyKey,
+  validateFullNameField,
   validateOwnerOnboardingForm,
   type OwnerOnboardingValidationResult,
 } from './validation';

@@ -8,38 +8,45 @@
 -- verification lives separately in:
 --   supabase/tests/manual/stage14a_real_supabase_auth_verification.sql
 --
--- Scenarios Covered (72 assertions across 15 scenarios):
---   1..6    Scenario 1 : Metadata, pg_proc ACLs, app_private isolation, Stage 13C/13D
---                        & Suite 10 invariants, pending_owner_registrations column
---                        ACLs, and cross-table coherence trigger attachment
---   7..14   Scenario 2 : require_active_internal_admin PG 15/17 safety, strict JWT
---                        service_role allowlist, and support_admin rejection (42501)
---                        on all 6 Stage 14A privileged write RPCs
---  15..16   Scenario 3 : Forged JWT user_metadata / app_metadata escalation rejection
---  17..24   Scenario 4 : platform_audit_logs immutability, spoofed audit GUC block,
+-- Scenarios Covered (88 assertions across 15 scenarios):
+--   1..9    Scenario 1 : Metadata, PUBLIC (aclexplode grantee 0) / anon / authenticated /
+--                        service_role ACLs separately, app_private isolation, Stage
+--                        13C/13D & Suite 10 invariants, pending_owner_registrations
+--                        column ACLs, and cross-table coherence trigger attachment
+--  10..25   Scenario 2 : require_active_internal_admin strict JWT validation (missing,
+--                        blank, '{}', non-object, non-service_role, malformed JSON),
+--                        trusted DB-only postgres execution context & negative checks,
+--                        PG 15/17 safety, and support_admin rejection (42501) on ALL 6
+--                        Stage 14A privileged write RPCs (including
+--                        admin_assign_warden_to_property)
+--  26..27   Scenario 3 : Forged JWT user_metadata / app_metadata escalation rejection
+--  28..35   Scenario 4 : platform_audit_logs immutability, spoofed audit GUC block,
 --                        recursive secret-key rejection (nested/arrays/prev/new),
 --                        actor coherency & reason validation
---  25..29   Scenario 5 : Direct DML & legacy GUC spoofing blocks on businesses,
+--  36..40   Scenario 5 : Direct DML & legacy GUC spoofing blocks on businesses,
 --                        business_properties, pending_owner_registrations, NULL-owner
 --                        properties, and private write-context tables
---  30..32   Scenario 6 : ensure_property_business_link() anti-GUC-spoofing on direct
+--  41..43   Scenario 6 : ensure_property_business_link() anti-GUC-spoofing on direct
 --                        INSERT & complete_owner_onboarding(), plus archived exclusion
---  33..38   Scenario 7 : admin_create_business_with_owner (zero fake auth users, warden
+--  44..49   Scenario 7 : admin_create_business_with_owner (zero fake auth users, warden
 --                        deleted/unconfirmed/dual-role checks, \Z PIN, NBSP, multiline
 --                        notes, full entity creation)
---  39..45   Scenario 8 : admin_add_property_to_business (NULL/blank/NBSP/\n PIN fix,
+--  50..56   Scenario 8 : admin_add_property_to_business (NULL/blank/NBSP/\n PIN fix,
 --                        archived & rejected business guards, unclaimed & claimed add)
---  46..51   Scenario 9 : Pending owner & business lifecycle transitions, archived->active
+--  57..62   Scenario 9 : Pending owner & business lifecycle transitions, archived->active
 --                        block, unclaimed->active block, same-status audit no-op
---  52..57   Scenario 10: admin_assign_warden_to_property (unconfirmed/deleted/owner/
+--  63..68   Scenario 10: admin_assign_warden_to_property (unconfirmed/deleted/owner/
 --                        pending-owner/archived-property/archived-business + valid)
---  58..61   Scenario 11: pending_owner_registrations safe column RLS SELECT, blocked
+--  69..72   Scenario 11: pending_owner_registrations safe column RLS SELECT, blocked
 --                        internal columns (notes/admin_ids/reason), soft-deleted user
---  62..65   Scenario 12: claim_pending_owner_business (soft-deleted, profile mismatch,
+--  73..76   Scenario 12: claim_pending_owner_business (soft-deleted, profile mismatch,
 --                        multi-property atomic claim, duplicate claim rejection)
---  66..68   Scenario 13: reject_pending_owner_business & update_my_business_profile
---  69..70   Scenario 14: Stage 14B trial_14d onboarding & Stage 16 operator isolation
---  71..72   Scenario 15: PG 15/17 \Z regex enforcement & cross-table owner coherence
+--  77..79   Scenario 13: reject_pending_owner_business & update_my_business_profile
+--  80..86   Scenario 14: Stage 14B trial_14d onboarding, Stage 16 operator isolation,
+--                        legitimate Stage 16 ownership transfer workflow after
+--                        guard_business_table_write replacement, and forged-GUC /
+--                        direct business DML blocks
+--  87..88   Scenario 15: PG 15/17 \Z regex enforcement & cross-table owner coherence
 -- ============================================================================
 
 BEGIN;
@@ -48,10 +55,10 @@ CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
 SET LOCAL search_path = extensions, public, pg_catalog;
 
-SELECT plan(72);
+SELECT plan(88);
 
 -- ----------------------------------------------------------------------------
--- Scenario 1: Metadata, ACLs, Isolation & Cross-Stage Invariants (1..6)
+-- Scenario 1: Metadata, Separate Role ACLs, Isolation & Cross-Stage Invariants (1..9)
 -- ----------------------------------------------------------------------------
 
 -- 1
@@ -62,6 +69,8 @@ SELECT is(
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE (
       (n.nspname = 'app_private' AND p.proname IN (
+        'begin_trusted_db_admin_execution',
+        'end_trusted_db_admin_execution',
         'require_active_internal_admin',
         'caller_confirmed_indian_phone_e164',
         'append_platform_audit_log',
@@ -96,46 +105,201 @@ SELECT is(
         AND a.privilege_type = 'EXECUTE'
     )
   ),
-  14,
-  'All 14 Stage 14H-repaired SECURITY DEFINER functions are postgres-owned, search_path-pinned, and revoke PUBLIC EXECUTE'
+  16,
+  'All 16 Stage 14H-repaired SECURITY DEFINER functions are postgres-owned, search_path-pinned, and revoke PUBLIC EXECUTE'
 );
 
--- 2
+-- 2: PUBLIC privileges verified strictly via pg_catalog.aclexplode (grantee = 0::oid)
 SELECT is(
   (
-    pg_catalog.has_table_privilege('public', 'app_private.internal_admins', 'SELECT')
-    OR pg_catalog.has_table_privilege('anon', 'app_private.internal_admins', 'SELECT')
-    OR pg_catalog.has_table_privilege('authenticated', 'app_private.internal_admins', 'SELECT')
-    OR pg_catalog.has_table_privilege('service_role', 'app_private.internal_admins', 'SELECT')
-    OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_logs', 'SELECT')
-    OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_write_contexts', 'SELECT')
-    OR pg_catalog.has_table_privilege('service_role', 'app_private.business_property_write_contexts', 'SELECT')
-    OR pg_catalog.has_function_privilege('service_role', 'app_private.require_active_internal_admin(uuid)', 'EXECUTE')
-    OR pg_catalog.has_function_privilege('service_role', 'app_private.append_platform_audit_log(text,uuid,uuid,uuid,text,text,uuid,uuid,jsonb,jsonb,text,jsonb)', 'EXECUTE')
-    OR pg_catalog.has_function_privilege('authenticated', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE')
-    OR pg_catalog.has_function_privilege('service_role', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE')
+    EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_class AS c
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      CROSS JOIN LATERAL pg_catalog.aclexplode(
+        COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))
+      ) AS a
+      WHERE (
+        (n.nspname = 'app_private' AND c.relname IN (
+          'internal_admins',
+          'platform_audit_logs',
+          'platform_audit_write_contexts',
+          'business_property_write_contexts',
+          'trusted_db_admin_execution_contexts'
+        ))
+        OR (n.nspname = 'public' AND c.relname = 'pending_owner_registrations')
+      )
+      AND a.grantee = 0::oid
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_attribute AS attr
+      JOIN pg_catalog.pg_class AS c ON c.oid = attr.attrelid
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+      CROSS JOIN LATERAL pg_catalog.aclexplode(attr.attacl) AS a
+      WHERE n.nspname = 'public'
+        AND c.relname = 'pending_owner_registrations'
+        AND attr.attnum > 0
+        AND NOT attr.attisdropped
+        AND attr.attacl IS NOT NULL
+        AND a.grantee = 0::oid
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_proc AS p
+      JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+      CROSS JOIN LATERAL pg_catalog.aclexplode(
+        COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
+      ) AS a
+      WHERE (
+        (n.nspname = 'app_private' AND p.proname IN (
+          'normalize_indian_e164_phone',
+          'require_active_internal_admin',
+          'begin_trusted_db_admin_execution',
+          'end_trusted_db_admin_execution',
+          'append_platform_audit_log',
+          'jsonb_contains_forbidden_secret_key',
+          'guard_platform_audit_insert',
+          'guard_platform_audit_immutable',
+          'guard_platform_audit_write_context',
+          'guard_business_property_write_context',
+          'guard_trusted_db_admin_execution_context',
+          'guard_property_null_owner_write',
+          'guard_business_table_write',
+          'guard_business_property_owner_coherence',
+          'ensure_property_business_link',
+          'guard_pending_owner_registration_write',
+          'caller_confirmed_indian_phone_e164'
+        ))
+        OR (n.nspname = 'public' AND p.proname IN (
+          'admin_create_business_with_owner',
+          'admin_mark_owner_onboarding_sent',
+          'admin_cancel_pending_owner_registration',
+          'admin_assign_warden_to_property',
+          'admin_add_property_to_business',
+          'admin_update_business_status',
+          'claim_pending_owner_business',
+          'reject_pending_owner_business',
+          'update_my_business_profile',
+          'create_operator_managed_business'
+        ))
+      )
+      AND a.grantee = 0::oid
+    )
   ),
   false,
-  'app_private tables and security helpers grant zero privileges to PUBLIC, anon, authenticated, and service_role'
+  'PUBLIC (grantee OID 0 via pg_catalog.aclexplode) holds zero table, column, or EXECUTE privileges on app_private objects, pending_owner_registrations, or Stage 14H RPCs'
 );
 
--- 3
+-- 3: anon privileges verified separately
+SELECT is(
+  (
+    pg_catalog.has_table_privilege('anon', 'app_private.internal_admins', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('anon', 'app_private.platform_audit_logs', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('anon', 'app_private.platform_audit_write_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('anon', 'app_private.business_property_write_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('anon', 'app_private.trusted_db_admin_execution_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('anon', 'public.pending_owner_registrations', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.normalize_indian_e164_phone(text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.require_active_internal_admin(uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.begin_trusted_db_admin_execution(uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.end_trusted_db_admin_execution()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.append_platform_audit_log(text,uuid,uuid,uuid,text,text,uuid,uuid,jsonb,jsonb,text,jsonb)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'app_private.caller_confirmed_indian_phone_e164()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.admin_mark_owner_onboarding_sent(uuid,uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.admin_cancel_pending_owner_registration(uuid,uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.admin_assign_warden_to_property(uuid,uuid,uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.admin_add_property_to_business(uuid,uuid,text,text,text,text,text,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.admin_update_business_status(uuid,uuid,text,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.claim_pending_owner_business(uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.reject_pending_owner_business(uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.update_my_business_profile(uuid,text,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.create_operator_managed_business(text,text,text,text,text,text,text,text,text)', 'EXECUTE')
+  ),
+  false,
+  'anon role holds zero privileges across app_private objects, pending_owner_registrations, admin RPCs, and client/operator RPCs'
+);
+
+-- 4: authenticated privileges verified separately
+SELECT is(
+  (
+    pg_catalog.has_table_privilege('authenticated', 'app_private.internal_admins', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.platform_audit_logs', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.platform_audit_write_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.business_property_write_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('authenticated', 'app_private.trusted_db_admin_execution_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('authenticated', 'public.pending_owner_registrations', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.normalize_indian_e164_phone(text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.require_active_internal_admin(uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.begin_trusted_db_admin_execution(uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.end_trusted_db_admin_execution()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.append_platform_audit_log(text,uuid,uuid,uuid,text,text,uuid,uuid,jsonb,jsonb,text,jsonb)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'app_private.ensure_property_business_link()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'public.admin_mark_owner_onboarding_sent(uuid,uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'public.admin_cancel_pending_owner_registration(uuid,uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'public.admin_assign_warden_to_property(uuid,uuid,uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'public.admin_add_property_to_business(uuid,uuid,text,text,text,text,text,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('authenticated', 'public.admin_update_business_status(uuid,uuid,text,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('authenticated', 'app_private.caller_confirmed_indian_phone_e164()', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('authenticated', 'public.claim_pending_owner_business(uuid,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('authenticated', 'public.reject_pending_owner_business(uuid,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('authenticated', 'public.update_my_business_profile(uuid,text,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('authenticated', 'public.create_operator_managed_business(text,text,text,text,text,text,text,text,text)', 'EXECUTE')
+  ),
+  false,
+  'authenticated role holds zero privileges on app_private objects or admin RPCs while keeping EXECUTE on client/operator RPCs'
+);
+
+-- 5: service_role privileges verified separately
+SELECT is(
+  (
+    pg_catalog.has_table_privilege('service_role', 'app_private.internal_admins', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_logs', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_write_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.business_property_write_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_table_privilege('service_role', 'app_private.trusted_db_admin_execution_contexts', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_function_privilege('service_role', 'app_private.normalize_indian_e164_phone(text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('service_role', 'app_private.require_active_internal_admin(uuid)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('service_role', 'app_private.begin_trusted_db_admin_execution(uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('service_role', 'app_private.end_trusted_db_admin_execution()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('service_role', 'app_private.append_platform_audit_log(text,uuid,uuid,uuid,text,text,uuid,uuid,jsonb,jsonb,text,jsonb)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('service_role', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('service_role', 'app_private.caller_confirmed_indian_phone_e164()', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('service_role', 'public.create_operator_managed_business(text,text,text,text,text,text,text,text,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_mark_owner_onboarding_sent(uuid,uuid,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_cancel_pending_owner_registration(uuid,uuid,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_assign_warden_to_property(uuid,uuid,uuid)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_add_property_to_business(uuid,uuid,text,text,text,text,text,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_update_business_status(uuid,uuid,text,text)', 'EXECUTE')
+  ),
+  false,
+  'service_role holds zero privileges on app_private tables/helpers or create_operator_managed_business, and retains EXECUTE on all 6 admin write RPCs'
+);
+
+-- 6
 SELECT is(
   (
     pg_catalog.has_table_privilege('binro_agreement_writer', 'public.businesses', 'SELECT')
     OR pg_catalog.has_table_privilege('binro_stay_close_sync', 'public.businesses', 'SELECT')
     OR pg_catalog.has_table_privilege('binro_agreement_writer', 'public.pending_owner_registrations', 'SELECT')
     OR pg_catalog.has_table_privilege('binro_stay_close_sync', 'app_private.business_property_write_contexts', 'SELECT')
+    OR pg_catalog.has_table_privilege('binro_stay_close_sync', 'app_private.trusted_db_admin_execution_contexts', 'SELECT')
     OR pg_catalog.has_function_privilege('binro_agreement_writer', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('binro_agreement_writer', 'app_private.begin_trusted_db_admin_execution(uuid,text)', 'EXECUTE')
     OR NOT pg_catalog.has_function_privilege('authenticated', 'app_private.is_active_property_owner(uuid)', 'EXECUTE')
     OR NOT pg_catalog.has_function_privilege('binro_agreement_writer', 'app_private.is_active_property_owner(uuid)', 'EXECUTE')
     OR pg_catalog.has_function_privilege('binro_stay_close_sync', 'app_private.is_active_property_owner(uuid)', 'EXECUTE')
   ),
   false,
-  'Stage 13C/13D roles remain isolated and is_active_property_owner EXECUTE ACL is preserved'
+  'Stage 13C/13D roles remain isolated (including trusted_db_admin_execution_contexts) and is_active_property_owner EXECUTE ACL is preserved'
 );
 
--- 4
+-- 7
 SELECT is(
   (
     (
@@ -157,7 +321,7 @@ SELECT is(
   'Suite 10 %invitation% / %invite% table and RPC invariants remain intact'
 );
 
--- 5
+-- 8
 SELECT is(
   (
     NOT pg_catalog.has_column_privilege('authenticated', 'public.pending_owner_registrations', 'notes', 'SELECT')
@@ -173,7 +337,7 @@ SELECT is(
   'pending_owner_registrations grants column-level SELECT on safe fields only and blocks notes/admin IDs/reason from authenticated'
 );
 
--- 6
+-- 9
 SELECT is(
   (
     EXISTS (
@@ -260,21 +424,62 @@ SELECT pg_catalog.set_config(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 2: require_active_internal_admin & platform_admin Separation (7..14)
+-- Scenario 2: require_active_internal_admin JWT & Role Separation (10..25)
 -- ----------------------------------------------------------------------------
 
--- 7: Works cleanly on PG 15/17 without pg_catalog.nullif(text, unknown) crash
-SET LOCAL ROLE service_role;
-SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
-
-RESET ROLE;
-SELECT is(
-  (app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001')).admin_identifier,
-  'audit-plat-01',
-  'require_active_internal_admin succeeds cleanly with service_role JWT claim and unqualified NULLIF'
+-- 10: Rejects truly missing (NULL) request.jwt.claims when no trusted DB-only context exists
+SELECT throws_ok(
+  $$
+    DO $missing_claims_check$
+    BEGIN
+      IF pg_catalog.current_setting('request.jwt.claims', true) IS NOT NULL THEN
+        RAISE EXCEPTION 'Expected missing request.jwt.claims before test 10';
+      END IF;
+      PERFORM app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001');
+    END
+    $missing_claims_check$;
+  $$,
+  '42501',
+  NULL,
+  'require_active_internal_admin rejects missing (NULL) request.jwt.claims'
 );
 
--- 8: Rejects empty JSON claim '{}' and arbitrary claim role 'authenticator'
+-- 11: Rejects blank / NBSP request.jwt.claims
+SELECT throws_ok(
+  $$
+    DO $blank_claims_check$
+    BEGIN
+      PERFORM pg_catalog.set_config('request.jwt.claims', '   ' || pg_catalog.chr(160), true);
+      PERFORM app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001');
+    END
+    $blank_claims_check$;
+  $$,
+  '42501',
+  NULL,
+  'require_active_internal_admin rejects blank/whitespace request.jwt.claims'
+);
+
+-- 12: Rejects empty JSON object '{}'
+SET LOCAL "request.jwt.claims" = '{}';
+
+SELECT throws_ok(
+  $$SELECT app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001')$$,
+  '42501',
+  NULL,
+  'require_active_internal_admin rejects empty JSON object request.jwt.claims ({})'
+);
+
+-- 13: Rejects non-object JSON '[]'
+SET LOCAL "request.jwt.claims" = '[]';
+
+SELECT throws_ok(
+  $$SELECT app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001')$$,
+  '42501',
+  NULL,
+  'require_active_internal_admin rejects non-object JSON request.jwt.claims ([])'
+);
+
+-- 14: Rejects non-service_role claim role 'authenticator'
 SET LOCAL "request.jwt.claims" = '{"role":"authenticator"}';
 
 SELECT throws_ok(
@@ -284,7 +489,7 @@ SELECT throws_ok(
   'require_active_internal_admin rejects non-service_role JWT claim role (authenticator)'
 );
 
--- 9: Rejects malformed JSON claims
+-- 15: Rejects malformed JSON claims
 SET LOCAL "request.jwt.claims" = 'not-valid-json';
 
 SELECT throws_ok(
@@ -294,10 +499,63 @@ SELECT throws_ok(
   'require_active_internal_admin rejects malformed request.jwt.claims JSON'
 );
 
--- 10..14: Active support_admin rejected on Stage 14A privileged write RPCs (42501)
+-- 16: Controlled trusted DB-only execution mechanism succeeds for postgres session when explicitly opened, then closes cleanly
+RESET "request.jwt.claims";
+
+DO $trusted_db_admin_positive$
+DECLARE
+  v_admin_ident text;
+BEGIN
+  PERFORM app_private.begin_trusted_db_admin_execution(
+    'f4000000-0000-0000-0000-000000000001',
+    'Stage 14H pgTAP trusted DB maintenance verification'
+  );
+
+  v_admin_ident := (app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001')).admin_identifier;
+
+  PERFORM app_private.end_trusted_db_admin_execution();
+  PERFORM pg_catalog.set_config('binro_test.f14a_trusted_db_ident', COALESCE(v_admin_ident, ''), true);
+END
+$trusted_db_admin_positive$;
+
+SELECT is(
+  pg_catalog.current_setting('binro_test.f14a_trusted_db_ident', true),
+  'audit-plat-01',
+  'postgres trusted DB-only execution succeeds only within explicit begin/end_trusted_db_admin_execution scope'
+);
+
+-- 17: Once end_trusted_db_admin_execution() runs, missing claims are rejected again (42501)
+SELECT throws_ok(
+  $$SELECT app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001')$$,
+  '42501',
+  NULL,
+  'Missing request.jwt.claims is rejected again immediately after end_trusted_db_admin_execution()'
+);
+
+-- 18: service_role cannot invoke begin_trusted_db_admin_execution or bypass postgres-only restriction
 SET LOCAL ROLE service_role;
 SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
 
+SELECT throws_ok(
+  $$SELECT app_private.begin_trusted_db_admin_execution('f4000000-0000-0000-0000-000000000001', 'Forged API session')$$,
+  '42501',
+  NULL,
+  'service_role cannot open trusted DB-only admin execution context'
+);
+
+-- 19: Works cleanly on PG 15/17 with explicit service_role JWT claim and unqualified NULLIF
+RESET ROLE;
+SELECT is(
+  (app_private.require_active_internal_admin('f4000000-0000-0000-0000-000000000001')).admin_identifier,
+  'audit-plat-01',
+  'require_active_internal_admin succeeds cleanly with explicit service_role JWT claim and unqualified NULLIF'
+);
+
+-- 20..25: Active support_admin rejected on ALL SIX Stage 14A privileged write RPCs (42501)
+SET LOCAL ROLE service_role;
+SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
+
+-- 20
 SELECT throws_ok(
   $$SELECT public.admin_create_business_with_owner(
       'f4000000-0000-0000-0000-000000000002',
@@ -314,6 +572,7 @@ SELECT throws_ok(
   'support_admin is rejected by admin_create_business_with_owner (platform_admin required)'
 );
 
+-- 21
 SELECT throws_ok(
   $$SELECT public.admin_mark_owner_onboarding_sent(
       'f4000000-0000-0000-0000-000000000002',
@@ -325,6 +584,7 @@ SELECT throws_ok(
   'support_admin is rejected by admin_mark_owner_onboarding_sent'
 );
 
+-- 22
 SELECT throws_ok(
   $$SELECT public.admin_cancel_pending_owner_registration(
       'f4000000-0000-0000-0000-000000000002',
@@ -336,6 +596,19 @@ SELECT throws_ok(
   'support_admin is rejected by admin_cancel_pending_owner_registration'
 );
 
+-- 23
+SELECT throws_ok(
+  $$SELECT public.admin_assign_warden_to_property(
+      'f4000000-0000-0000-0000-000000000002',
+      pg_catalog.gen_random_uuid(),
+      'f4010000-0000-0000-0000-000000000004'
+    )$$,
+  '42501',
+  NULL,
+  'support_admin is rejected by admin_assign_warden_to_property (platform_admin required)'
+);
+
+-- 24
 SELECT throws_ok(
   $$SELECT public.admin_add_property_to_business(
       'f4000000-0000-0000-0000-000000000002',
@@ -351,6 +624,7 @@ SELECT throws_ok(
   'support_admin is rejected by admin_add_property_to_business'
 );
 
+-- 25
 SELECT throws_ok(
   $$SELECT public.admin_update_business_status(
       'f4000000-0000-0000-0000-000000000002',
@@ -364,13 +638,13 @@ SELECT throws_ok(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 3: Forged JWT Metadata Escalation Rejection (15..16)
+-- Scenario 3: Forged JWT Metadata Escalation Rejection (26..27)
 -- ----------------------------------------------------------------------------
 
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000003","role":"authenticated","user_metadata":{"role":"platform_admin","is_admin":true},"app_metadata":{"role":"super_admin","is_admin":true}}';
 
--- 15
+-- 26
 SELECT throws_ok(
   $$SELECT public.admin_assign_warden_to_property(
       'f4000000-0000-0000-0000-000000000001',
@@ -382,7 +656,7 @@ SELECT throws_ok(
   'Authenticated attacker with forged admin JWT metadata is rejected on admin_assign_warden_to_property'
 );
 
--- 16
+-- 27
 SELECT is(
   public.get_my_operator_status(),
   '{"is_operator": false}'::jsonb,
@@ -390,13 +664,13 @@ SELECT is(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 4: platform_audit_logs Immutability, Context & Secret Scan (17..24)
+-- Scenario 4: platform_audit_logs Immutability, Context & Secret Scan (28..35)
 -- ----------------------------------------------------------------------------
 
 RESET ROLE;
 RESET "request.jwt.claims";
 
--- 17: Direct INSERT fails even when legacy GUC `app_private.platform_audit_write = 'on'` is spoofed
+-- 28: Direct INSERT fails even when legacy GUC `app_private.platform_audit_write = 'on'` is spoofed
 SELECT throws_ok(
   $$
     DO $spoof_audit_guc$
@@ -419,7 +693,7 @@ SELECT throws_ok(
   'Direct INSERT into platform_audit_logs fails even with spoofed app_private.platform_audit_write GUC'
 );
 
--- 18: Nested secret key in metadata JSON object is blocked (23514)
+-- 29: Nested secret key in metadata JSON object is blocked (23514)
 SELECT throws_ok(
   $$SELECT app_private.append_platform_audit_log(
       'business', pg_catalog.gen_random_uuid(), NULL, NULL,
@@ -431,7 +705,7 @@ SELECT throws_ok(
   'Recursive secret scanner rejects nested access_token inside audit metadata'
 );
 
--- 19: Secret key inside JSON array in new_state is blocked (23514)
+-- 30: Secret key inside JSON array in new_state is blocked (23514)
 SELECT throws_ok(
   $$SELECT app_private.append_platform_audit_log(
       'business', pg_catalog.gen_random_uuid(), NULL, NULL,
@@ -444,7 +718,7 @@ SELECT throws_ok(
   'Recursive secret scanner rejects otp inside nested array in audit new_state'
 );
 
--- 20: Secret key in previous_state is blocked (23514)
+-- 31: Secret key in previous_state is blocked (23514)
 SELECT throws_ok(
   $$SELECT app_private.append_platform_audit_log(
       'business', pg_catalog.gen_random_uuid(), NULL, NULL,
@@ -457,7 +731,7 @@ SELECT throws_ok(
   'Recursive secret scanner rejects case-variant bearer_token in audit previous_state'
 );
 
--- 21: actor_type = 'owner' with non-null actor_admin_id rejected (23514)
+-- 32: actor_type = 'owner' with non-null actor_admin_id rejected (23514)
 SELECT throws_ok(
   $$SELECT app_private.append_platform_audit_log(
       'business', pg_catalog.gen_random_uuid(), NULL, NULL,
@@ -471,7 +745,7 @@ SELECT throws_ok(
   'Audit actor coherency rejects actor_type = owner paired with non-null actor_admin_id'
 );
 
--- 22: actor_type = 'system' with non-null actor_user_id rejected (23514)
+-- 33: actor_type = 'system' with non-null actor_user_id rejected (23514)
 SELECT throws_ok(
   $$SELECT app_private.append_platform_audit_log(
       'business', pg_catalog.gen_random_uuid(), NULL, NULL,
@@ -485,7 +759,7 @@ SELECT throws_ok(
   'Audit actor coherency rejects actor_type = system paired with non-null actor_user_id'
 );
 
--- 23: Audit reason with control character rejected (23514)
+-- 34: Audit reason with control character rejected (23514)
 SELECT throws_ok(
   $$SELECT app_private.append_platform_audit_log(
       'business', pg_catalog.gen_random_uuid(), NULL, NULL,
@@ -499,7 +773,7 @@ SELECT throws_ok(
   'Audit reason rejects control characters'
 );
 
--- 24: Audit reason exceeding 500 chars rejected (23514)
+-- 35: Audit reason exceeding 500 chars rejected (23514)
 SELECT throws_ok(
   $$SELECT app_private.append_platform_audit_log(
       'business', pg_catalog.gen_random_uuid(), NULL, NULL,
@@ -514,10 +788,10 @@ SELECT throws_ok(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 5: Direct DML & Legacy GUC Spoof Rejection (25..29)
+-- Scenario 5: Direct DML & Legacy GUC Spoof Rejection (36..40)
 -- ----------------------------------------------------------------------------
 
--- 25
+-- 36
 SELECT throws_ok(
   $$
     DO $spoof_biz$
@@ -533,7 +807,7 @@ SELECT throws_ok(
   'Direct INSERT into businesses fails even with spoofed app_private.business_write_in_progress GUC'
 );
 
--- 26
+-- 37
 SELECT throws_ok(
   $$
     DO $spoof_bp$
@@ -549,7 +823,7 @@ SELECT throws_ok(
   'Direct INSERT into business_properties fails even with spoofed app_private.business_write_in_progress GUC'
 );
 
--- 27
+-- 38
 SELECT throws_ok(
   $$
     DO $spoof_por$
@@ -565,7 +839,7 @@ SELECT throws_ok(
   'Direct INSERT into pending_owner_registrations fails even with spoofed GUC'
 );
 
--- 28
+-- 39
 SELECT throws_ok(
   $$
     DO $spoof_null_prop$
@@ -581,7 +855,7 @@ SELECT throws_ok(
   'Direct INSERT of owner_user_id IS NULL property fails even with spoofed allow_pending_owner_property GUC'
 );
 
--- 29: Direct write into private context tables rejected as authenticated role
+-- 40: Direct write into private context tables rejected as authenticated role
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000010","role":"authenticated"}';
 
@@ -595,10 +869,10 @@ SELECT throws_ok(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 6: ensure_property_business_link() Anti-GUC-Spoofing & Archived (30..32)
+-- Scenario 6: ensure_property_business_link() Anti-GUC-Spoofing & Archived (41..43)
 -- ----------------------------------------------------------------------------
 
--- 30: Existing authenticated owner sets skip_auto_business_link GUC before direct 2nd-property INSERT; trigger IGNORES spoofed GUC and links property!
+-- 41: Existing authenticated owner sets skip_auto_business_link GUC before direct 2nd-property INSERT; trigger IGNORES spoofed GUC and links property!
 DO $guc_spoof_direct_insert$
 DECLARE
   v_onb jsonb;
@@ -638,7 +912,7 @@ SELECT is(
   'Spoofing app_private.skip_auto_business_link before direct 2nd-property INSERT still auto-links property to owner business'
 );
 
--- 31: Authenticated user sets skip_auto_business_link GUC before complete_owner_onboarding(); still links + creates trial_14d
+-- 42: Authenticated user sets skip_auto_business_link GUC before complete_owner_onboarding(); still links + creates trial_14d
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000011","role":"authenticated"}';
 
 DO $guc_spoof_onboarding$
@@ -677,7 +951,7 @@ SELECT is(
   'Spoofing skip_auto_business_link before complete_owner_onboarding still links property to its trial_14d business'
 );
 
--- 32: Owner whose ONLY existing business is archived receives a fresh active business on property insert (never linked into archived business)
+-- 43: Owner whose ONLY existing business is archived receives a fresh active business on property insert (never linked into archived business)
 RESET ROLE;
 RESET "request.jwt.claims";
 
@@ -734,13 +1008,13 @@ SELECT is(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 7: admin_create_business_with_owner Validation & Safety (33..38)
+-- Scenario 7: admin_create_business_with_owner Validation & Safety (44..49)
 -- ----------------------------------------------------------------------------
 
 SET LOCAL ROLE service_role;
 SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
 
--- 33: Rejects unconfirmed initial warden
+-- 44: Rejects unconfirmed initial warden
 SELECT throws_ok(
   $$SELECT public.admin_create_business_with_owner(
       'f4000000-0000-0000-0000-000000000001',
@@ -753,7 +1027,7 @@ SELECT throws_ok(
   'admin_create_business_with_owner rejects initial warden without confirmed Indian phone'
 );
 
--- 34: Rejects soft-deleted initial warden
+-- 45: Rejects soft-deleted initial warden
 SELECT throws_ok(
   $$SELECT public.admin_create_business_with_owner(
       'f4000000-0000-0000-0000-000000000001',
@@ -766,7 +1040,7 @@ SELECT throws_ok(
   'admin_create_business_with_owner rejects soft-deleted initial warden user'
 );
 
--- 35: Rejects trailing-newline PIN ('560001\n') blocked by \Z anchor
+-- 46: Rejects trailing-newline PIN ('560001\n') blocked by \Z anchor
 SELECT throws_ok(
   $$SELECT public.admin_create_business_with_owner(
       'f4000000-0000-0000-0000-000000000001',
@@ -779,7 +1053,7 @@ SELECT throws_ok(
   'admin_create_business_with_owner rejects PIN with trailing newline'
 );
 
--- 36: Rejects NBSP-only business_name (chr(160))
+-- 47: Rejects NBSP-only business_name (chr(160))
 SELECT throws_ok(
   $$SELECT public.admin_create_business_with_owner(
       'f4000000-0000-0000-0000-000000000001',
@@ -792,7 +1066,7 @@ SELECT throws_ok(
   'admin_create_business_with_owner rejects NBSP-only business_name'
 );
 
--- 37: Valid creation with multiline notes + confirmed warden + 0 fake auth.users
+-- 48: Valid creation with multiline notes + confirmed warden + 0 fake auth.users
 DO $create_valid_pending$
 DECLARE
   v_res1 jsonb;
@@ -858,7 +1132,7 @@ SELECT is(
   'admin_create_business_with_owner creates zero fake auth.users rows'
 );
 
--- 38
+-- 49
 SELECT is(
   (
     SELECT
@@ -876,13 +1150,13 @@ SELECT is(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 8: admin_add_property_to_business NULL PIN Fix & Guards (39..45)
+-- Scenario 8: admin_add_property_to_business NULL PIN Fix & Guards (50..56)
 -- ----------------------------------------------------------------------------
 
 SET LOCAL ROLE service_role;
 SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
 
--- 39: NULL postal_code MUST fail (was previously bypassed by 3-valued NULL !~ regex)
+-- 50: NULL postal_code MUST fail (was previously bypassed by 3-valued NULL !~ regex)
 SELECT throws_ok(
   $$SELECT public.admin_add_property_to_business(
       'f4000000-0000-0000-0000-000000000001',
@@ -894,7 +1168,7 @@ SELECT throws_ok(
   'admin_add_property_to_business rejects NULL postal_code'
 );
 
--- 40: Blank / NBSP postal_code rejected
+-- 51: Blank / NBSP postal_code rejected
 SELECT throws_ok(
   $$SELECT public.admin_add_property_to_business(
       'f4000000-0000-0000-0000-000000000001',
@@ -906,7 +1180,7 @@ SELECT throws_ok(
   'admin_add_property_to_business rejects blank/NBSP postal_code'
 );
 
--- 41: Trailing newline PIN rejected
+-- 52: Trailing newline PIN rejected
 SELECT throws_ok(
   $$SELECT public.admin_add_property_to_business(
       'f4000000-0000-0000-0000-000000000001',
@@ -918,7 +1192,7 @@ SELECT throws_ok(
   'admin_add_property_to_business rejects trailing newline in postal_code'
 );
 
--- 42: NULL business_id rejected
+-- 53: NULL business_id rejected
 SELECT throws_ok(
   $$SELECT public.admin_add_property_to_business(
       'f4000000-0000-0000-0000-000000000001',
@@ -930,7 +1204,7 @@ SELECT throws_ok(
   'admin_add_property_to_business rejects NULL business_id'
 );
 
--- 43: Archived business rejected
+-- 54: Archived business rejected
 SELECT throws_ok(
   $$SELECT public.admin_add_property_to_business(
       'f4000000-0000-0000-0000-000000000001',
@@ -942,7 +1216,7 @@ SELECT throws_ok(
   'admin_add_property_to_business rejects archived business'
 );
 
--- 44: Valid add of second unowned property to unclaimed pending business B1 (for multi-property claim test)
+-- 55: Valid add of second unowned property to unclaimed pending business B1 (for multi-property claim test)
 SELECT pg_catalog.set_config(
   'binro_test.f14a_p2',
   (
@@ -970,7 +1244,7 @@ SELECT is(
   'admin_add_property_to_business links valid second unowned property to pending business'
 );
 
--- 45: Control character in property_name rejected
+-- 56: Control character in property_name rejected
 SELECT throws_ok(
   $$SELECT public.admin_add_property_to_business(
       'f4000000-0000-0000-0000-000000000001',
@@ -983,10 +1257,10 @@ SELECT throws_ok(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 9: Pending Owner & Business Status Lifecycle Guards (46..51)
+-- Scenario 9: Pending Owner & Business Status Lifecycle Guards (57..62)
 -- ----------------------------------------------------------------------------
 
--- 46: Cannot mark onboarding_sent with invalid channel
+-- 57: Cannot mark onboarding_sent with invalid channel
 SELECT throws_ok(
   $$SELECT public.admin_mark_owner_onboarding_sent(
       'f4000000-0000-0000-0000-000000000001',
@@ -998,7 +1272,7 @@ SELECT throws_ok(
   'admin_mark_owner_onboarding_sent rejects unsupported channel'
 );
 
--- 47: Valid onboarding_sent succeeds, and second call is rejected from non-pending_verification
+-- 58: Valid onboarding_sent succeeds, and second call is rejected from non-pending_verification
 SELECT is(
   (public.admin_mark_owner_onboarding_sent(
     'f4000000-0000-0000-0000-000000000001',
@@ -1009,7 +1283,7 @@ SELECT is(
   'admin_mark_owner_onboarding_sent transitions pending_verification -> onboarding_sent'
 );
 
--- 48: Unclaimed business cannot be marked active via admin_update_business_status
+-- 59: Unclaimed business cannot be marked active via admin_update_business_status
 SELECT throws_ok(
   $$SELECT public.admin_update_business_status(
       'f4000000-0000-0000-0000-000000000001',
@@ -1022,7 +1296,7 @@ SELECT throws_ok(
   'Unclaimed business without owner_user_id cannot be forced active by admin_update_business_status'
 );
 
--- 49: Archived business cannot be transitioned back to active or suspended
+-- 60: Archived business cannot be transitioned back to active or suspended
 SELECT throws_ok(
   $$SELECT public.admin_update_business_status(
       'f4000000-0000-0000-0000-000000000001',
@@ -1035,7 +1309,7 @@ SELECT throws_ok(
   'Archived business cannot be transitioned back to active'
 );
 
--- 50: Same-status no-op does not append redundant audit log row
+-- 61: Same-status no-op does not append redundant audit log row
 SELECT pg_catalog.set_config(
   'binro_test.f14a_arch_audit_before',
   (
@@ -1079,7 +1353,7 @@ SELECT is(
   'admin_update_business_status same-status no-op emits zero redundant audit log rows'
 );
 
--- 51: Cancel pending owner registration rejects oversized reason (>500 chars) and succeeds cleanly when valid
+-- 62: Cancel pending owner registration rejects oversized reason (>500 chars) and succeeds cleanly when valid
 DO $cancel_lifecycle_test$
 DECLARE
   v_res jsonb;
@@ -1115,10 +1389,10 @@ SELECT throws_ok(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 10: admin_assign_warden_to_property Guards (52..57)
+-- Scenario 10: admin_assign_warden_to_property Guards (63..68)
 -- ----------------------------------------------------------------------------
 
--- 52: Rejects unconfirmed warden
+-- 63: Rejects unconfirmed warden
 SELECT throws_ok(
   $$SELECT public.admin_assign_warden_to_property(
       'f4000000-0000-0000-0000-000000000001',
@@ -1130,7 +1404,7 @@ SELECT throws_ok(
   'admin_assign_warden_to_property rejects unconfirmed warden phone'
 );
 
--- 53: Rejects soft-deleted warden
+-- 64: Rejects soft-deleted warden
 SELECT throws_ok(
   $$SELECT public.admin_assign_warden_to_property(
       'f4000000-0000-0000-0000-000000000001',
@@ -1142,7 +1416,7 @@ SELECT throws_ok(
   'admin_assign_warden_to_property rejects soft-deleted warden'
 );
 
--- 54: Rejects owner self-assignment as warden
+-- 65: Rejects owner self-assignment as warden
 SELECT throws_ok(
   $$SELECT public.admin_assign_warden_to_property(
       'f4000000-0000-0000-0000-000000000001',
@@ -1159,7 +1433,7 @@ SELECT throws_ok(
   'admin_assign_warden_to_property blocks assigning property owner as warden'
 );
 
--- 55: Rejects assigning pending owner phone user as warden
+-- 66: Rejects assigning pending owner phone user as warden
 SELECT throws_ok(
   $$SELECT public.admin_assign_warden_to_property(
       'f4000000-0000-0000-0000-000000000001',
@@ -1171,7 +1445,7 @@ SELECT throws_ok(
   'admin_assign_warden_to_property blocks pending owner phone from dual-role warden assignment'
 );
 
--- 56: Rejects active property whose parent business is archived
+-- 67: Rejects active property whose parent business is archived
 SELECT throws_ok(
   $$SELECT public.admin_assign_warden_to_property(
       'f4000000-0000-0000-0000-000000000001',
@@ -1188,7 +1462,7 @@ SELECT throws_ok(
   'admin_assign_warden_to_property rejects assigning warden to property under archived business'
 );
 
--- 57: Assigns valid confirmed warden to second property P2 cleanly
+-- 68: Assigns valid confirmed warden to second property P2 cleanly
 SELECT is(
   (public.admin_assign_warden_to_property(
     'f4000000-0000-0000-0000-000000000001',
@@ -1200,10 +1474,10 @@ SELECT is(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 11: pending_owner_registrations Visibility & Column RLS (58..61)
+-- Scenario 11: pending_owner_registrations Visibility & Column RLS (69..72)
 -- ----------------------------------------------------------------------------
 
--- 58: Matching confirmed recipient O1 sees safe columns via RLS & get_my_pending_owner_registrations()
+-- 69: Matching confirmed recipient O1 sees safe columns via RLS & get_my_pending_owner_registrations()
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000007","role":"authenticated"}';
 
@@ -1217,7 +1491,7 @@ SELECT is(
   'Confirmed phone recipient can read safe pending_owner_registrations columns via RLS'
 );
 
--- 59: Direct SELECT of `notes` throws 42501 even for matching recipient
+-- 70: Direct SELECT of `notes` throws 42501 even for matching recipient
 SELECT throws_ok(
   $$SELECT notes FROM public.pending_owner_registrations$$,
   '42501',
@@ -1225,7 +1499,7 @@ SELECT throws_ok(
   'authenticated recipient cannot select internal notes column from pending_owner_registrations'
 );
 
--- 60: Direct SELECT of `created_by_admin_id` / `rejection_or_cancel_reason` throws 42501
+-- 71: Direct SELECT of `created_by_admin_id` / `rejection_or_cancel_reason` throws 42501
 SELECT throws_ok(
   $$SELECT created_by_admin_id, rejection_or_cancel_reason FROM public.pending_owner_registrations$$,
   '42501',
@@ -1233,7 +1507,7 @@ SELECT throws_ok(
   'authenticated recipient cannot select created_by_admin_id or rejection_or_cancel_reason'
 );
 
--- 61: Soft-deleted auth user gets 0 registrations even if phone + phone_confirmed_at match
+-- 72: Soft-deleted auth user gets 0 registrations even if phone + phone_confirmed_at match
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000006","role":"authenticated"}';
 
 SELECT is(
@@ -1246,10 +1520,10 @@ SELECT is(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 12: claim_pending_owner_business Security & Atomicity (62..65)
+-- Scenario 12: claim_pending_owner_business Security & Atomicity (73..76)
 -- ----------------------------------------------------------------------------
 
--- 62: Soft-deleted recipient cannot claim pending business
+-- 73: Soft-deleted recipient cannot claim pending business
 SELECT throws_ok(
   $$SELECT public.claim_pending_owner_business(
       pg_catalog.current_setting('binro_test.f14a_r_del', true)::uuid,
@@ -1260,7 +1534,7 @@ SELECT throws_ok(
   'Soft-deleted auth user cannot claim pending business'
 );
 
--- 63: Profile phone mismatch blocks claim
+-- 74: Profile phone mismatch blocks claim
 RESET ROLE;
 RESET "request.jwt.claims";
 
@@ -1291,7 +1565,7 @@ SELECT throws_ok(
   'claim_pending_owner_business rejects caller when profiles.phone_e164 disagrees with auth.users.phone'
 );
 
--- 64: Valid multi-property atomic claim by O1 updates business, BOTH properties (P1 & P2), registration, and profile while preserving warden
+-- 75: Valid multi-property atomic claim by O1 updates business, BOTH properties (P1 & P2), registration, and profile while preserving warden
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000007","role":"authenticated"}';
 
 SELECT is(
@@ -1310,7 +1584,7 @@ SELECT is(
   'claim_pending_owner_business atomically claims business and both linked properties'
 );
 
--- 65: Post-claim ownership & duplicate claim block + warden retention
+-- 76: Post-claim ownership & duplicate claim block + warden retention
 RESET ROLE;
 RESET "request.jwt.claims";
 
@@ -1333,13 +1607,13 @@ SELECT is(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 13: reject_pending_owner_business & update_my_business_profile (66..68)
+-- Scenario 13: reject_pending_owner_business & update_my_business_profile (77..79)
 -- ----------------------------------------------------------------------------
 
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000013","role":"authenticated"}';
 
--- 66: Verified recipient can reject with clean reason, and subsequent add_property on rejected business is blocked
+-- 77: Verified recipient can reject with clean reason, and subsequent add_property on rejected business is blocked
 SELECT is(
   (public.reject_pending_owner_business(
     pg_catalog.current_setting('binro_test.f14a_r_rej', true)::uuid,
@@ -1349,7 +1623,7 @@ SELECT is(
   'Verified recipient can reject a pending owner registration cleanly'
 );
 
--- 67: Admin cannot add property to a rejected unclaimed business
+-- 78: Admin cannot add property to a rejected unclaimed business
 SET LOCAL ROLE service_role;
 SET LOCAL "request.jwt.claims" = '{"role":"service_role"}';
 
@@ -1364,7 +1638,7 @@ SELECT throws_ok(
   'admin_add_property_to_business rejects adding properties to rejected unclaimed business'
 );
 
--- 68: Owner updates active business profile while warden is blocked (42501)
+-- 79: Owner updates active business profile while warden is blocked (42501)
 SET LOCAL ROLE authenticated;
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000007","role":"authenticated"}';
 
@@ -1379,10 +1653,10 @@ SELECT is(
 );
 
 -- ----------------------------------------------------------------------------
--- Scenario 14: Stage 14B Trial & Stage 16 Operator Interoperability (69..70)
+-- Scenario 14: Stage 14B Trial & Stage 16 Ownership-Transfer Regression (80..86)
 -- ----------------------------------------------------------------------------
 
--- 69: Stage 14B trial_14d entitlement active and get_owner_onboarding_status compatible
+-- 80: Stage 14B trial_14d entitlement active and get_owner_onboarding_status compatible
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000011","role":"authenticated"}';
 
 SELECT is(
@@ -1402,39 +1676,182 @@ SELECT is(
   'Stage 14B trial_14d entitlement and Stage 07E/14A onboarding status remain consistent'
 );
 
--- 70: Stage 16 create_operator_managed_business uses new context table cleanly without cross-business auto-link
+-- 81: Stage 16 create_operator_managed_business creates separate businesses via private context table
 SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000001","role":"authenticated"}';
 
+DO $stage16_operator_businesses$
+DECLARE
+  v_op_b1 jsonb;
+  v_op_b2 jsonb;
+BEGIN
+  v_op_b1 := public.create_operator_managed_business(
+    'Operator Biz A', 'Operator PG A', '1 MG Rd', 'Bengaluru', 'Karnataka', '560001'
+  );
+  v_op_b2 := public.create_operator_managed_business(
+    'Operator Biz B', 'Operator PG B', '2 MG Rd', 'Bengaluru', 'Karnataka', '560001'
+  );
+
+  PERFORM pg_catalog.set_config('binro_test.f14a_s16_biz_a', v_op_b1 ->> 'business_id', true);
+  PERFORM pg_catalog.set_config('binro_test.f14a_s16_prop_a', v_op_b1 ->> 'property_id', true);
+  PERFORM pg_catalog.set_config('binro_test.f14a_s16_biz_b', v_op_b2 ->> 'business_id', true);
+  PERFORM pg_catalog.set_config(
+    'binro_test.f14a_s16_op_check',
+    ((v_op_b1 ->> 'business_id') <> (v_op_b2 ->> 'business_id'))::text || '|' ||
+    (v_op_b2 ->> 'subscription_status') || '|' ||
+    (v_op_b2 ->> 'plan_code') || '|' ||
+    ((v_op_b1 ->> 'created_at') IS NOT NULL)::text,
+    true
+  );
+END
+$stage16_operator_businesses$;
+
 SELECT is(
-  (
-    WITH op_b1 AS (
-      SELECT public.create_operator_managed_business(
-        'Operator Biz A', 'Operator PG A', '1 MG Rd', 'Bengaluru', 'Karnataka', '560001'
-      ) AS res
-    ),
-    op_b2 AS (
-      SELECT public.create_operator_managed_business(
-        'Operator Biz B', 'Operator PG B', '2 MG Rd', 'Bengaluru', 'Karnataka', '560001'
-      ) AS res
-    )
-    SELECT
-      ((op_b1.res ->> 'business_id') <> (op_b2.res ->> 'business_id'))::text || '|' ||
-      (op_b2.res ->> 'subscription_status') || '|' ||
-      (op_b2.res ->> 'plan_code')
-    FROM op_b1, op_b2
-  ),
-  'true|trial|trial_14d',
+  pg_catalog.current_setting('binro_test.f14a_s16_op_check', true),
+  'true|trial|trial_14d|true',
   'Stage 16 create_operator_managed_business creates separate businesses via private context table'
 );
 
+-- 82: Legitimate Stage 16 ownership-transfer workflow continues to succeed after guard_business_table_write() replacement
+DO $stage16_transfer_workflow$
+DECLARE
+  v_init jsonb;
+  v_pending_tid uuid;
+  v_accept jsonb;
+BEGIN
+  v_init := public.initiate_business_ownership_transfer(
+    pg_catalog.current_setting('binro_test.f14a_s16_biz_a', true)::uuid,
+    '+919844500014',
+    'Other Owner',
+    14
+  );
+
+  PERFORM pg_catalog.set_config(
+    'request.jwt.claims',
+    '{"sub":"f4010000-0000-0000-0000-000000000014","role":"authenticated"}',
+    true
+  );
+
+  SELECT t.transfer_id
+  INTO v_pending_tid
+  FROM public.get_my_pending_ownership_transfers() AS t
+  WHERE t.business_id = pg_catalog.current_setting('binro_test.f14a_s16_biz_a', true)::uuid
+  LIMIT 1;
+
+  v_accept := public.accept_business_ownership_transfer(v_pending_tid, 'Other Owner');
+
+  PERFORM pg_catalog.set_config('binro_test.f14a_s16_transfer_id', COALESCE(v_pending_tid::text, ''), true);
+  PERFORM pg_catalog.set_config(
+    'binro_test.f14a_s16_transfer_res',
+    COALESCE(v_init ->> 'status', '') || '|' ||
+    ((v_init ->> 'transfer_id')::uuid = v_pending_tid)::text || '|' ||
+    COALESCE(v_accept ->> 'status', '') || '|' ||
+    COALESCE(v_accept ->> 'owner_user_id', ''),
+    true
+  );
+END
+$stage16_transfer_workflow$;
+
+RESET ROLE;
+RESET "request.jwt.claims";
+
+SELECT is(
+  pg_catalog.current_setting('binro_test.f14a_s16_transfer_res', true) || '|' ||
+  (
+    SELECT
+      (b.owner_user_id = 'f4010000-0000-0000-0000-000000000014')::text || '|' ||
+      (p.owner_user_id = 'f4010000-0000-0000-0000-000000000014')::text || '|' ||
+      (
+        SELECT EXISTS (
+          SELECT 1
+          FROM app_private.platform_audit_logs AS pal
+          WHERE pal.business_id = b.id
+            AND pal.action = 'ownership_transferred'
+            AND pal.actor_user_id = 'f4010000-0000-0000-0000-000000000014'
+        )
+      )::text
+    FROM public.businesses AS b
+    JOIN public.business_properties AS bp ON bp.business_id = b.id
+    JOIN public.properties AS p ON p.id = bp.property_id
+    WHERE b.id = pg_catalog.current_setting('binro_test.f14a_s16_biz_a', true)::uuid
+  ),
+  'pending_acceptance|true|accepted|f4010000-0000-0000-0000-000000000014|true|true|true',
+  'Legitimate Stage 16 initiate -> get_my_pending -> accept ownership transfer workflow succeeds and records audit trail'
+);
+
+-- 83: Direct UPDATE of businesses.name fails even with BOTH business_write_in_progress & ownership_transfer_write_in_progress GUCs forged
+SELECT throws_ok(
+  $$
+    DO $forged_biz_rename$
+    BEGIN
+      PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'on', true);
+      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
+      UPDATE public.businesses
+      SET name = 'Forged GUC Business Rename'
+      WHERE id = pg_catalog.current_setting('binro_test.f14a_s16_biz_a', true)::uuid;
+    END
+    $forged_biz_rename$;
+  $$,
+  '42501',
+  NULL,
+  'Direct UPDATE of businesses.name fails even when business & ownership_transfer GUCs are forged'
+);
+
+-- 84: Direct UPDATE of businesses.owner_user_id fails even with BOTH forged GUCs
+SELECT throws_ok(
+  $$
+    DO $forged_owner_hijack$
+    BEGIN
+      PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'on', true);
+      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
+      UPDATE public.businesses
+      SET owner_user_id = 'f4010000-0000-0000-0000-000000000003'
+      WHERE id = pg_catalog.current_setting('binro_test.f14a_s16_biz_a', true)::uuid;
+    END
+    $forged_owner_hijack$;
+  $$,
+  '42501',
+  NULL,
+  'Direct UPDATE of businesses.owner_user_id fails even when ownership_transfer GUCs are forged'
+);
+
+-- 85: Direct DELETE from businesses fails even with BOTH forged GUCs
+SELECT throws_ok(
+  $$
+    DO $forged_biz_delete$
+    BEGIN
+      PERFORM pg_catalog.set_config('app_private.business_write_in_progress', 'on', true);
+      PERFORM pg_catalog.set_config('app_private.ownership_transfer_write_in_progress', 'on', true);
+      DELETE FROM public.businesses
+      WHERE id = pg_catalog.current_setting('binro_test.f14a_s16_biz_a', true)::uuid;
+    END
+    $forged_biz_delete$;
+  $$,
+  '42501',
+  NULL,
+  'Direct DELETE from businesses fails even when business & ownership_transfer GUCs are forged'
+);
+
+-- 86: Authenticated business owner cannot directly UPDATE public.businesses outside approved RPCs
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"f4010000-0000-0000-0000-000000000014","role":"authenticated"}';
+
+SELECT throws_ok(
+  $$UPDATE public.businesses
+    SET name = 'Direct Authenticated Rename'
+    WHERE id = pg_catalog.current_setting('binro_test.f14a_s16_biz_a', true)::uuid$$,
+  '42501',
+  NULL,
+  'Authenticated owner cannot directly UPDATE public.businesses outside approved RPCs'
+);
+
 -- ----------------------------------------------------------------------------
--- Scenario 15: PG 15/17 \Z Regex & Cross-Table Owner Coherence Trigger (71..72)
+-- Scenario 15: PG 15/17 \Z Regex & Cross-Table Owner Coherence Trigger (87..88)
 -- ----------------------------------------------------------------------------
 
 RESET ROLE;
 RESET "request.jwt.claims";
 
--- 71: Cross-table owner coherence trigger rejects mismatched property/business owners in business_properties
+-- 87: Cross-table owner coherence trigger rejects mismatched property/business owners in business_properties
 SELECT throws_ok(
   $$
     DO $coherence_mismatch$
@@ -1462,7 +1879,7 @@ SELECT throws_ok(
   'guard_business_property_owner_coherence_trg blocks mismatched property.owner_user_id vs business.owner_user_id'
 );
 
--- 72: normalize_indian_e164_phone and pending_owner_registrations CHECK enforce strict \Z anchor against trailing newline
+-- 88: normalize_indian_e164_phone and pending_owner_registrations CHECK enforce strict \Z anchor against trailing newline
 SELECT is(
   (
     (app_private.normalize_indian_e164_phone('+919844500007' || pg_catalog.chr(10)) IS NULL)::text || '|' ||

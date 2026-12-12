@@ -1,4 +1,7 @@
-import type { Json } from '@/lib/supabase/types';
+import type {
+  AuthenticatedAccountStateKey,
+  Json,
+} from '@/lib/supabase/types';
 
 import type {
   OnboardingRpcClientLike,
@@ -6,6 +9,18 @@ import type {
   OwnerOnboardingStatusData,
   ValidatedOwnerOnboardingPayload,
 } from './types';
+
+const VALID_ACCOUNT_STATES: ReadonlySet<string> = new Set<AuthenticatedAccountStateKey>([
+  'blocked',
+  'active_owner',
+  'active_warden',
+  'incoming_transfer_pending',
+  'pending_owner_claim',
+  'archived_owner',
+  'owner_onboarding_required',
+  'warden_inactive',
+  'owner_registration_required',
+]);
 
 function isJsonObject(value: Json | null): value is { [key: string]: Json | undefined } {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -47,6 +62,21 @@ function readRequiredBoolean(
   throw new Error(`Invalid onboarding boolean field: ${key}`);
 }
 
+function readOptionalBoolean(
+  obj: { [key: string]: Json | undefined },
+  key: string,
+  fallback: boolean
+): boolean {
+  const value = obj[key];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  throw new Error(`Invalid onboarding boolean field: ${key}`);
+}
+
 function readRequiredInteger(
   obj: { [key: string]: Json | undefined },
   key: string
@@ -56,6 +86,35 @@ function readRequiredInteger(
     return value;
   }
   throw new Error(`Invalid onboarding integer field: ${key}`);
+}
+
+function readOptionalInteger(
+  obj: { [key: string]: Json | undefined },
+  key: string,
+  fallback: number
+): number {
+  const value = obj[key];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) {
+    return value;
+  }
+  throw new Error(`Invalid onboarding integer field: ${key}`);
+}
+
+function readOptionalAccountState(
+  obj: { [key: string]: Json | undefined },
+  key: string
+): AuthenticatedAccountStateKey | null {
+  const value = obj[key];
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (typeof value === 'string' && VALID_ACCOUNT_STATES.has(value)) {
+    return value as AuthenticatedAccountStateKey;
+  }
+  throw new Error(`Invalid onboarding account state field: ${key}`);
 }
 
 export function parseOwnerOnboardingStatusPayload(
@@ -86,6 +145,18 @@ export function parseOwnerOnboardingStatusPayload(
     ),
     firstPropertyId: readOptionalString(raw, 'first_property_id'),
     firstPropertyName: readOptionalString(raw, 'first_property_name'),
+    hasOwnerRegistration: readOptionalBoolean(
+      raw,
+      'has_owner_registration',
+      ownedPropertyCount > 0 || onboardingCompleted
+    ),
+    pendingOwnerClaimCount: readOptionalInteger(
+      raw,
+      'pending_owner_claim_count',
+      0
+    ),
+    isBlocked: readOptionalBoolean(raw, 'is_blocked', false),
+    accountState: readOptionalAccountState(raw, 'account_state'),
   };
 }
 

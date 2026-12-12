@@ -56,16 +56,22 @@ export function resolveSingletonInvitationClient(): InvitationClientResolverResu
     args: RpcArgs<'accept_warden_invitation'>
   ): PromiseLike<InvitationRpcResultLike>;
   function rpc(
+    fn: 'resolve_warden_onboarding_link',
+    args: RpcArgs<'resolve_warden_onboarding_link'>
+  ): PromiseLike<InvitationRpcResultLike>;
+  function rpc(
     fn:
       | 'create_warden_invitation'
       | 'list_property_warden_invitations'
       | 'revoke_warden_invitation'
-      | 'accept_warden_invitation',
+      | 'accept_warden_invitation'
+      | 'resolve_warden_onboarding_link',
     args:
       | RpcArgs<'create_warden_invitation'>
       | RpcArgs<'list_property_warden_invitations'>
       | RpcArgs<'revoke_warden_invitation'>
       | RpcArgs<'accept_warden_invitation'>
+      | RpcArgs<'resolve_warden_onboarding_link'>
   ): PromiseLike<
     | InvitationRpcResultLike
     | InvitationRpcResultLike<ListPropertyWardenInvitationsResponse>
@@ -87,6 +93,12 @@ export function resolveSingletonInvitationClient(): InvitationClientResolverResu
         throw new Error('Missing revoke_warden_invitation arguments.');
       }
       return supabase.rpc('revoke_warden_invitation', args);
+    }
+    if (fn === 'resolve_warden_onboarding_link') {
+      if (!('p_token' in args)) {
+        throw new Error('Missing resolve_warden_onboarding_link arguments.');
+      }
+      return supabase.rpc('resolve_warden_onboarding_link', args);
     }
     if (!('p_token' in args)) {
       throw new Error('Missing accept_warden_invitation arguments.');

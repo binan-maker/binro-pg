@@ -9,17 +9,26 @@
 -- the full audit of `20261209100000_stage_14a_admin_businesses_pending_owners.sql`:
 --
 --   1. Admin Auth & Role Separation:
---      - Enforce explicit JWT role allowlist (`service_role` only when
---        `request.jwt.claims` is set; never `anon`, `authenticated`, empty, or
---        forged role strings) and preserve unqualified `NULLIF` inside
---        `app_private.require_active_internal_admin(uuid)`.
+--      - Enforce strict JWT claim validation in
+--        `app_private.require_active_internal_admin(uuid)`: reject missing,
+--        blank, malformed, non-object, empty-object (`{}`), and non-`service_role`
+--        `request.jwt.claims` (accepting only an explicit `service_role` JSON
+--        object role claim for API execution), and preserve unqualified
+--        `NULLIF` normalization helpers.
+--      - Provide a separate, narrowly controlled trusted DB-only execution
+--        mechanism (`app_private.trusted_db_admin_execution_contexts` +
+--        `postgres`-only `app_private.begin_trusted_db_admin_execution(uuid, text)`
+--        / `end_trusted_db_admin_execution()`) requiring `session_user = 'postgres'`,
+--        zero JWT claims, an explicit reason, and exact transaction/PID/admin
+--        binding (never silently accepting missing JWT claims).
 --      - Enforce `app_private.require_active_platform_admin(p_admin_id, false)`
 --        (`role = 'platform_admin'`) on all 6 Stage 14A privileged write RPCs
 --        so `support_admin` cannot mutate businesses, wardens, or pending
 --        registrations.
 --      - Explicitly revoke privileges on `app_private.internal_admins`,
---        `app_private.platform_audit_logs`, and all `app_private` helper/trigger
---        functions from `PUBLIC`, `anon`, `authenticated`, and `service_role`.
+--        `app_private.platform_audit_logs`, `app_private` context tables, and
+--        all `app_private` helper/trigger functions from `PUBLIC`, `anon`,
+--        `authenticated`, and `service_role`.
 --
 --   2. GUC Spoofing Elimination (Transaction-Scoped Private Context Tables):
 --      - Add `app_private.platform_audit_write_contexts` and
@@ -90,8 +99,194 @@ REVOKE ALL ON FUNCTION app_private.guard_pending_owner_registration_write()
   FROM PUBLIC, anon, authenticated, service_role;
 
 -- ----------------------------------------------------------------------------
--- 2. Harden Internal Admin Auth & Verified Phone Helpers
+-- 2. Trusted DB-Only Admin Context, Internal Admin Auth & Verified Phone Helpers
 -- ----------------------------------------------------------------------------
+
+-- Narrowly controlled trusted database-only execution mechanism:
+--   - Usable ONLY from a direct `postgres` session (`session_user = 'postgres'`)
+--     with NO active `request.jwt.claims` (never usable over PostgREST).
+--   - Requires an explicit transaction-scoped binding to `(xid, pid, admin_id)`
+--     and a validated non-empty operational reason.
+CREATE TABLE IF NOT EXISTS app_private.trusted_db_admin_execution_contexts (
+  transaction_xid xid8 NOT NULL,
+  backend_pid integer NOT NULL,
+  admin_id uuid NOT NULL REFERENCES app_private.internal_admins(id) ON DELETE RESTRICT,
+  operation_reason text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
+
+  PRIMARY KEY (transaction_xid, backend_pid),
+  CONSTRAINT trusted_db_admin_ctx_reason_valid_chk
+    CHECK (
+      pg_catalog.char_length(pg_catalog.btrim(operation_reason)) > 0
+      AND pg_catalog.char_length(operation_reason) <= 500
+      AND operation_reason !~ '[[:cntrl:]]'
+    )
+);
+
+CREATE OR REPLACE FUNCTION app_private.guard_trusted_db_admin_execution_context()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+DECLARE
+  c_ws_trim_pattern CONSTANT text :=
+    '^([[:space:]]|' || pg_catalog.chr(160) || ')+|([[:space:]]|' || pg_catalog.chr(160) || ')+$';
+BEGIN
+  IF current_user IS DISTINCT FROM 'postgres'
+     OR session_user IS DISTINCT FROM 'postgres' THEN
+    RAISE EXCEPTION 'Direct modification of trusted_db_admin_execution_contexts is restricted to postgres DB sessions'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+
+  IF NULLIF(
+    pg_catalog.regexp_replace(
+      COALESCE(pg_catalog.current_setting('request.jwt.claims', true), ''),
+      c_ws_trim_pattern,
+      '',
+      'g'
+    ),
+    ''
+  ) IS NOT NULL THEN
+    RAISE EXCEPTION 'Trusted DB-only admin execution context cannot be opened inside JWT claim sessions'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF NEW.transaction_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id()
+     OR NEW.backend_pid IS DISTINCT FROM pg_catalog.pg_backend_pid() THEN
+    RAISE EXCEPTION 'Trusted DB-only admin execution context must match active transaction and backend PID'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION app_private.guard_trusted_db_admin_execution_context() OWNER TO postgres;
+REVOKE ALL ON FUNCTION app_private.guard_trusted_db_admin_execution_context()
+  FROM PUBLIC, anon, authenticated, service_role;
+
+DROP TRIGGER IF EXISTS guard_trusted_db_admin_execution_context_trg
+  ON app_private.trusted_db_admin_execution_contexts;
+CREATE TRIGGER guard_trusted_db_admin_execution_context_trg
+  BEFORE INSERT OR UPDATE OR DELETE ON app_private.trusted_db_admin_execution_contexts
+  FOR EACH ROW
+  EXECUTE FUNCTION app_private.guard_trusted_db_admin_execution_context();
+
+ALTER TABLE app_private.trusted_db_admin_execution_contexts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE app_private.trusted_db_admin_execution_contexts
+  FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION app_private.begin_trusted_db_admin_execution(
+  p_admin_id uuid,
+  p_reason text
+)
+RETURNS void
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  c_ws_trim_pattern CONSTANT text :=
+    '^([[:space:]]|' || pg_catalog.chr(160) || ')+|([[:space:]]|' || pg_catalog.chr(160) || ')+$';
+
+  v_clean_reason text;
+  v_xid xid8 := pg_catalog.pg_current_xact_id();
+  v_pid integer := pg_catalog.pg_backend_pid();
+BEGIN
+  IF session_user IS DISTINCT FROM 'postgres' THEN
+    RAISE EXCEPTION 'Trusted DB-only admin execution context may only be opened by postgres DB sessions'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF NULLIF(
+    pg_catalog.regexp_replace(
+      COALESCE(pg_catalog.current_setting('request.jwt.claims', true), ''),
+      c_ws_trim_pattern,
+      '',
+      'g'
+    ),
+    ''
+  ) IS NOT NULL THEN
+    RAISE EXCEPTION 'Trusted DB-only admin execution cannot be combined with request.jwt.claims'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF p_admin_id IS NULL THEN
+    RAISE EXCEPTION 'Active internal admin identity is required for trusted DB-only execution'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  IF p_reason IS NULL OR p_reason ~ '[[:cntrl:]]' THEN
+    RAISE EXCEPTION 'Trusted DB-only admin execution requires a valid reason without control characters'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  v_clean_reason := NULLIF(pg_catalog.regexp_replace(p_reason, c_ws_trim_pattern, '', 'g'), '');
+  IF v_clean_reason IS NULL OR pg_catalog.char_length(v_clean_reason) > 500 THEN
+    RAISE EXCEPTION 'Trusted DB-only admin execution reason must be between 1 and 500 characters'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM app_private.internal_admins AS ia
+    WHERE ia.id = p_admin_id
+      AND ia.status = 'active'
+  ) THEN
+    RAISE EXCEPTION 'Internal admin record is missing or inactive'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  INSERT INTO app_private.trusted_db_admin_execution_contexts (
+    transaction_xid,
+    backend_pid,
+    admin_id,
+    operation_reason
+  )
+  VALUES (
+    v_xid,
+    v_pid,
+    p_admin_id,
+    v_clean_reason
+  )
+  ON CONFLICT (transaction_xid, backend_pid) DO UPDATE
+  SET admin_id = EXCLUDED.admin_id,
+      operation_reason = EXCLUDED.operation_reason,
+      created_at = pg_catalog.now();
+END;
+$$;
+
+ALTER FUNCTION app_private.begin_trusted_db_admin_execution(uuid, text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION app_private.begin_trusted_db_admin_execution(uuid, text)
+  FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION app_private.end_trusted_db_admin_execution()
+RETURNS void
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF session_user IS DISTINCT FROM 'postgres' THEN
+    RAISE EXCEPTION 'Trusted DB-only admin execution context may only be closed by postgres DB sessions'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  DELETE FROM app_private.trusted_db_admin_execution_contexts
+  WHERE transaction_xid = pg_catalog.pg_current_xact_id()
+    AND backend_pid = pg_catalog.pg_backend_pid();
+END;
+$$;
+
+ALTER FUNCTION app_private.end_trusted_db_admin_execution() OWNER TO postgres;
+REVOKE ALL ON FUNCTION app_private.end_trusted_db_admin_execution()
+  FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION app_private.normalize_indian_e164_phone(p_raw_phone text)
 RETURNS text
@@ -149,29 +344,70 @@ SECURITY DEFINER
 SET search_path = ''
 AS $$
 DECLARE
+  c_ws_trim_pattern CONSTANT text :=
+    '^([[:space:]]|' || pg_catalog.chr(160) || ')+|([[:space:]]|' || pg_catalog.chr(160) || ')+$';
+
   v_raw_claims text;
+  v_trimmed_claims text;
+  v_claims_json jsonb;
   v_jwt_role text;
   v_admin app_private.internal_admins%ROWTYPE;
 BEGIN
-  v_raw_claims := NULLIF(pg_catalog.btrim(pg_catalog.current_setting('request.jwt.claims', true)), '');
-  IF v_raw_claims IS NOT NULL THEN
+  IF p_admin_id IS NULL THEN
+    RAISE EXCEPTION 'Active internal admin identity is required'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+
+  v_raw_claims := pg_catalog.current_setting('request.jwt.claims', true);
+  v_trimmed_claims := NULLIF(
+    pg_catalog.regexp_replace(COALESCE(v_raw_claims, ''), c_ws_trim_pattern, '', 'g'),
+    ''
+  );
+
+  IF v_trimmed_claims IS NULL THEN
+    -- Never silently accept missing/blank JWT claims. Only an explicitly opened
+    -- transaction-scoped postgres-only context row for (xid, pid, p_admin_id)
+    -- is permitted for trusted DB-only execution.
+    IF session_user IS DISTINCT FROM 'postgres'
+       OR current_user IS DISTINCT FROM 'postgres'
+       OR NOT EXISTS (
+         SELECT 1
+         FROM app_private.trusted_db_admin_execution_contexts AS ctx
+         WHERE ctx.transaction_xid = pg_catalog.pg_current_xact_id()
+           AND ctx.backend_pid = pg_catalog.pg_backend_pid()
+           AND ctx.admin_id = p_admin_id
+       ) THEN
+      RAISE EXCEPTION 'Internal admin operations require verified service_role JWT claims'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  ELSE
     BEGIN
-      v_jwt_role := NULLIF(pg_catalog.btrim((v_raw_claims::jsonb) ->> 'role'), '');
+      v_claims_json := v_trimmed_claims::jsonb;
     EXCEPTION
       WHEN OTHERS THEN
         RAISE EXCEPTION 'Invalid JWT claims context'
           USING ERRCODE = 'insufficient_privilege';
     END;
 
+    IF pg_catalog.jsonb_typeof(v_claims_json) IS DISTINCT FROM 'object' THEN
+      RAISE EXCEPTION 'JWT claims context must be a JSON object'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    IF pg_catalog.jsonb_typeof(v_claims_json -> 'role') IS DISTINCT FROM 'string' THEN
+      RAISE EXCEPTION 'Internal admin operations require verified service_role context'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    v_jwt_role := NULLIF(
+      pg_catalog.regexp_replace(v_claims_json ->> 'role', c_ws_trim_pattern, '', 'g'),
+      ''
+    );
+
     IF v_jwt_role IS DISTINCT FROM 'service_role' THEN
       RAISE EXCEPTION 'Internal admin operations require verified service_role context'
         USING ERRCODE = 'insufficient_privilege';
     END IF;
-  END IF;
-
-  IF p_admin_id IS NULL THEN
-    RAISE EXCEPTION 'Active internal admin identity is required'
-      USING ERRCODE = 'insufficient_privilege';
   END IF;
 
   SELECT ia.*
@@ -2946,6 +3182,7 @@ BEGIN
     'subscription_status', 'trial',
     'plan_code', 'trial_14d',
     'trial_ends_at', v_trial_ends_at,
+    'created_at', v_now,
     'operator_managed', true
   );
 END;
@@ -2988,13 +3225,16 @@ BEGIN
     RAISE EXCEPTION 'Stage 14H verification failed: unexpected invitation-named RPC in public schema';
   END IF;
 
-  -- 2. Confirm all repaired SECURITY DEFINER functions remain postgres-owned with empty search_path.
+  -- 2. Confirm all 16 Stage 14H SECURITY DEFINER functions remain postgres-owned,
+  --    search_path-pinned, and revoke PUBLIC EXECUTE via aclexplode(grantee = 0).
   IF EXISTS (
     SELECT 1
     FROM pg_catalog.pg_proc AS p
     JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
     WHERE (
       (n.nspname = 'app_private' AND p.proname IN (
+        'begin_trusted_db_admin_execution',
+        'end_trusted_db_admin_execution',
         'require_active_internal_admin',
         'caller_confirmed_indian_phone_e164',
         'append_platform_audit_log',
@@ -3021,35 +3261,172 @@ BEGIN
         FROM pg_catalog.unnest(p.proconfig) AS cfg
         WHERE cfg IN ('search_path=""', 'search_path=')
       )
+      OR EXISTS (
+        SELECT 1
+        FROM pg_catalog.aclexplode(
+          COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
+        ) AS a
+        WHERE a.grantee = 0::oid
+      )
     )
   ) THEN
-    RAISE EXCEPTION 'Stage 14H verification failed: SECURITY DEFINER, owner, or empty search_path invariant broken';
+    RAISE EXCEPTION 'Stage 14H verification failed: SECURITY DEFINER, owner, search_path, or PUBLIC EXECUTE invariant broken';
   END IF;
 
-  -- 3. Confirm app_private tables & helpers expose zero privileges to PUBLIC, anon, authenticated, service_role.
-  IF pg_catalog.has_table_privilege('service_role', 'app_private.internal_admins', 'SELECT')
-     OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_logs', 'SELECT')
-     OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_write_contexts', 'SELECT')
-     OR pg_catalog.has_table_privilege('service_role', 'app_private.business_property_write_contexts', 'SELECT')
+  -- 3. Confirm app_private tables grant zero privileges to PUBLIC (grantee 0),
+  --    anon, authenticated, and service_role separately.
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_class AS c
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL pg_catalog.aclexplode(
+      COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))
+    ) AS a
+    WHERE n.nspname = 'app_private'
+      AND c.relname IN (
+        'internal_admins',
+        'platform_audit_logs',
+        'platform_audit_write_contexts',
+        'business_property_write_contexts',
+        'trusted_db_admin_execution_contexts'
+      )
+      AND a.grantee = 0::oid
+  ) THEN
+    RAISE EXCEPTION 'Stage 14H verification failed: app_private tables expose privileges to PUBLIC';
+  END IF;
+
+  IF pg_catalog.has_table_privilege('anon', 'app_private.internal_admins', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('anon', 'app_private.platform_audit_logs', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('anon', 'app_private.platform_audit_write_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('anon', 'app_private.business_property_write_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('anon', 'app_private.trusted_db_admin_execution_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('authenticated', 'app_private.internal_admins', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('authenticated', 'app_private.platform_audit_logs', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('authenticated', 'app_private.platform_audit_write_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('authenticated', 'app_private.business_property_write_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('authenticated', 'app_private.trusted_db_admin_execution_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('service_role', 'app_private.internal_admins', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_logs', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('service_role', 'app_private.platform_audit_write_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('service_role', 'app_private.business_property_write_contexts', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('service_role', 'app_private.trusted_db_admin_execution_contexts', 'SELECT,INSERT,UPDATE,DELETE') THEN
+    RAISE EXCEPTION 'Stage 14H verification failed: app_private tables expose privileges to anon, authenticated, or service_role';
+  END IF;
+
+  -- 4. Confirm app_private security/trigger helpers expose zero EXECUTE to PUBLIC,
+  --    anon, authenticated, and service_role.
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL pg_catalog.aclexplode(
+      COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
+    ) AS a
+    WHERE n.nspname = 'app_private'
+      AND p.proname IN (
+        'normalize_indian_e164_phone',
+        'require_active_internal_admin',
+        'begin_trusted_db_admin_execution',
+        'end_trusted_db_admin_execution',
+        'append_platform_audit_log',
+        'jsonb_contains_forbidden_secret_key',
+        'guard_platform_audit_insert',
+        'guard_platform_audit_immutable',
+        'guard_platform_audit_write_context',
+        'guard_business_property_write_context',
+        'guard_trusted_db_admin_execution_context',
+        'guard_property_null_owner_write',
+        'guard_business_table_write',
+        'guard_business_property_owner_coherence',
+        'ensure_property_business_link',
+        'guard_pending_owner_registration_write',
+        'caller_confirmed_indian_phone_e164'
+      )
+      AND a.grantee = 0::oid
+  ) THEN
+    RAISE EXCEPTION 'Stage 14H verification failed: app_private helpers expose privileges to PUBLIC';
+  END IF;
+
+  IF pg_catalog.has_function_privilege('anon', 'app_private.require_active_internal_admin(uuid)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'app_private.require_active_internal_admin(uuid)', 'EXECUTE')
      OR pg_catalog.has_function_privilege('service_role', 'app_private.require_active_internal_admin(uuid)', 'EXECUTE')
-     OR pg_catalog.has_function_privilege('authenticated', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'Stage 14H verification failed: app_private isolation invariant broken';
+     OR pg_catalog.has_function_privilege('anon', 'app_private.begin_trusted_db_admin_execution(uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'app_private.begin_trusted_db_admin_execution(uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'app_private.begin_trusted_db_admin_execution(uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'app_private.end_trusted_db_admin_execution()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'app_private.end_trusted_db_admin_execution()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'app_private.end_trusted_db_admin_execution()', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'app_private.append_platform_audit_log(text,uuid,uuid,uuid,text,text,uuid,uuid,jsonb,jsonb,text,jsonb)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'app_private.append_platform_audit_log(text,uuid,uuid,uuid,text,text,uuid,uuid,jsonb,jsonb,text,jsonb)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'app_private.append_platform_audit_log(text,uuid,uuid,uuid,text,text,uuid,uuid,jsonb,jsonb,text,jsonb)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('service_role', 'app_private.jsonb_contains_forbidden_secret_key(jsonb)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Stage 14H verification failed: app_private security helpers expose EXECUTE privileges';
   END IF;
 
-  -- 4. Confirm column-level SELECT restriction on pending_owner_registrations hides sensitive columns.
-  IF pg_catalog.has_column_privilege('authenticated', 'public.pending_owner_registrations', 'notes', 'SELECT')
+  -- 5. Confirm pending_owner_registrations denies PUBLIC (grantee 0) and anon, and
+  --    restricts authenticated SELECT to safe columns only.
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_class AS c
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL pg_catalog.aclexplode(
+      COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))
+    ) AS a
+    WHERE n.nspname = 'public'
+      AND c.relname = 'pending_owner_registrations'
+      AND a.grantee = 0::oid
+  )
+     OR pg_catalog.has_table_privilege('anon', 'public.pending_owner_registrations', 'SELECT,INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_table_privilege('authenticated', 'public.pending_owner_registrations', 'INSERT,UPDATE,DELETE')
+     OR pg_catalog.has_column_privilege('authenticated', 'public.pending_owner_registrations', 'notes', 'SELECT')
      OR pg_catalog.has_column_privilege('authenticated', 'public.pending_owner_registrations', 'created_by_admin_id', 'SELECT')
      OR pg_catalog.has_column_privilege('authenticated', 'public.pending_owner_registrations', 'cancelled_by_admin_id', 'SELECT')
      OR pg_catalog.has_column_privilege('authenticated', 'public.pending_owner_registrations', 'rejection_or_cancel_reason', 'SELECT')
      OR NOT pg_catalog.has_column_privilege('authenticated', 'public.pending_owner_registrations', 'pending_phone_e164', 'SELECT') THEN
-    RAISE EXCEPTION 'Stage 14H verification failed: pending_owner_registrations column privileges invalid';
+    RAISE EXCEPTION 'Stage 14H verification failed: pending_owner_registrations ACL invalid';
   END IF;
 
-  -- 5. Confirm all 6 admin write RPCs deny PUBLIC, anon, and authenticated and grant service_role.
-  IF pg_catalog.has_function_privilege('authenticated', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+  -- 6. Confirm all 6 admin write RPCs deny PUBLIC (grantee 0), anon, and authenticated,
+  --    and grant EXECUTE to service_role.
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_proc AS p
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL pg_catalog.aclexplode(
+      COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))
+    ) AS a
+    WHERE n.nspname = 'public'
+      AND p.proname IN (
+        'admin_create_business_with_owner',
+        'admin_mark_owner_onboarding_sent',
+        'admin_cancel_pending_owner_registration',
+        'admin_assign_warden_to_property',
+        'admin_add_property_to_business',
+        'admin_update_business_status'
+      )
+      AND a.grantee = 0::oid
+  )
+     OR pg_catalog.has_function_privilege('anon', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'public.admin_mark_owner_onboarding_sent(uuid,uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'public.admin_cancel_pending_owner_registration(uuid,uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'public.admin_assign_warden_to_property(uuid,uuid,uuid)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'public.admin_add_property_to_business(uuid,uuid,text,text,text,text,text,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'public.admin_update_business_status(uuid,uuid,text,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'public.admin_mark_owner_onboarding_sent(uuid,uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'public.admin_cancel_pending_owner_registration(uuid,uuid,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('authenticated', 'public.admin_assign_warden_to_property(uuid,uuid,uuid)', 'EXECUTE')
      OR pg_catalog.has_function_privilege('authenticated', 'public.admin_add_property_to_business(uuid,uuid,text,text,text,text,text,text)', 'EXECUTE')
-     OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_add_property_to_business(uuid,uuid,text,text,text,text,text,text)', 'EXECUTE') THEN
-    RAISE EXCEPTION 'Stage 14H verification failed: admin RPC ACL invalid';
+     OR pg_catalog.has_function_privilege('authenticated', 'public.admin_update_business_status(uuid,uuid,text,text)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_create_business_with_owner(uuid,text,text,text,text,text,text,text,text,text,text,uuid,text)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_mark_owner_onboarding_sent(uuid,uuid,text)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_cancel_pending_owner_registration(uuid,uuid,text)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_assign_warden_to_property(uuid,uuid,uuid)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_add_property_to_business(uuid,uuid,text,text,text,text,text,text)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('service_role', 'public.admin_update_business_status(uuid,uuid,text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Stage 14H verification failed: admin write RPC ACL invalid';
   END IF;
 END
 $stage_14h_verify$;

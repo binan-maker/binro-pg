@@ -9,14 +9,23 @@ import { useAccess } from './access-context-core';
 import { type RouteAccessGuards, resolveRouteAccessGuards } from './route-guards';
 
 export function useRouteGuards(): RouteAccessGuards {
-  const { isLoading: isAuthLoading, isAuthenticated, user } = useAuth();
+  const {
+    isLoading: isAuthLoading,
+    isAuthenticated,
+    isPostOtpResolving,
+    user,
+  } = useAuth();
   const {
     status: accessStatus,
     activeProperty,
     inactiveMembershipCount,
     archivedPropertyCount,
   } = useAccess();
-  const { status: onboardingStatus, completionResult } = useOnboarding();
+  const {
+    status: onboardingStatus,
+    data: onboardingData,
+    completionResult,
+  } = useOnboarding();
   const { hasPendingToken } = useWardenInvite();
   const {
     status: incomingTransferStatus,
@@ -27,6 +36,9 @@ export function useRouteGuards(): RouteAccessGuards {
   const hasOnboardingCompletion = Boolean(
     completionResult && (!user?.id || completionResult.userId === user.id)
   );
+  const hasOwnerRegistration = Boolean(onboardingData?.hasOwnerRegistration);
+  const hasPendingOwnerClaim = (onboardingData?.pendingOwnerClaimCount ?? 0) > 0;
+  const isAccountBlocked = Boolean(onboardingData?.isBlocked);
 
   return useMemo(
     () =>
@@ -37,6 +49,10 @@ export function useRouteGuards(): RouteAccessGuards {
         activeRole,
         onboardingStatus,
         hasOnboardingCompletion,
+        hasOwnerRegistration,
+        hasPendingOwnerClaim,
+        isAccountBlocked,
+        isPostOtpResolving,
         hasPendingToken,
         inactiveMembershipCount,
         archivedPropertyCount,
@@ -50,6 +66,10 @@ export function useRouteGuards(): RouteAccessGuards {
       activeRole,
       onboardingStatus,
       hasOnboardingCompletion,
+      hasOwnerRegistration,
+      hasPendingOwnerClaim,
+      isAccountBlocked,
+      isPostOtpResolving,
       hasPendingToken,
       inactiveMembershipCount,
       archivedPropertyCount,

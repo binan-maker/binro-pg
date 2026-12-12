@@ -22,6 +22,8 @@ export const APP_ROUTES = {
   SETTINGS_OWNERSHIP_TRANSFER: '/settings/ownership-transfer' as Href,
   INCOMING_OWNERSHIP_TRANSFER: '/ownership-transfer' as Href,
   SIGN_IN: '/sign-in' as Href,
+  SIGN_UP: '/sign-up' as Href,
+  VERIFY_OTP: '/verify-otp' as Href,
   OWNER_ONBOARDING: '/onboarding' as Href,
   NO_ACCESS: '/no-access' as Href,
   LOADING: '/loading' as Href,

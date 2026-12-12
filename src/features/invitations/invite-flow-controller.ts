@@ -1,12 +1,17 @@
 import { classifyAndMapInvitationError } from './errors';
 import { extractInvitationToken } from './links';
-import { acceptWardenInvitationRpc } from './repository';
+import {
+  acceptWardenInvitationRpc,
+  mapLinkPreviewStatusToError,
+  resolveWardenOnboardingLinkRpc,
+} from './repository';
 import type {
   AcceptInvitationActionResult,
   AcceptedWardenInvitation,
   InvitationClientResolverResult,
   InviteFlowSnapshot,
   StageTokenResult,
+  ValidateInvitationLinkResult,
 } from './types';
 
 export interface InviteFlowAuthState {
@@ -26,6 +31,7 @@ export interface InviteFlowController {
   syncAuthState(auth: InviteFlowAuthState): void;
   stageTokenFromDeepLink(rawInput: string): StageTokenResult;
   submitManualInvitationInput(rawInput: string): StageTokenResult;
+  validateStagedInvitationLink(): Promise<ValidateInvitationLinkResult>;
   acceptPendingInvitation(): Promise<AcceptInvitationActionResult>;
   clearAcceptanceError(): void;
   cancelInviteFlow(): void;
@@ -35,6 +41,8 @@ export interface InviteFlowController {
 const INITIAL_SNAPSHOT: InviteFlowSnapshot = {
   hasPendingToken: false,
   tokenRevision: 0,
+  linkValidationStatus: 'idle',
+  linkPreview: null,
   acceptanceStatus: 'idle',
   acceptedResult: null,
   errorMessage: null,
@@ -67,6 +75,7 @@ export function createInviteFlowController(
   let tokenRevision = 0;
   let acceptEpoch = 0;
   let acceptInFlight = false;
+  let validateInFlight = false;
   let disposed = false;
 
   function emit(next: InviteFlowSnapshot): void {
@@ -104,10 +113,13 @@ export function createInviteFlowController(
     tokenRevision += 1;
     acceptEpoch += 1;
     acceptInFlight = false;
+    validateInFlight = false;
 
     emit({
       hasPendingToken: true,
       tokenRevision,
+      linkValidationStatus: 'idle',
+      linkPreview: null,
       acceptanceStatus: 'staged',
       acceptedResult: null,
       errorMessage: null,
@@ -116,6 +128,156 @@ export function createInviteFlowController(
     });
 
     return { ok: true };
+  }
+
+  async function validateStagedInvitationLink(): Promise<ValidateInvitationLinkResult> {
+    if (disposed) {
+      return {
+        ok: false,
+        error: 'Invitation flow is no longer active.',
+        category: 'unknown',
+      };
+    }
+
+    if (!pendingToken) {
+      return {
+        ok: false,
+        error: 'This invitation link or token is invalid or unrecognized.',
+        category: 'invalid_token',
+      };
+    }
+
+    if (state.linkValidationStatus === 'valid' && state.linkPreview?.valid) {
+      return {
+        ok: true,
+        preview: state.linkPreview,
+      };
+    }
+
+    if (validateInFlight) {
+      return {
+        ok: false,
+        error: 'Verifying invitation link. Please wait.',
+        category: 'validation',
+      };
+    }
+
+    const resolved = options.resolveClient();
+    if (!resolved.ok) {
+      const mapped = classifyAndMapInvitationError(
+        resolved.error ?? new Error(resolved.message),
+        'validate'
+      );
+      emit({
+        ...state,
+        linkValidationStatus: 'error',
+        linkPreview: null,
+        errorMessage: mapped.message,
+        errorCategory: mapped.category,
+      });
+      return {
+        ok: false,
+        error: mapped.message,
+        category: mapped.category,
+      };
+    }
+
+    const tokenToCheck = pendingToken;
+    const targetRevision = tokenRevision;
+    const currentEpoch = acceptEpoch;
+    validateInFlight = true;
+
+    emit({
+      ...state,
+      linkValidationStatus: 'validating',
+      linkPreview: null,
+      errorMessage: null,
+      errorCategory: null,
+    });
+
+    try {
+      const preview = await resolveWardenOnboardingLinkRpc(
+        resolved.client,
+        tokenToCheck
+      );
+
+      if (
+        disposed ||
+        currentEpoch !== acceptEpoch ||
+        targetRevision !== tokenRevision
+      ) {
+        return {
+          ok: false,
+          error: 'Invitation state changed while verifying link.',
+          category: 'unknown',
+        };
+      }
+
+      if (preview.valid && preview.status === 'pending') {
+        emit({
+          ...state,
+          hasPendingToken: pendingToken !== null,
+          linkValidationStatus: 'valid',
+          linkPreview: preview,
+          errorMessage: null,
+          errorCategory: null,
+        });
+        return {
+          ok: true,
+          preview,
+        };
+      }
+
+      const mappedInvalid = mapLinkPreviewStatusToError(preview.status);
+      pendingToken = null;
+      emit({
+        hasPendingToken: false,
+        tokenRevision,
+        linkValidationStatus: 'invalid',
+        linkPreview: preview,
+        acceptanceStatus: 'error',
+        acceptedResult: null,
+        errorMessage: mappedInvalid.message,
+        errorCategory: mappedInvalid.category,
+        isSubmitting: false,
+      });
+
+      return {
+        ok: false,
+        error: mappedInvalid.message,
+        category: mappedInvalid.category,
+      };
+    } catch (error) {
+      if (
+        disposed ||
+        currentEpoch !== acceptEpoch ||
+        targetRevision !== tokenRevision
+      ) {
+        return {
+          ok: false,
+          error: 'Invitation state changed while verifying link.',
+          category: 'unknown',
+        };
+      }
+
+      const mapped = classifyAndMapInvitationError(error, 'validate');
+      emit({
+        ...state,
+        hasPendingToken: pendingToken !== null,
+        linkValidationStatus: 'error',
+        linkPreview: null,
+        errorMessage: mapped.message,
+        errorCategory: mapped.category,
+      });
+
+      return {
+        ok: false,
+        error: mapped.message,
+        category: mapped.category,
+      };
+    } finally {
+      validateInFlight = false;
+    }
   }
 
   function syncAuthState(nextAuth: InviteFlowAuthState): void {
@@ -243,6 +405,8 @@ export function createInviteFlowController(
       emit({
         hasPendingToken: false,
         tokenRevision,
+        linkValidationStatus: state.linkValidationStatus,
+        linkPreview: state.linkPreview,
         acceptanceStatus: 'accepted',
         acceptedResult: result,
         errorMessage: null,
@@ -285,6 +449,10 @@ export function createInviteFlowController(
       emit({
         hasPendingToken: pendingToken !== null,
         tokenRevision,
+        linkValidationStatus: mapped.isTerminalTokenError
+          ? 'invalid'
+          : state.linkValidationStatus,
+        linkPreview: state.linkPreview,
         acceptanceStatus: 'error',
         acceptedResult: null,
         errorMessage: mapped.message,
@@ -324,10 +492,13 @@ export function createInviteFlowController(
     pendingToken = null;
     acceptEpoch += 1;
     acceptInFlight = false;
+    validateInFlight = false;
 
     emit({
       hasPendingToken: false,
       tokenRevision,
+      linkValidationStatus: 'idle',
+      linkPreview: null,
       acceptanceStatus: 'idle',
       acceptedResult: null,
       errorMessage: null,
@@ -344,6 +515,7 @@ export function createInviteFlowController(
     pendingToken = null;
     acceptEpoch += 1;
     acceptInFlight = false;
+    validateInFlight = false;
     listeners.clear();
   }
 
@@ -358,6 +530,7 @@ export function createInviteFlowController(
     syncAuthState,
     stageTokenFromDeepLink: stageExtractedToken,
     submitManualInvitationInput: stageExtractedToken,
+    validateStagedInvitationLink,
     acceptPendingInvitation,
     clearAcceptanceError,
     cancelInviteFlow,

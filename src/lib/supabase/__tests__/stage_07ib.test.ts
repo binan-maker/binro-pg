@@ -165,9 +165,15 @@ type ExpectedPublicFunctions =
   | 'get_my_pending_ownership_transfers'
   | 'accept_business_ownership_transfer'
   | 'get_my_operator_status'
-  | 'get_my_business_ownership_transfer';
+  | 'get_my_business_ownership_transfer'
+  | 'record_pre_auth_consent'
+  | 'link_verified_auth_consent'
+  | 'get_my_consent_records'
+  | 'get_authenticated_account_state'
+  | 'register_verified_owner'
+  | 'resolve_warden_onboarding_link';
 
-type _All67FunctionsPresent = Assert<
+type _All73FunctionsPresent = Assert<
   Exact<PublicFunctionName, ExpectedPublicFunctions>
 >;
 
@@ -325,7 +331,7 @@ const _typeCheckRefs: [
   _NoEnums,
   _NoCompositeTypes,
   _All25TablesPresent,
-  _All67FunctionsPresent,
+  _All70FunctionsPresent,
   _ProfilesInsertNever,
   _PropertyMembersInsertNever,
   _BillingPeriodsInsertNever,
@@ -593,6 +599,27 @@ function createTypedQueryBuilderCheck(client: TypedSupabaseClient) {
       client.rpc('get_my_business_ownership_transfer', {
         p_business_id: 'biz-1',
       }),
+    recordPreAuthConsentRpc: () =>
+      client.rpc('record_pre_auth_consent', {
+        p_phone: '+919876543210',
+        p_consent_accepted: true,
+        p_terms_version: '2026-12-12',
+        p_privacy_version: '2026-12-12',
+        p_consent_category: 'auth_terms_privacy',
+        p_platform: 'android',
+      }),
+    linkVerifiedAuthConsentRpc: () =>
+      client.rpc('link_verified_auth_consent', {
+        p_consent_id: 'consent-1',
+        p_claim_secret: 'secret-1',
+      }),
+    getMyConsentRecordsRpc: () => client.rpc('get_my_consent_records'),
+    getAuthenticatedAccountStateRpc: () =>
+      client.rpc('get_authenticated_account_state'),
+    registerVerifiedOwnerRpc: () =>
+      client.rpc('register_verified_owner', { p_full_name: 'Ramesh Kumar' }),
+    resolveWardenOnboardingLinkRpc: () =>
+      client.rpc('resolve_warden_onboarding_link', { p_token: 'binro_inv_abc' }),
   };
 }
 

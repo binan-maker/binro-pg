@@ -1,5 +1,6 @@
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
 
+import { resolveOtpDeliveryChannel, type OtpDeliveryChannel } from './channel';
 import {
   createCooldownDeadline,
   getRemainingCooldownSeconds,
@@ -43,6 +44,7 @@ export interface AuthControllerOptions {
   resolveAuthClient: () => AuthClientResolverResult;
   now?: () => number;
   cooldownDurationMs?: number;
+  otpChannel?: OtpDeliveryChannel;
 }
 
 export interface AuthController {
@@ -71,6 +73,7 @@ export function createAuthController(
   const now = options.now ?? (() => Date.now());
   const cooldownDurationMs =
     options.cooldownDurationMs ?? OTP_RESEND_COOLDOWN_MS;
+  const otpChannel = options.otpChannel ?? resolveOtpDeliveryChannel();
 
   const listeners = new Set<(snapshot: AuthStateSnapshot) => void>();
 
@@ -383,7 +386,7 @@ export function createAuthController(
     try {
       const { error } = await client.signInWithOtp({
         phone: normalized.e164,
-        options: { channel: 'sms' },
+        options: { channel: otpChannel },
       });
 
       if (error) {
@@ -584,7 +587,7 @@ export function createAuthController(
     try {
       const { error } = await client.signInWithOtp({
         phone: normalized.e164,
-        options: { channel: 'sms' },
+        options: { channel: otpChannel },
       });
 
       if (error) {

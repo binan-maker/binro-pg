@@ -1,0 +1,117 @@
+NotFound: FileSystem.readFile (C:\Users\LENOVO\.supabase\profile)
+Connecting to local database...
+Applying migration 20261211100000_stage_14h_stage14a_security_audit_repairs.sql...
+[31meffect/sql/SqlError: Failed to execute statement
+At statement: 96
+-- 7b. Admin: mark onboarding sent
+CREATE OR REPLACE FUNCTION public.admin_mark_owner_onboarding_sent(
+  p_admin_id uuid,
+  p_registration_id uuid,
+  p_channel text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_admin app_private.internal_admins%ROWTYPE;
+  v_reg public.pending_owner_registrations%ROWTYPE;
+  v_business public.businesses%ROWTYPE;
+  v_sent_at timestamptz := pg_catalog.now();
+  v_xid xid8 := pg_catalog.pg_current_xact_id();
+  v_pid integer := pg_catalog.pg_backend_pid();
+BEGIN
+  v_admin := app_private.require_active_platform_admin(p_admin_id, false);
+
+  IF p_registration_id IS NULL THEN
+    RAISE EXCEPTION 'registration_id is required'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  IF p_channel IS NULL OR p_channel NOT IN ('manual', 'sms_link', 'whatsapp_link', 'email', 'in_person') THEN
+    RAISE EXCEPTION 'Unsupported onboarding channel'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  SELECT r.*
+  INTO v_reg
+  FROM public.pending_owner_registrations AS r
+  WHERE r.id = p_registration_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Pending owner registration not found'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  IF v_reg.status <> 'pending_verification' THEN
+    RAISE EXCEPTION 'Onboarding can only be marked sent from pending_verification (current: %)', v_reg.status
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  SELECT b.*
+  INTO v_business
+  FROM public.businesses AS b
+  WHERE b.id = v_reg.business_id
+  FOR UPDATE;
+
+  IF NOT FOUND OR v_business.owner_user_id IS NOT NULL OR v_business.status = 'archived' THEN
+    RAISE EXCEPTION 'Pending owner registration business is not eligible for onboarding dispatch'
+      USING ERRCODE = 'check_violation';
+  END IF;
+
+  BEGIN
+    INSERT INTO app_private.business_property_write_contexts (
+      transaction_xid, backend_pid, allow_business_write, allow_pending_owner_write
+    )
+    VALUES (v_xid, v_pid, true, true)
+    ON CONFLICT (transaction_xid, backend_pid) DO UPDATE
+    SET allow_business_write = true,
+        allow_pending_owner_write = true;
+
+    UPDATE public.pending_owner_registrations
+    SET status = 'onboarding_sent',
+        onboarding_channel = p_channel,
+        onboarding_sent_at = v_sent_at
+    WHERE id = v_reg.id;
+
+    UPDATE public.businesses
+    SET onboarding_status = 'onboarding_sent'
+    WHERE id = v_reg.business_id;
+
+    PERFORM app_private.append_platform_audit_log(
+      'pending_owner_registration',
+      v_reg.id,
+      v_reg.business_id,
+      NULL,
+      'owner_onboarding_sent',
+      'internal_admin',
+      v_admin.id,
+      v_admin.auth_user_id,
+      pg_catalog.jsonb_build_object('status', v_reg.status),
+      pg_catalog.jsonb_build_object('status', 'onboarding_sent', 'channel', p_channel),
+      NULL,
+      '{}'::jsonb
+    );
+
+    DELETE FROM app_private.business_property_write_contexts
+    WHERE transaction_xid = v_xid
+      AND backend_pid = v_pid;
+  EXCEPTION
+    WHEN OTHERS THEN
+      DELETE FROM app_private.business_property_write_contexts
+      WHERE transaction_xid = v_xid
+        AND backend_pid = v_pid;
+      RAISE;
+  END;
+
+  RETURN pg_catalog.jsonb_build_object(
+    'registration_id', v_reg.id,
+    'business_id', v_reg.business_id,
+    'status', 'onboarding_sent',
+    'onboarding_channel', p_channel,
+    'onboarding_sent_at', v_sent_at
+  );
+END;
+$$[39m

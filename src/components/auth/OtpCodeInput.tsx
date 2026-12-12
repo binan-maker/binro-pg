@@ -1,11 +1,17 @@
 import {
   type ComponentRef,
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
 } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import {
+  StyleSheet,
+  TextInput,
+  type TextInputKeyPressEvent,
+  View,
+} from 'react-native';
 
 import { AppText } from '@/components/ui';
 import {
@@ -14,7 +20,14 @@ import {
   Spacing,
   Typography,
 } from '@/constants/theme';
-import { OTP_CODE_LENGTH, sanitizeOtpInput } from '@/features/auth';
+import {
+  OTP_CODE_LENGTH,
+  type OtpDeliveryChannel,
+  applyOtpBoxBackspace,
+  applyOtpBoxChange,
+  getOtpDeliveryPresentation,
+  otpSlotsFromCode,
+} from '@/features/auth';
 import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -26,6 +39,7 @@ export interface OtpCodeInputProps {
   errorText?: string | null;
   helperText?: string;
   autoFocus?: boolean;
+  channel?: OtpDeliveryChannel;
 }
 
 type TextInputHandle = ComponentRef<typeof TextInput>;
@@ -38,156 +52,179 @@ export const OtpCodeInput = forwardRef<TextInputHandle, OtpCodeInputProps>(
       onSubmitEditing,
       editable = true,
       errorText,
-      helperText = 'Enter or paste the 6-digit verification code from your SMS.',
+      helperText,
       autoFocus = false,
+      channel = 'sms',
     },
     ref
   ) {
-    const { colors } = useTheme();
+    const { colors, isDark } = useTheme();
     const layout = useResponsiveLayout();
-    const inputRef = useRef<TextInputHandle>(null);
-    const [isFocused, setIsFocused] = useState(false);
+    const deliveryMeta = getOtpDeliveryPresentation(channel);
+    const boxRefs = useRef<(TextInputHandle | null)[]>(
+      Array.from({ length: OTP_CODE_LENGTH }, () => null)
+    );
+    const [slots, setSlots] = useState<string[]>(() => otpSlotsFromCode(value));
+    const [focusedIndex, setFocusedIndex] = useState<number | null>(
+      autoFocus ? 0 : null
+    );
     const [typingNotice, setTypingNotice] = useState<string | null>(null);
 
-    useImperativeHandle(ref, () => inputRef.current as TextInputHandle);
+    useImperativeHandle(ref, () => boxRefs.current[0] as TextInputHandle);
 
-    const code = value.replace(/\D/g, '').slice(0, OTP_CODE_LENGTH);
-    const activeIndex = Math.min(code.length, OTP_CODE_LENGTH - 1);
+    useEffect(() => {
+      const normalizedValue = (value ?? '').replace(/\D/g, '').slice(0, OTP_CODE_LENGTH);
+      setSlots((prev) => {
+        const joinedPrev = prev.join('');
+        if (normalizedValue === '') {
+          return prev.every((ch) => ch === '') ? prev : otpSlotsFromCode('');
+        }
+        if (normalizedValue !== joinedPrev) {
+          return otpSlotsFromCode(normalizedValue);
+        }
+        return prev;
+      });
+    }, [value]);
+
     const displayedError = errorText || typingNotice || null;
     const hasError = Boolean(displayedError);
 
-    const handleChangeText = (rawText: string) => {
-      const sanitized = sanitizeOtpInput(rawText);
-      setTypingNotice(
-        sanitized.ignoredInvalidChars
-          ? 'Verification code must contain digits only.'
-          : null
-      );
-      onChangeCode(sanitized.code);
-    };
-
-    const focusInput = () => {
+    const handleBoxChangeText = (index: number, rawText: string) => {
       if (!editable) {
         return;
       }
-      inputRef.current?.focus();
+
+      const result = applyOtpBoxChange(slots, index, rawText);
+      setSlots(result.slots);
+      setTypingNotice(
+        result.ignoredInvalidChars
+          ? 'Verification code must contain digits only.'
+          : null
+      );
+      onChangeCode(result.code);
+
+      if (
+        result.nextFocusIndex !== null &&
+        result.nextFocusIndex !== index &&
+        result.slots[index] !== ''
+      ) {
+        boxRefs.current[result.nextFocusIndex]?.focus();
+      }
+    };
+
+    const handleBoxKeyPress = (
+      index: number,
+      event: TextInputKeyPressEvent
+    ) => {
+      if (!editable || event.nativeEvent.key !== 'Backspace') {
+        return;
+      }
+
+      if (slots[index] === '' && index > 0) {
+        const result = applyOtpBoxBackspace(slots, index);
+        setSlots(result.slots);
+        setTypingNotice(null);
+        onChangeCode(result.code);
+        if (result.nextFocusIndex !== null) {
+          boxRefs.current[result.nextFocusIndex]?.focus();
+        }
+      }
+    };
+
+    const handleBoxSubmit = () => {
+      if (slots.every((ch) => ch.length === 1)) {
+        onSubmitEditing?.();
+      }
     };
 
     return (
       <View style={styles.wrapper}>
-        <View style={styles.labelRow}>
-          <View style={styles.labelTitleGroup}>
-            <AppText variant="label" color="textPrimary">
-              6-Digit Verification Code
-            </AppText>
-            <AppText variant="label" color="error">
-              *
-            </AppText>
-          </View>
-          <AppText
-            variant="caption"
-            color={code.length === OTP_CODE_LENGTH ? 'primary' : 'textMuted'}>
-            {code.length}/{OTP_CODE_LENGTH}
-          </AppText>
-        </View>
-
-        <Pressable
-          accessible={false}
-          onPress={focusInput}
+        <View
           style={[
             styles.cellsHost,
             layout.isTablet && styles.tabletCellsHost,
           ]}>
-          <View
-            pointerEvents="none"
-            style={[styles.cellsRow, { gap: layout.otpCellGap }]}>
-            {Array.from({ length: OTP_CODE_LENGTH }).map((_, index) => {
-              const char = code[index] ?? '';
-              const isCellActive = isFocused && index === activeIndex;
-              const isFilled = char.length === 1;
+          <View style={[styles.cellsRow, { gap: layout.otpCellGap }]}>
+            {slots.map((digit, index) => {
+              const isCellActive = focusedIndex === index;
+              const isFilled = digit.length === 1;
 
               const cellBorderColor = hasError
                 ? colors.error
                 : isCellActive
                   ? colors.primary
                   : isFilled
-                    ? colors.primaryBorder
-                    : colors.borderStrong;
+                    ? colors.borderStrong
+                    : colors.border;
 
               const cellBgColor = !editable
                 ? colors.surfaceSubtle
-                : isCellActive
-                  ? colors.primarySurface
-                  : colors.surface;
+                : isCellActive || isFilled
+                  ? colors.surface
+                  : isDark
+                    ? colors.surfaceSubtle
+                    : '#F3F4F6';
 
               return (
                 <View
                   key={index}
                   style={[
-                    styles.cell,
+                    styles.cellWrapper,
                     {
-                      height: layout.otpCellHeight,
+                      height: Math.max(layout.otpCellHeight, 52),
                       borderColor: cellBorderColor,
                       borderWidth:
                         isCellActive || hasError
-                          ? 2
+                          ? 1.75
                           : LayoutConstants.borderWidth,
                       backgroundColor: cellBgColor,
                     },
                   ]}>
-                  {isFilled ? (
-                    <AppText
-                      variant="title"
-                      color="textPrimary"
-                      style={[
-                        styles.cellDigit,
-                        layout.isSmallPhone ? Typography.heading : Typography.title,
-                      ]}>
-                      {char}
-                    </AppText>
-                  ) : isCellActive ? (
-                    <View
-                      style={[
-                        styles.activeCursorDash,
-                        { backgroundColor: colors.primary },
-                      ]}
-                    />
-                  ) : (
-                    <View
-                      style={[
-                        styles.emptyDot,
-                        { backgroundColor: colors.borderStrong },
-                      ]}
-                    />
-                  )}
+                  <TextInput
+                    ref={(node) => {
+                      boxRefs.current[index] = node;
+                    }}
+                    accessibilityLabel={`OTP digit ${index + 1} of ${OTP_CODE_LENGTH}`}
+                    accessibilityHint="Enter a numeric digit or paste the 6-digit verification code"
+                    editable={editable}
+                    autoFocus={autoFocus && index === 0}
+                    keyboardType="number-pad"
+                    inputMode="numeric"
+                    autoComplete={index === 0 ? deliveryMeta.autoCompleteHint : 'off'}
+                    textContentType={index === 0 ? deliveryMeta.textContentTypeHint : 'none'}
+                    importantForAutofill={index === 0 ? 'yes' : 'no'}
+                    underlineColorAndroid="transparent"
+                    returnKeyType={
+                      index === OTP_CODE_LENGTH - 1 ? 'done' : 'next'
+                    }
+                    selectTextOnFocus
+                    maxLength={64}
+                    value={digit}
+                    onChangeText={(text) => handleBoxChangeText(index, text)}
+                    onKeyPress={(event) => handleBoxKeyPress(index, event)}
+                    onSubmitEditing={handleBoxSubmit}
+                    onFocus={() => setFocusedIndex(index)}
+                    onBlur={() =>
+                      setFocusedIndex((prev) => (prev === index ? null : prev))
+                    }
+                    selectionColor={colors.primary}
+                    style={[
+                      styles.cellInput,
+                      layout.isSmallPhone
+                        ? Typography.heading
+                        : Typography.title,
+                      {
+                        color: editable
+                          ? colors.textPrimary
+                          : colors.textSecondary,
+                      },
+                    ]}
+                  />
                 </View>
               );
             })}
           </View>
-
-          <TextInput
-            ref={inputRef}
-            accessibilityLabel="6-digit SMS verification code"
-            accessibilityHint="Enter or paste the 6 digits sent to your mobile number"
-            editable={editable}
-            autoFocus={autoFocus}
-            keyboardType="number-pad"
-            inputMode="numeric"
-            autoComplete="sms-otp"
-            textContentType="oneTimeCode"
-            importantForAutofill="yes"
-            underlineColorAndroid="transparent"
-            returnKeyType="done"
-            caretHidden
-            contextMenuHidden={false}
-            value={code}
-            onChangeText={handleChangeText}
-            onSubmitEditing={onSubmitEditing}
-            onFocus={() => setIsFocused(true)}
-            onBlur={() => setIsFocused(false)}
-            style={styles.hiddenOverlayInput}
-          />
-        </Pressable>
+        </View>
 
         {hasError ? (
           <AppText
@@ -210,23 +247,12 @@ const styles = StyleSheet.create({
   wrapper: {
     gap: Spacing.xs,
   },
-  labelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
-  },
-  labelTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-  },
   cellsHost: {
-    position: 'relative',
     width: '100%',
   },
   tabletCellsHost: {
-    maxWidth: 384,
+    maxWidth: 400,
+    alignSelf: 'center',
   },
   cellsRow: {
     flexDirection: 'row',
@@ -234,37 +260,19 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     width: '100%',
   },
-  cell: {
+  cellWrapper: {
     flex: 1,
     minWidth: 0,
     borderRadius: Radii.md,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  cellDigit: {
-    fontVariant: ['tabular-nums'],
+  cellInput: {
+    width: '100%',
+    height: '100%',
     textAlign: 'center',
-  },
-  activeCursorDash: {
-    width: 14,
-    height: 2.5,
-    borderRadius: Radii.full,
-  },
-  emptyDot: {
-    width: 6,
-    height: 6,
-    borderRadius: Radii.full,
-    opacity: 0.45,
-  },
-  hiddenOverlayInput: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    opacity: 0.015,
-    color: 'transparent',
-    backgroundColor: 'transparent',
-    fontSize: 22,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    fontVariant: ['tabular-nums'],
   },
 });

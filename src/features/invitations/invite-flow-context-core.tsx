@@ -20,6 +20,7 @@ import type {
   InvitationClientResolverResult,
   InviteFlowSnapshot,
   StageTokenResult,
+  ValidateInvitationLinkResult,
   WardenInviteContextValue,
 } from './types';
 
@@ -36,6 +37,8 @@ export interface WardenInviteProviderBaseProps {
 const INITIAL_INVITE_SNAPSHOT: InviteFlowSnapshot = {
   hasPendingToken: false,
   tokenRevision: 0,
+  linkValidationStatus: 'idle',
+  linkPreview: null,
   acceptanceStatus: 'idle',
   acceptedResult: null,
   errorMessage: null,
@@ -116,6 +119,21 @@ export function WardenInviteProviderBase({
     []
   );
 
+  const validateStagedInvitationLink = useCallback(
+    async (): Promise<ValidateInvitationLinkResult> => {
+      const controller = controllerRef.current;
+      if (!controller) {
+        return {
+          ok: false,
+          error: 'Invitation flow is still initializing. Please try again.',
+          category: 'unknown',
+        };
+      }
+      return controller.validateStagedInvitationLink();
+    },
+    []
+  );
+
   const acceptPendingInvitation = useCallback(
     async (): Promise<AcceptInvitationActionResult> => {
       const controller = controllerRef.current;
@@ -144,6 +162,7 @@ export function WardenInviteProviderBase({
       ...snapshot,
       stageTokenFromDeepLink,
       submitManualInvitationInput,
+      validateStagedInvitationLink,
       acceptPendingInvitation,
       clearAcceptanceError,
       cancelInviteFlow,
@@ -152,6 +171,7 @@ export function WardenInviteProviderBase({
       snapshot,
       stageTokenFromDeepLink,
       submitManualInvitationInput,
+      validateStagedInvitationLink,
       acceptPendingInvitation,
       clearAcceptanceError,
       cancelInviteFlow,

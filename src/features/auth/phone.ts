@@ -1,3 +1,42 @@
+export interface PhoneCountryConfig {
+  iso2: 'IN';
+  name: string;
+  dialCode: '+91';
+  flagEmoji: string;
+  localDigitCount: 10;
+  placeholder: string;
+  isEnabled: boolean;
+}
+
+export const DEFAULT_PHONE_COUNTRY: PhoneCountryConfig = {
+  iso2: 'IN',
+  name: 'India',
+  dialCode: '+91',
+  flagEmoji: '🇮🇳',
+  localDigitCount: 10,
+  placeholder: '98765 43210',
+  isEnabled: true,
+};
+
+/**
+ * Extensible country registry for future international phone support.
+ * V1 UI supports India (+91) exclusively without displaying a country picker.
+ */
+export const SUPPORTED_PHONE_COUNTRIES: readonly PhoneCountryConfig[] = [
+  DEFAULT_PHONE_COUNTRY,
+];
+
+export function getPhoneCountryConfig(iso2?: string | null): PhoneCountryConfig {
+  if (!iso2) {
+    return DEFAULT_PHONE_COUNTRY;
+  }
+  const normalized = iso2.trim().toUpperCase();
+  const match = SUPPORTED_PHONE_COUNTRIES.find(
+    (entry) => entry.isEnabled && entry.iso2 === normalized
+  );
+  return match ?? DEFAULT_PHONE_COUNTRY;
+}
+
 export type IndianPhoneValidationErrorCode =
   | 'EMPTY_PHONE'
   | 'INVALID_CHARACTERS'

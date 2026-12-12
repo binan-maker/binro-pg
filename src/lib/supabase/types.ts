@@ -10,6 +10,8 @@ import type { Database } from './database.types';
 
 export type {
   AcceptedOwnershipTransferRpcPayload,
+  AuthenticatedAccountStateKey,
+  AuthenticatedAccountStateRpcPayload,
   BillingCycle,
   BusinessOnboardingStatus,
   BusinessOwnershipTransferRecoveryRpcPayload,
@@ -41,8 +43,11 @@ export type {
   PublicFunctionName,
   PublicSchema,
   PublicTableName,
+  RecommendedAuthDestination,
+  RegisterVerifiedOwnerRpcPayload,
   RentAgreementStatus,
   RentBillingPeriodStatus,
+  ResolveWardenOnboardingLinkRpcPayload,
   RpcArgs,
   RpcReturn,
   SecurityDepositStatus,
@@ -60,6 +65,7 @@ export type {
   TenantStayStatus,
   WardenAccessLevel,
   WardenFeatureKey,
+  WardenOnboardingLinkStatus,
 } from './database.types';
 
 export type TypedSupabaseClient = SupabaseClient<Database>;

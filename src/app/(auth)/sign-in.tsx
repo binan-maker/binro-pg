@@ -1,8 +1,24 @@
 import { useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { IndianPhoneField, OtpCodeInput } from '@/components/auth';
+import {
+  IndianPhoneField,
+  LegalConsentModal,
+  LoginHeroIllustration,
+  WhatsAppHelpButton,
+} from '@/components/auth';
 import { ScreenContainer, ScreenHeader } from '@/components/layout';
 import {
   AppButton,
@@ -16,13 +32,11 @@ import {
 import { LayoutConstants, Radii, Spacing, TouchTargets } from '@/constants/theme';
 import { useRouteGuards } from '@/features/access';
 import {
+  DEFAULT_PHONE_COUNTRY,
+  type LegalDocumentType,
   formatIndianPhoneDisplay,
-  maskIndianPhoneNumber,
   normalizeIndianPhoneNumber,
-  OTP_CODE_LENGTH,
   useAuth,
-  useOtpCooldown,
-  validateOtpCode,
 } from '@/features/auth';
 import { useWardenInvite } from '@/features/invitations';
 import { useOnboarding } from '@/features/onboarding';
@@ -31,23 +45,23 @@ import { useResponsiveLayout } from '@/hooks/use-responsive-layout';
 import { useTheme } from '@/hooks/use-theme';
 import { APP_ROUTES } from '@/types/navigation';
 
-type SignInStep = 'phone' | 'otp';
-type AuthEntryMode = 'sign_in' | 'sign_up';
+const APP_ICON_ASSET = require('../../../assets/images/icon.png');
 
 export default function SignInScreen() {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const layout = useResponsiveLayout();
   const {
     user,
     isLoading,
     isAuthenticated,
     authError,
-    resendCooldownEndsAtMs,
+    authFlowDraft,
+    setAuthFlowDraft,
     sendPhoneOtp,
-    verifyPhoneOtp,
-    resendPhoneOtp,
     signOut,
     clearAuthError,
+    recordPreAuthConsent,
+    clearPendingConsent,
   } = useAuth();
   const {
     status: onboardingStatus,
@@ -62,21 +76,29 @@ export default function SignInScreen() {
   } = useOwnership();
   const guards = useRouteGuards();
 
-  const remainingCooldownSeconds = useOtpCooldown(resendCooldownEndsAtMs);
-
-  const [entryMode, setEntryMode] = useState<AuthEntryMode>('sign_in');
-  const [step, setStep] = useState<SignInStep>('phone');
-  const [phoneDigits, setPhoneDigits] = useState('');
-  const [sentPhoneE164, setSentPhoneE164] = useState<string | null>(null);
-  const [otpInput, setOtpInput] = useState('');
+  const [phoneDigits, setPhoneDigits] = useState(() =>
+    authFlowDraft?.origin === 'login' ? authFlowDraft.phoneDigits : ''
+  );
+  // Consent checkbox starts checked by default per product preference; users can still uncheck.
+  const [consentAccepted, setConsentAccepted] = useState(true);
   const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [otpError, setOtpError] = useState<string | null>(null);
   const [isSendingOtp, setIsSendingOtp] = useState(false);
-  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
-  const [isResendingOtp, setIsResendingOtp] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDocumentType | null>(
+    null
+  );
+  const [showHelpDialog, setShowHelpDialog] = useState(false);
 
   const actionBusyRef = useRef(false);
+
+  const heroTintBg = isDark ? '#111B24' : '#F3F7FE';
+  const linkBlueColor = isDark ? '#60A5FA' : '#1D6FE9';
+  const signUpRedColor = isDark ? '#F87171' : '#C81E1E';
+  const disabledButtonBg = isDark ? '#26323A' : '#D1D5DB';
+  const disabledButtonText = isDark ? '#72848E' : '#374151';
+
+  const platformTag =
+    Platform.OS === 'ios' ? 'ios' : Platform.OS === 'web' ? 'web' : 'android';
 
   const handleSendOtp = async () => {
     if (actionBusyRef.current || isSendingOtp) {
@@ -89,18 +111,40 @@ export default function SignInScreen() {
       return;
     }
 
+    if (!consentAccepted) {
+      setPhoneError(
+        'Please accept the Terms of Service & Privacy Policy to continue.'
+      );
+      return;
+    }
+
     actionBusyRef.current = true;
     setIsSendingOtp(true);
     setPhoneError(null);
-    setOtpError(null);
     clearAuthError();
 
     try {
+      const consentOutcome = await recordPreAuthConsent({
+        phoneInput: validation.e164,
+        accepted: true,
+        platform: platformTag,
+      });
+
+      if (!consentOutcome.ok) {
+        setPhoneError(consentOutcome.error);
+        return;
+      }
+
       const result = await sendPhoneOtp(validation.e164);
       if (result.ok) {
-        setSentPhoneE164(result.normalizedPhone ?? validation.e164);
-        setOtpInput('');
-        setStep('otp');
+        setAuthFlowDraft({
+          origin: 'login',
+          phoneDigits: validation.localNumber,
+          phoneE164: result.normalizedPhone ?? validation.e164,
+          ownerFullName: '',
+          consentAccepted: true,
+        });
+        router.push(APP_ROUTES.VERIFY_OTP);
       } else {
         setPhoneError(result.error ?? 'Unable to send OTP right now.');
       }
@@ -108,73 +152,6 @@ export default function SignInScreen() {
       actionBusyRef.current = false;
       setIsSendingOtp(false);
     }
-  };
-
-  const handleVerifyOtp = async () => {
-    if (actionBusyRef.current || isVerifyingOtp || isResendingOtp) {
-      return;
-    }
-
-    const targetPhone = sentPhoneE164 ?? phoneDigits;
-    const otpValidation = validateOtpCode(otpInput);
-    if (!otpValidation.isValid) {
-      setOtpError(otpValidation.error);
-      return;
-    }
-
-    actionBusyRef.current = true;
-    setIsVerifyingOtp(true);
-    setOtpError(null);
-    clearAuthError();
-
-    try {
-      const result = await verifyPhoneOtp(targetPhone, otpValidation.token);
-      if (!result.ok) {
-        setOtpError(result.error ?? 'Unable to verify OTP right now.');
-      } else {
-        setOtpInput('');
-      }
-    } finally {
-      actionBusyRef.current = false;
-      setIsVerifyingOtp(false);
-    }
-  };
-
-  const handleResendOtp = async () => {
-    if (
-      actionBusyRef.current ||
-      remainingCooldownSeconds > 0 ||
-      isVerifyingOtp ||
-      isResendingOtp
-    ) {
-      return;
-    }
-
-    const targetPhone = sentPhoneE164 ?? phoneDigits;
-    actionBusyRef.current = true;
-    setIsResendingOtp(true);
-    setOtpError(null);
-    clearAuthError();
-
-    try {
-      const result = await resendPhoneOtp(targetPhone);
-      if (!result.ok && result.error) {
-        setOtpError(result.error);
-      }
-    } finally {
-      actionBusyRef.current = false;
-      setIsResendingOtp(false);
-    }
-  };
-
-  const handleChangePhone = () => {
-    if (actionBusyRef.current || isVerifyingOtp || isResendingOtp) {
-      return;
-    }
-    setOtpInput('');
-    setOtpError(null);
-    clearAuthError();
-    setStep('phone');
   };
 
   const handleSignOut = async () => {
@@ -185,15 +162,12 @@ export default function SignInScreen() {
     actionBusyRef.current = true;
     setIsSigningOut(true);
     clearAuthError();
+    clearPendingConsent();
 
     try {
       const result = await signOut();
       if (result.ok) {
-        setOtpInput('');
-        setOtpError(null);
         setPhoneError(null);
-        setSentPhoneE164(null);
-        setStep('phone');
       }
     } finally {
       actionBusyRef.current = false;
@@ -367,368 +341,472 @@ export default function SignInScreen() {
     );
   }
 
-  const displayTargetPhone = maskIndianPhoneNumber(sentPhoneE164 ?? phoneDigits);
-  const bannerError =
-    step === 'phone'
-      ? !phoneError
-        ? authError
-        : null
-      : !otpError
-        ? authError
-        : null;
-
-  const isPhoneComplete = phoneDigits.length === 10;
-  const isOtpComplete = otpInput.length === OTP_CODE_LENGTH;
-  const isSignUpMode = !hasPendingToken && entryMode === 'sign_up';
-
-  const handleModeSelect = (nextMode: AuthEntryMode) => {
-    if (isSendingOtp || entryMode === nextMode) {
-      return;
-    }
-    setEntryMode(nextMode);
-    if (phoneError) setPhoneError(null);
-    if (authError) clearAuthError();
-  };
+  const isPhoneValid = normalizeIndianPhoneNumber(phoneDigits).isValid;
+  const canSubmitSendOtp = isPhoneValid && consentAccepted && !isSendingOtp;
+  const bannerError = !phoneError ? authError : null;
 
   return (
-    <ScreenContainer
-      centered={step === 'phone'}
-      maxWidth={layout.authMaxWidth}
-      header={
-        step === 'otp' ? (
-          <ScreenHeader
-            title="Verify Mobile Number"
-            subtitle={
-              hasPendingToken
-                ? 'Step 2 of 2 · Warden invite verification'
-                : isSignUpMode
-                  ? 'Step 2 of 2 · Create owner account'
-                  : 'Step 2 of 2 · SMS sign in'
-            }
-            showBack
-            onBackPress={handleChangePhone}
-            maxWidth={layout.authMaxWidth}
-          />
-        ) : undefined
-      }
-      footer={
-        step === 'phone' ? (
-          <View style={styles.footerBlock}>
-            <AppButton
-              label={
-                isSendingOtp
-                  ? 'Sending OTP...'
-                  : hasPendingToken
-                    ? 'Verify Invited Number'
-                    : isSignUpMode
-                      ? 'Continue with OTP'
-                      : 'Send OTP to Sign In'
-              }
-              loading={isSendingOtp}
-              disabled={isSendingOtp}
-              fullWidth
-              onPress={handleSendOtp}
-            />
-          </View>
-        ) : (
-          <View style={styles.footerBlock}>
-            <AppButton
-              label={isVerifyingOtp ? 'Verifying...' : 'Verify & Continue'}
-              loading={isVerifyingOtp}
-              disabled={
-                isVerifyingOtp || isResendingOtp || !isOtpComplete
-              }
-              fullWidth
-              onPress={handleVerifyOtp}
-            />
-          </View>
-        )
-      }>
-      {step === 'phone' ? (
-        <View style={styles.brandHero}>
+    <SafeAreaView
+      edges={['top', 'left', 'right', 'bottom']}
+      style={[styles.safeArea, { backgroundColor: heroTintBg }]}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          style={[styles.flex, { backgroundColor: colors.surface }]}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets
+          showsVerticalScrollIndicator={false}>
           <View
             style={[
-              styles.brandBadge,
+              styles.upperHeroSection,
               {
-                backgroundColor: colors.primarySurface,
-                borderColor: colors.primaryBorder,
+                backgroundColor: heroTintBg,
+                paddingHorizontal: layout.horizontalPadding,
+                paddingTop: layout.isCompactHeight ? Spacing.md : Spacing.lg,
+                paddingBottom: layout.isCompactHeight ? Spacing.md : Spacing.xl,
               },
             ]}>
-            <AppIcon name="building" size="lg" color={colors.primary} />
-          </View>
-          <View style={styles.brandCopy}>
-            <AppText
-              variant={layout.isSmallPhone ? 'title' : 'display'}
-              color="textPrimary">
-              BinRo PG
-            </AppText>
-            <AppText variant="caption" color="textSecondary">
-              PG & Hostel Operations
-            </AppText>
-          </View>
-        </View>
-      ) : null}
+            <View
+              style={[
+                styles.maxWidthInner,
+                { maxWidth: layout.authMaxWidth },
+              ]}>
+              <View style={styles.topHeaderBar}>
+                <View style={styles.logoFrame}>
+                  <Image
+                    source={APP_ICON_ASSET}
+                    style={styles.logoImage}
+                    contentFit="contain"
+                    accessibilityLabel="BinRo PG logo"
+                  />
+                </View>
 
-      {hasPendingToken ? (
-        <SurfaceCard
-          subtle
-          style={{
-            ...styles.bannerCard,
-            backgroundColor: colors.infoSurface,
-            borderColor: colors.infoBorder,
-          }}>
-          <AppIcon name="info" size="sm" color={colors.info} />
-          <AppText variant="caption" color="info" style={styles.bannerText}>
-            Verify your invited Indian mobile number (+91) to activate your warden access.
-          </AppText>
-        </SurfaceCard>
-      ) : null}
+                <WhatsAppHelpButton
+                  disabled={isSendingOtp}
+                  onPress={() => setShowHelpDialog(true)}
+                />
+              </View>
 
-      {bannerError ? (
-        <View
-          accessibilityLiveRegion="polite"
-          style={[
-            styles.bannerCard,
-            {
-              backgroundColor: colors.errorSurface,
-              borderColor: colors.errorBorder,
-            },
-          ]}>
-          <AppIcon name="error" size="sm" color={colors.error} />
-          <AppText variant="caption" color="error" style={styles.bannerText}>
-            {bannerError}
-          </AppText>
-        </View>
-      ) : null}
-
-      {step === 'phone' ? (
-        <>
-          <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
-            {!hasPendingToken ? (
               <View
-                accessibilityRole="tablist"
                 style={[
-                  styles.modeSwitchTrack,
+                  styles.taglineContainer,
                   {
-                    backgroundColor: colors.surfaceSubtle,
-                    borderColor: colors.border,
+                    marginTop: layout.isCompactHeight ? Spacing.md : Spacing.xl,
                   },
                 ]}>
-                <Pressable
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: entryMode === 'sign_in' }}
-                  disabled={isSendingOtp}
-                  onPress={() => handleModeSelect('sign_in')}
-                  style={[
-                    styles.modeTab,
-                    entryMode === 'sign_in' && {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.primaryBorder,
-                    },
-                  ]}>
-                  <AppText
-                    variant="label"
-                    color={entryMode === 'sign_in' ? 'primary' : 'textSecondary'}
-                    numberOfLines={1}>
-                    Sign In
-                  </AppText>
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: entryMode === 'sign_up' }}
-                  disabled={isSendingOtp}
-                  onPress={() => handleModeSelect('sign_up')}
-                  style={[
-                    styles.modeTab,
-                    entryMode === 'sign_up' && {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.primaryBorder,
-                    },
-                  ]}>
-                  <AppText
-                    variant="label"
-                    color={entryMode === 'sign_up' ? 'primary' : 'textSecondary'}
-                    numberOfLines={1}>
-                    Create Account
-                  </AppText>
-                </Pressable>
+                <AppText
+                  variant={layout.isSmallPhone ? 'heading' : 'title'}
+                  color="textPrimary"
+                  style={styles.taglineText}>
+                  Super App to Manage Your{'\n'}PG & Tenants Easily
+                </AppText>
               </View>
-            ) : null}
 
-            <View style={styles.cardHeader}>
-              <AppText variant="heading" color="textPrimary">
-                {hasPendingToken
-                  ? 'Verify invited number'
-                  : isSignUpMode
-                    ? 'Create PG owner account'
-                    : 'Sign in to BinRo PG'}
-              </AppText>
-              <AppText variant="body" color="textSecondary">
-                {hasPendingToken
-                  ? 'Enter your invited Indian mobile number (+91) to receive an SMS verification code.'
-                  : isSignUpMode
-                    ? 'Verify your Indian mobile number (+91) with SMS OTP, then add your first PG property.'
-                    : 'Enter your registered Indian mobile number (+91). We will send a 6-digit SMS code.'}
-              </AppText>
+              <View
+                style={[
+                  styles.illustrationContainer,
+                  {
+                    marginTop: layout.isCompactHeight ? Spacing.md : Spacing.lg,
+                  },
+                ]}>
+                <LoginHeroIllustration compact={layout.isCompactHeight} />
+              </View>
             </View>
-
-            <IndianPhoneField
-              value={phoneDigits}
-              onChangeDigits={(nextDigits) => {
-                setPhoneDigits(nextDigits);
-                if (phoneError) setPhoneError(null);
-                if (authError) clearAuthError();
-              }}
-              onSubmitEditing={handleSendOtp}
-              editable={!isSendingOtp}
-              returnKeyType="done"
-              errorText={phoneError}
-              helperText={
-                isPhoneComplete
-                  ? 'Tap below to receive your 6-digit SMS verification code.'
-                  : '10-digit Indian mobile number starting with 6, 7, 8, or 9.'
-              }
-            />
-          </SurfaceCard>
-
-          {!hasPendingToken ? (
-            <View style={styles.secondaryActionRow}>
-              <AppButton
-                label="Have a warden invitation? Open link"
-                variant="ghost"
-                size="sm"
-                leadingIcon="staff"
-                disabled={isSendingOtp}
-                onPress={() => router.push(APP_ROUTES.INVITE)}
-              />
-            </View>
-          ) : null}
-        </>
-      ) : (
-        <SurfaceCard style={{ ...styles.card, padding: layout.cardPadding }}>
-          <View style={styles.cardHeader}>
-            <AppText variant="heading" color="textPrimary">
-              Enter 6-digit code
-            </AppText>
-            <AppText variant="body" color="textSecondary">
-              Sent via SMS to{' '}
-              <AppText variant="bodyMedium" color="textPrimary">
-                {displayTargetPhone}
-              </AppText>
-            </AppText>
           </View>
-
-          <OtpCodeInput
-            value={otpInput}
-            autoFocus
-            editable={!isVerifyingOtp && !isResendingOtp}
-            onChangeCode={(nextCode) => {
-              setOtpInput(nextCode);
-              if (otpError) setOtpError(null);
-              if (authError) clearAuthError();
-            }}
-            onSubmitEditing={handleVerifyOtp}
-            errorText={otpError}
-          />
 
           <View
             style={[
-              styles.otpFooter,
+              styles.lowerBodySection,
               {
-                borderTopColor: colors.divider,
+                backgroundColor: colors.surface,
+                paddingHorizontal: layout.horizontalPadding,
+                paddingTop: layout.isCompactHeight ? Spacing.lg : Spacing.xl,
+                paddingBottom: Spacing.xxl,
               },
             ]}>
-            <View style={styles.resendRow}>
-              <View style={styles.resendTextCol}>
-                <AppText variant="caption" color="textSecondary">
-                  {remainingCooldownSeconds > 0
-                    ? `Resend available in ${remainingCooldownSeconds}s`
-                    : "Didn't receive the SMS code?"}
-                </AppText>
-              </View>
-              <AppButton
-                label={
-                  remainingCooldownSeconds > 0
-                    ? `Resend (${remainingCooldownSeconds}s)`
-                    : 'Resend OTP'
-                }
-                variant="ghost"
-                size="sm"
-                loading={isResendingOtp}
-                disabled={
-                  remainingCooldownSeconds > 0 ||
-                  isVerifyingOtp ||
-                  isResendingOtp
-                }
-                onPress={handleResendOtp}
-              />
-            </View>
+            <View
+              style={[
+                styles.lowerBodyInner,
+                { maxWidth: layout.authMaxWidth },
+              ]}>
+              <View style={styles.formSection}>
+                {hasPendingToken ? (
+                  <View
+                    style={[
+                      styles.bannerCard,
+                      {
+                        backgroundColor: colors.infoSurface,
+                        borderColor: colors.infoBorder,
+                      },
+                    ]}>
+                    <AppIcon name="info" size="sm" color={colors.info} />
+                    <AppText
+                      variant="caption"
+                      color="info"
+                      style={styles.bannerText}>
+                      Verify your invited Indian mobile number (+91) to activate
+                      your warden access.
+                    </AppText>
+                  </View>
+                ) : null}
 
-            <AppButton
-              label="Change Phone Number"
-              variant="outline"
-              size="sm"
-              disabled={isVerifyingOtp || isResendingOtp}
-              fullWidth
-              onPress={handleChangePhone}
-            />
+                {bannerError ? (
+                  <View
+                    accessibilityLiveRegion="polite"
+                    style={[
+                      styles.bannerCard,
+                      {
+                        backgroundColor: colors.errorSurface,
+                        borderColor: colors.errorBorder,
+                      },
+                    ]}>
+                    <AppIcon name="error" size="sm" color={colors.error} />
+                    <AppText
+                      variant="caption"
+                      color="error"
+                      style={styles.bannerText}>
+                      {bannerError}
+                    </AppText>
+                  </View>
+                ) : null}
+
+                <View style={styles.phoneBlock}>
+                  <AppText variant="bodyMedium" color="textPrimary">
+                    Login with Phone number
+                  </AppText>
+
+                  <IndianPhoneField
+                    value={phoneDigits}
+                    country={DEFAULT_PHONE_COUNTRY}
+                    onChangeDigits={(nextDigits) => {
+                      setPhoneDigits(nextDigits);
+                      if (phoneError) setPhoneError(null);
+                      if (authError) clearAuthError();
+                    }}
+                    onSubmitEditing={() => {
+                      if (canSubmitSendOtp) {
+                        void handleSendOtp();
+                      }
+                    }}
+                    editable={!isSendingOtp}
+                    returnKeyType="done"
+                    errorText={phoneError}
+                  />
+                </View>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Send OTP"
+                  accessibilityState={{
+                    disabled: !canSubmitSendOtp,
+                    busy: isSendingOtp,
+                  }}
+                  disabled={!canSubmitSendOtp}
+                  onPress={() => {
+                    void handleSendOtp();
+                  }}
+                  style={({ pressed }) => [
+                    styles.primarySubmitButton,
+                    {
+                      backgroundColor: !canSubmitSendOtp
+                        ? disabledButtonBg
+                        : pressed
+                          ? colors.primaryPressed
+                          : colors.primary,
+                    },
+                  ]}>
+                  {isSendingOtp ? (
+                    <View style={styles.buttonContentRow}>
+                      <ActivityIndicator size="small" color={colors.onPrimary} />
+                      <AppText variant="subheading" color="onPrimary">
+                        Sending OTP...
+                      </AppText>
+                    </View>
+                  ) : (
+                    <AppText
+                      variant="subheading"
+                      style={{
+                        color: canSubmitSendOtp
+                          ? colors.onPrimary
+                          : disabledButtonText,
+                      }}>
+                      Send OTP
+                    </AppText>
+                  )}
+                </Pressable>
+
+                <View style={styles.consentCenteredBlock}>
+                  <View style={styles.consentCheckboxRow}>
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityLabel="Agree to Terms of Service and Privacy Policy"
+                      accessibilityState={{ checked: consentAccepted }}
+                      disabled={isSendingOtp}
+                      onPress={() => {
+                        setConsentAccepted((prev) => !prev);
+                        if (phoneError) setPhoneError(null);
+                      }}
+                      hitSlop={8}
+                      style={styles.checkboxHitTarget}>
+                      <View
+                        style={[
+                          styles.checkboxBox,
+                          {
+                            borderColor: consentAccepted
+                              ? linkBlueColor
+                              : colors.borderStrong,
+                            backgroundColor: consentAccepted
+                              ? linkBlueColor
+                              : colors.surface,
+                          },
+                        ]}>
+                        {consentAccepted ? (
+                          <AppIcon
+                            name="check"
+                            size={14}
+                            color={colors.onPrimary}
+                          />
+                        ) : null}
+                      </View>
+                    </Pressable>
+
+                    <AppText
+                      variant="caption"
+                      color="textPrimary"
+                      onPress={() => {
+                        if (!isSendingOtp) {
+                          setConsentAccepted((prev) => !prev);
+                          if (phoneError) setPhoneError(null);
+                        }
+                      }}>
+                      By continuing you agree to our
+                    </AppText>
+                  </View>
+
+                  <View style={styles.legalLinksCenteredRow}>
+                    <AppText
+                      variant="caption"
+                      accessibilityRole="link"
+                      onPress={() => setActiveLegalDoc('terms')}
+                      style={[styles.legalLink, { color: linkBlueColor }]}>
+                      Terms of Service
+                    </AppText>
+                    <AppText variant="caption" style={{ color: linkBlueColor }}>
+                      {' '}
+                      &{' '}
+                    </AppText>
+                    <AppText
+                      variant="caption"
+                      accessibilityRole="link"
+                      onPress={() => setActiveLegalDoc('privacy')}
+                      style={[styles.legalLink, { color: linkBlueColor }]}>
+                      Privacy Policy
+                    </AppText>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.bottomSignUpRow}>
+                <AppText variant="body" color="textPrimary">
+                  {"Don't have an account? "}
+                </AppText>
+                <Pressable
+                  accessibilityRole="link"
+                  accessibilityLabel="Sign Up"
+                  disabled={isSendingOtp}
+                  hitSlop={8}
+                  onPress={() => router.push(APP_ROUTES.SIGN_UP)}
+                  style={styles.signUpLinkButton}>
+                  <AppText
+                    variant="bodyMedium"
+                    style={{ color: signUpRedColor }}>
+                    Sign Up
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
           </View>
-        </SurfaceCard>
-      )}
-    </ScreenContainer>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      <LegalConsentModal
+        documentType={activeLegalDoc}
+        onClose={() => setActiveLegalDoc(null)}
+      />
+
+      <Modal
+        visible={showHelpDialog}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setShowHelpDialog(false)}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss help dialog"
+          onPress={() => setShowHelpDialog(false)}
+          style={[
+            styles.modalBackdrop,
+            {
+              backgroundColor: colors.overlayBackdrop,
+              padding: layout.modalBackdropPadding,
+            },
+          ]}>
+          <Pressable
+            onPress={(event) => event.stopPropagation()}
+            style={[
+              styles.helpDialog,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                maxWidth: 400,
+                padding: layout.modalCardPadding,
+              },
+            ]}>
+            <View style={styles.helpDialogHeader}>
+              <AppText variant="heading" color="textPrimary">
+                Help & Support
+              </AppText>
+              <AppText variant="body" color="textSecondary">
+                Direct WhatsApp support is not yet connected in this version.
+                Enter your 10-digit Indian mobile number to sign in, tap Sign Up
+                to create a new PG owner account, or open a warden invitation
+                link shared by your PG owner.
+              </AppText>
+            </View>
+            <AppButton
+              label="Close"
+              fullWidth
+              onPress={() => setShowHelpDialog(false)}
+            />
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  brandHero: {
+  safeArea: {
+    flex: 1,
+  },
+  flex: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+  },
+  maxWidthInner: {
+    width: '100%',
+    alignSelf: 'center',
+  },
+  upperHeroSection: {
+    width: '100%',
+  },
+  topHeaderBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: Spacing.md,
   },
-  brandBadge: {
-    width: 52,
-    height: 52,
-    borderRadius: Radii.lg,
-    borderWidth: LayoutConstants.borderWidth,
+  logoFrame: {
+    width: 46,
+    height: 46,
+    borderRadius: Radii.md,
+    overflow: 'hidden',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  brandCopy: {
-    flex: 1,
-    gap: Spacing.xxs,
+  logoImage: {
+    width: 44,
+    height: 44,
   },
-  card: {
-    gap: Spacing.lg,
-  },
-  modeSwitchTrack: {
-    flexDirection: 'row',
-    padding: Spacing.xs,
-    borderRadius: Radii.md,
-    borderWidth: LayoutConstants.borderWidth,
-    gap: Spacing.xs,
-  },
-  modeTab: {
-    flex: 1,
-    minHeight: TouchTargets.compactButtonHeight,
-    borderRadius: Radii.sm,
-    borderWidth: LayoutConstants.borderWidth,
-    borderColor: 'transparent',
-    justifyContent: 'center',
+  taglineContainer: {
     alignItems: 'center',
     paddingHorizontal: Spacing.sm,
   },
-  cardHeader: {
-    gap: Spacing.xs,
+  taglineText: {
+    textAlign: 'center',
+    maxWidth: 340,
   },
-  secondaryActionRow: {
-    alignItems: 'center',
+  illustrationContainer: {
+    width: '100%',
   },
-  verifiedHeader: {
+  lowerBodySection: {
+    flex: 1,
+  },
+  lowerBodyInner: {
+    flex: 1,
+    width: '100%',
+    alignSelf: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.xl,
+  },
+  formSection: {
+    gap: Spacing.lg,
+  },
+  phoneBlock: {
     gap: Spacing.sm,
   },
-  phoneSummary: {
-    gap: Spacing.xxs,
+  primarySubmitButton: {
+    minHeight: 52,
+    borderRadius: Radii.md,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+  },
+  buttonContentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  consentCenteredBlock: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  consentCheckboxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.xs,
+  },
+  checkboxHitTarget: {
+    minWidth: 32,
+    minHeight: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  checkboxBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  legalLinksCenteredRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+  },
+  legalLink: {
+    fontWeight: '600',
+  },
+  bottomSignUpRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexWrap: 'wrap',
+    paddingTop: Spacing.md,
+    minHeight: TouchTargets.minimum,
+  },
+  signUpLinkButton: {
+    minHeight: 40,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xs,
   },
   bannerCard: {
     flexDirection: 'row',
@@ -741,26 +819,30 @@ const styles = StyleSheet.create({
   bannerText: {
     flex: 1,
   },
+  card: {
+    gap: Spacing.lg,
+  },
+  verifiedHeader: {
+    gap: Spacing.sm,
+  },
+  phoneSummary: {
+    gap: Spacing.xxs,
+  },
   actionStack: {
     gap: Spacing.sm,
   },
-  footerBlock: {
-    gap: Spacing.xs,
-  },
-  otpFooter: {
-    paddingTop: Spacing.md,
-    borderTopWidth: LayoutConstants.borderWidth,
-    gap: Spacing.sm,
-  },
-  resendRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-  },
-  resendTextCol: {
+  modalBackdrop: {
     flex: 1,
-    minWidth: 140,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  helpDialog: {
+    width: '100%',
+    borderRadius: Radii.xl,
+    borderWidth: LayoutConstants.borderWidth,
+    gap: Spacing.lg,
+  },
+  helpDialogHeader: {
+    gap: Spacing.sm,
   },
 });

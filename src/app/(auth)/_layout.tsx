@@ -11,6 +11,8 @@ export default function AuthLayout() {
         guard={guards.canAccessSignIn}
         redirectTo={guards.signInRedirectTo}>
         <Stack.Screen name="sign-in" />
+        <Stack.Screen name="sign-up" />
+        <Stack.Screen name="verify-otp" />
       </Stack.Protected>
 
       <Stack.Protected

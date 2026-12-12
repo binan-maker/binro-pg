@@ -16,6 +16,8 @@ import {
   Typography,
 } from '@/constants/theme';
 import {
+  DEFAULT_PHONE_COUNTRY,
+  type PhoneCountryConfig,
   formatLocalPhoneDigits,
   normalizeIndianPhoneNumber,
   sanitizeIndianPhoneInput,
@@ -29,6 +31,9 @@ export interface IndianPhoneFieldProps {
   editable?: boolean;
   errorText?: string | null;
   helperText?: string;
+  label?: string;
+  showLabel?: boolean;
+  country?: PhoneCountryConfig;
   returnKeyType?: ReturnKeyTypeOptions;
   autoFocus?: boolean;
 }
@@ -44,7 +49,10 @@ export const IndianPhoneField = forwardRef<
       onSubmitEditing,
       editable = true,
       errorText,
-      helperText = 'Enter your 10-digit Indian mobile number.',
+      helperText,
+      label = 'Mobile Number',
+      showLabel = false,
+      country = DEFAULT_PHONE_COUNTRY,
       returnKeyType = 'done',
       autoFocus = false,
     },
@@ -54,10 +62,11 @@ export const IndianPhoneField = forwardRef<
     const [isFocused, setIsFocused] = useState(false);
     const [typingNotice, setTypingNotice] = useState<string | null>(null);
 
-    const digits = value.replace(/\D/g, '').slice(0, 10);
+    const digits = value.replace(/\D/g, '').slice(0, country.localDigitCount);
     const formattedValue = formatLocalPhoneDigits(digits);
     const isCompleteValid =
-      digits.length === 10 && normalizeIndianPhoneNumber(digits).isValid;
+      digits.length === country.localDigitCount &&
+      normalizeIndianPhoneNumber(digits).isValid;
 
     const displayedError = errorText || typingNotice || null;
     const hasError = Boolean(displayedError);
@@ -86,55 +95,49 @@ export const IndianPhoneField = forwardRef<
 
     return (
       <View style={styles.wrapper}>
-        <View style={styles.labelRow}>
-          <View style={styles.labelTitleGroup}>
+        {showLabel ? (
+          <View style={styles.labelRow}>
             <AppText variant="label" color="textPrimary">
-              Mobile Number
+              {label}
             </AppText>
-            <AppText variant="label" color="error">
-              *
+            <AppText
+              variant="caption"
+              color={isCompleteValid ? 'primary' : 'textMuted'}>
+              {digits.length}/{country.localDigitCount}
             </AppText>
           </View>
-          <AppText
-            variant="caption"
-            color={isCompleteValid ? 'primary' : 'textMuted'}>
-            {digits.length}/10 digits
-          </AppText>
-        </View>
+        ) : null}
 
         <View
           style={[
             styles.fieldContainer,
             {
               borderColor,
-              borderWidth: isFocused || hasError ? 1.5 : LayoutConstants.borderWidth,
+              borderWidth:
+                isFocused || hasError ? 1.5 : LayoutConstants.borderWidth,
               backgroundColor: editable ? colors.surface : colors.surfaceSubtle,
             },
           ]}>
           <View
             accessible
-            accessibilityLabel="Country code India plus 91"
+            accessibilityLabel={`Country code ${country.name} ${country.dialCode}`}
             style={[
               styles.countryCodeBox,
               {
-                backgroundColor: isFocused
-                  ? colors.primarySurface
-                  : colors.surfaceSubtle,
-                borderRightColor: isFocused
-                  ? colors.primaryBorder
-                  : colors.divider,
+                borderRightColor: colors.divider,
               },
             ]}>
-            <AppText
-              variant="label"
-              color={isFocused ? 'primary' : 'textPrimary'}>
-              +91
+            <AppText variant="bodyMedium" style={styles.flagEmoji}>
+              {country.flagEmoji}
+            </AppText>
+            <AppText variant="label" color="textPrimary">
+              {country.dialCode}
             </AppText>
           </View>
 
           <TextInput
             ref={ref}
-            accessibilityLabel="10-digit Indian mobile number"
+            accessibilityLabel={`${country.localDigitCount}-digit ${country.name} mobile number`}
             accessibilityHint="Enter 10 digits starting with 6, 7, 8, or 9"
             editable={editable}
             autoFocus={autoFocus}
@@ -151,7 +154,7 @@ export const IndianPhoneField = forwardRef<
             onSubmitEditing={onSubmitEditing}
             onFocus={() => setIsFocused(true)}
             onBlur={() => setIsFocused(false)}
-            placeholder="98765 43210"
+            placeholder={country.placeholder}
             placeholderTextColor={colors.textMuted}
             selectionColor={colors.primary}
             style={[
@@ -165,16 +168,6 @@ export const IndianPhoneField = forwardRef<
           />
 
           <View style={styles.trailing}>
-            {isCompleteValid ? (
-              <View
-                style={[
-                  styles.validBadge,
-                  { backgroundColor: colors.successSurface },
-                ]}>
-                <AppIcon name="check" size="xs" color={colors.success} />
-              </View>
-            ) : null}
-
             {digits.length > 0 && editable ? (
               <Pressable
                 accessibilityRole="button"
@@ -222,13 +215,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: Spacing.sm,
   },
-  labelTitleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-  },
   fieldContainer: {
-    minHeight: 52,
+    minHeight: 54,
     borderRadius: Radii.md,
     flexDirection: 'row',
     alignItems: 'center',
@@ -237,10 +225,15 @@ const styles = StyleSheet.create({
   countryCodeBox: {
     alignSelf: 'stretch',
     paddingHorizontal: Spacing.md,
-    minWidth: 58,
+    flexDirection: 'row',
+    gap: Spacing.xs,
     justifyContent: 'center',
     alignItems: 'center',
     borderRightWidth: LayoutConstants.borderWidth,
+  },
+  flagEmoji: {
+    fontSize: 18,
+    lineHeight: 22,
   },
   input: {
     flex: 1,
@@ -254,14 +247,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingRight: Spacing.xs,
-    gap: Spacing.xxs,
-  },
-  validBadge: {
-    width: 24,
-    height: 24,
-    borderRadius: Radii.full,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   clearButton: {
     width: 36,
