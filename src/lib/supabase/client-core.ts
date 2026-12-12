@@ -1,6 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 
-import { validateSupabaseEnv } from './env';
+import {
+  describeSupabaseConfigForDiagnostics,
+  validateSupabaseEnv,
+} from './env';
 import {
   AuthSessionStorageAdapter,
   Database,
@@ -9,6 +12,10 @@ import {
   SupabaseConfigurationError,
   TypedSupabaseClient,
 } from './types';
+
+function isDevDiagnosticsEnabled(): boolean {
+  return typeof __DEV__ !== 'undefined' && Boolean(__DEV__);
+}
 
 export interface CreateSupabaseClientParams {
   url: string;
@@ -63,6 +70,7 @@ export function createSupabaseClientRegistry(
   let singletonClient: TypedSupabaseClient | null = null;
   let singletonConfigKey: string | null = null;
   let singletonStorage: AuthSessionStorageAdapter | null = null;
+  let loggedInvalidKey: string | null = null;
 
   function initialize(
     options: InitializeSupabaseOptions = {}
@@ -70,6 +78,15 @@ export function createSupabaseClientRegistry(
     const validation = validateSupabaseEnv(options.env ?? deps.readEnv());
 
     if (!validation.isValid) {
+      if (isDevDiagnosticsEnabled()) {
+        const codesKey = validation.issues.map((i) => i.code).join(',');
+        if (loggedInvalidKey !== codesKey) {
+          loggedInvalidKey = codesKey;
+          console.warn('[BinRo Supabase] Configuration validation failed', {
+            issueCodes: validation.issues.map((i) => i.code),
+          });
+        }
+      }
       return {
         ok: false,
         client: null,
@@ -78,6 +95,7 @@ export function createSupabaseClientRegistry(
       };
     }
 
+    loggedInvalidKey = null;
     const nextConfigKey = `${validation.config.url}|${validation.config.anonKey}`;
     if (singletonClient && singletonConfigKey === nextConfigKey) {
       return {
@@ -102,6 +120,11 @@ export function createSupabaseClientRegistry(
     singletonClient = client;
     singletonConfigKey = nextConfigKey;
     singletonStorage = storage;
+
+    if (isDevDiagnosticsEnabled()) {
+      const diag = describeSupabaseConfigForDiagnostics(validation.config);
+      console.info('[BinRo Supabase] Client initialized', diag);
+    }
 
     if (options.attachAppStateLifecycle !== false) {
       deps.attachLifecycle?.(client);

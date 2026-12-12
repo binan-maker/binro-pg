@@ -40,36 +40,90 @@ function decodeBase64UrlSegment(segment: string): string | null {
   return null;
 }
 
-function isServiceRoleJwt(key: string): boolean {
+function readJwtPayloadClaims(
+  key: string
+): { role?: string; ref?: string } | null {
   const parts = key.split('.');
   if (parts.length !== 3) {
-    return false;
+    return null;
   }
 
   const decodedPayload = decodeBase64UrlSegment(parts[1]);
   if (!decodedPayload) {
-    return false;
+    return null;
   }
 
   try {
     const parsed: unknown = JSON.parse(decodedPayload);
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      'role' in parsed &&
-      (parsed as { role?: unknown }).role === 'service_role'
-    ) {
-      return true;
+    if (typeof parsed !== 'object' || parsed === null) {
+      return null;
     }
-  } catch {
-    return false;
-  }
 
-  return false;
+    const role = Reflect.get(parsed, 'role');
+    const ref = Reflect.get(parsed, 'ref');
+    return {
+      role: typeof role === 'string' ? role : undefined,
+      ref: typeof ref === 'string' ? ref : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isServiceRoleJwt(key: string): boolean {
+  return readJwtPayloadClaims(key)?.role === 'service_role';
 }
 
 function isSupabaseSecretKey(key: string): boolean {
   return key.toLowerCase().startsWith('sb_secret_');
+}
+
+export interface SupabaseConfigDiagnostics {
+  host: string;
+  protocol: string;
+  isLocalHost: boolean;
+  keyFormat: 'sb_publishable' | 'jwt-anon' | 'other';
+  jwtProjectRefMismatch: boolean;
+}
+
+export function describeSupabaseConfigForDiagnostics(
+  config: Pick<RawSupabaseEnv, never> & { url: string; anonKey: string }
+): SupabaseConfigDiagnostics {
+  let host = 'invalid';
+  let protocol = 'unknown';
+  let isLocalHost = false;
+
+  try {
+    const parsed = new URL(config.url);
+    host = parsed.hostname.toLowerCase();
+    protocol = parsed.protocol;
+    isLocalHost = LOCAL_DEV_HTTP_HOSTS.has(host);
+  } catch {
+    // Keep fallback labels without throwing in diagnostics.
+  }
+
+  const claims = readJwtPayloadClaims(config.anonKey);
+  const keyFormat: SupabaseConfigDiagnostics['keyFormat'] = config.anonKey
+    .toLowerCase()
+    .startsWith('sb_publishable_')
+    ? 'sb_publishable'
+    : claims?.role === 'anon'
+      ? 'jwt-anon'
+      : 'other';
+
+  const jwtProjectRefMismatch = Boolean(
+    claims?.ref &&
+      host.endsWith('.supabase.co') &&
+      host !== `${claims.ref.toLowerCase()}.supabase.co`
+  );
+
+  return {
+    host,
+    protocol,
+    isLocalHost,
+    keyFormat,
+    jwtProjectRefMismatch,
+  };
 }
 
 /**
@@ -92,6 +146,7 @@ export function validateSupabaseEnv(
   const rawAnonKey = rawEnv.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? '';
 
   let validatedUrl = '';
+  let parsedHostname = '';
   if (!rawUrl) {
     issues.push({
       code: 'MISSING_SUPABASE_URL',
@@ -111,6 +166,8 @@ export function validateSupabaseEnv(
       const isAllowedLocalHttp =
         parsedUrl.protocol === 'http:' &&
         LOCAL_DEV_HTTP_HOSTS.has(parsedUrl.hostname.toLowerCase());
+      const hasUnexpectedPath =
+        parsedUrl.pathname !== '' && parsedUrl.pathname !== '/';
 
       if ((!isHttps && !isAllowedLocalHttp) || !parsedUrl.hostname) {
         issues.push({
@@ -119,8 +176,16 @@ export function validateSupabaseEnv(
           message:
             'EXPO_PUBLIC_SUPABASE_URL must use https:// (or http:// only for local Supabase hosts).',
         });
+      } else if (hasUnexpectedPath || parsedUrl.search || parsedUrl.hash) {
+        issues.push({
+          code: 'INVALID_SUPABASE_URL',
+          variable: 'EXPO_PUBLIC_SUPABASE_URL',
+          message:
+            'EXPO_PUBLIC_SUPABASE_URL must be the base project URL without a path, query string, or hash.',
+        });
       } else {
         validatedUrl = rawUrl.replace(/\/+$/, '');
+        parsedHostname = parsedUrl.hostname.toLowerCase();
       }
     } catch {
       issues.push({
@@ -165,6 +230,20 @@ export function validateSupabaseEnv(
       message:
         'EXPO_PUBLIC_SUPABASE_ANON_KEY must never use a Supabase service_role key.',
     });
+  } else {
+    const claims = readJwtPayloadClaims(rawAnonKey);
+    if (
+      claims?.ref &&
+      parsedHostname.endsWith('.supabase.co') &&
+      parsedHostname !== `${claims.ref.toLowerCase()}.supabase.co`
+    ) {
+      issues.push({
+        code: 'INVALID_SUPABASE_ANON_KEY',
+        variable: 'EXPO_PUBLIC_SUPABASE_ANON_KEY',
+        message:
+          'EXPO_PUBLIC_SUPABASE_ANON_KEY does not match the configured EXPO_PUBLIC_SUPABASE_URL project.',
+      });
+    }
   }
 
   if (issues.length > 0) {

@@ -1,7 +1,10 @@
-import { AccessResolutionError } from './errors';
+import { SupabaseConfigurationError } from '@/lib/supabase/types';
+
+import { AccessQueryError, AccessResolutionError } from './errors';
 import type {
   AccessFetchResult,
   AccessQueryClientLike,
+  AccessQueryResponse,
   AuthorizedProperty,
   PropertyAccessRow,
   PropertyMemberAccessRow,
@@ -11,6 +14,58 @@ export const PROPERTY_ACCESS_COLUMNS =
   'id, owner_user_id, name, city, state, status, currency_code, created_at' as const;
 export const PROPERTY_MEMBER_ACCESS_COLUMNS =
   'id, property_id, user_id, role, status, created_at' as const;
+
+function normalizeAccessQueryError(
+  error: NonNullable<AccessQueryResponse<PropertyAccessRow>['error']>,
+  responseStatus?: number,
+  responseStatusText?: string
+): unknown {
+  if (
+    error instanceof AccessResolutionError ||
+    error instanceof SupabaseConfigurationError ||
+    error instanceof AccessQueryError
+  ) {
+    return error;
+  }
+
+  const embeddedStatus = Reflect.get(error, 'status');
+  const status =
+    typeof responseStatus === 'number'
+      ? responseStatus
+      : typeof embeddedStatus === 'number'
+        ? embeddedStatus
+        : undefined;
+
+  if (error instanceof Error && status === embeddedStatus) {
+    return error;
+  }
+
+  const embeddedStatusText = Reflect.get(error, 'statusText');
+  const statusText =
+    typeof responseStatusText === 'string' && responseStatusText.length > 0
+      ? responseStatusText
+      : typeof embeddedStatusText === 'string' && embeddedStatusText.length > 0
+        ? embeddedStatusText
+        : undefined;
+
+  return new AccessQueryError({
+    message:
+      typeof error.message === 'string' && error.message.length > 0
+        ? error.message
+        : statusText || 'Property access query failed.',
+    code: typeof error.code === 'string' ? error.code : undefined,
+    details:
+      typeof error.details === 'string' || error.details === null
+        ? error.details
+        : undefined,
+    hint:
+      typeof error.hint === 'string' || error.hint === null
+        ? error.hint
+        : undefined,
+    status,
+    statusText,
+  });
+}
 
 function compareStringsAsc(a: string, b: string): number {
   if (a < b) return -1;
@@ -155,11 +210,19 @@ export async function fetchAuthorizedProperties(
   ]);
 
   if (ownedRes.error) {
-    throw ownedRes.error;
+    throw normalizeAccessQueryError(
+      ownedRes.error,
+      ownedRes.status,
+      ownedRes.statusText
+    );
   }
 
   if (membershipsRes.error) {
-    throw membershipsRes.error;
+    throw normalizeAccessQueryError(
+      membershipsRes.error,
+      membershipsRes.status,
+      membershipsRes.statusText
+    );
   }
 
   const ownedRows = Array.isArray(ownedRes.data)
@@ -242,7 +305,11 @@ export async function fetchAuthorizedProperties(
       .order('id', { ascending: true });
 
     if (wardenPropsRes.error) {
-      throw wardenPropsRes.error;
+      throw normalizeAccessQueryError(
+        wardenPropsRes.error,
+        wardenPropsRes.status,
+        wardenPropsRes.statusText
+      );
     }
 
     const wardenPropRows = Array.isArray(wardenPropsRes.data)

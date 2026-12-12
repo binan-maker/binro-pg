@@ -22,7 +22,12 @@ export {
   type InitializeSupabaseOptions,
   type SupabaseClientRegistry,
 } from './client';
-export { readRuntimeSupabaseEnv, validateSupabaseEnv } from './env';
+export {
+  describeSupabaseConfigForDiagnostics,
+  readRuntimeSupabaseEnv,
+  validateSupabaseEnv,
+  type SupabaseConfigDiagnostics,
+} from './env';
 export {
   attachSupabaseAppStateLifecycle,
   createSupabaseAppStateLifecycleController,

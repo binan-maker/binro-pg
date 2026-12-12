@@ -5,7 +5,6 @@ import { useAuth } from '@/features/auth';
 import {
   initializeSupabaseClient,
   SupabaseConfigurationError,
-  type TypedSupabaseClient,
 } from '@/lib/supabase';
 
 import {
@@ -14,125 +13,12 @@ import {
   useAccess,
   usePermissions,
 } from './access-context-core';
-import {
-  PROPERTY_ACCESS_COLUMNS,
-  PROPERTY_MEMBER_ACCESS_COLUMNS,
-} from './repository';
-import type {
-  AccessClientResolverResult,
-  AccessQueryClientLike,
-  AccessQueryResponse,
-  PropertiesQueryChain,
-  PropertyAccessRow,
-  PropertyMemberAccessRow,
-  PropertyMembersQueryChain,
-} from './types';
+import { createSupabaseAccessQueryClient } from './supabase-access-adapter';
+import type { AccessClientResolverResult } from './types';
 
 export { AccessContext, useAccess, usePermissions };
 
-function createPropertiesQueryChain(
-  supabase: TypedSupabaseClient
-): PropertiesQueryChain {
-  let selectedColumns: string = PROPERTY_ACCESS_COLUMNS;
-  let filter:
-    | { kind: 'eq'; column: 'owner_user_id' | 'id'; value: string }
-    | { kind: 'in'; column: 'id' | 'owner_user_id'; values: readonly string[] }
-    | null = null;
-  const orders: { column: 'created_at' | 'id'; ascending: boolean }[] = [];
-
-  const execute = async (): Promise<AccessQueryResponse<PropertyAccessRow>> => {
-    if (selectedColumns !== PROPERTY_ACCESS_COLUMNS) {
-      throw new Error(`Unsupported properties select columns: ${selectedColumns}`);
-    }
-
-    let query = supabase.from('properties').select(PROPERTY_ACCESS_COLUMNS);
-    if (filter?.kind === 'eq') {
-      query = query.eq(filter.column, filter.value);
-    } else if (filter?.kind === 'in') {
-      query = query.in(filter.column, filter.values);
-    }
-    for (const orderSpec of orders) {
-      query = query.order(orderSpec.column, { ascending: orderSpec.ascending });
-    }
-    return query;
-  };
-
-  const chain: PropertiesQueryChain & PromiseLike<AccessQueryResponse<PropertyAccessRow>> = {
-    select(columns: string) {
-      selectedColumns = columns;
-      return chain;
-    },
-    eq(column: 'owner_user_id' | 'id', value: string) {
-      filter = { kind: 'eq', column, value };
-      return chain;
-    },
-    in(column: 'id' | 'owner_user_id', values: readonly string[]) {
-      filter = { kind: 'in', column, values };
-      return chain;
-    },
-    order(column: 'created_at' | 'id', options?: { ascending?: boolean }) {
-      orders.push({ column, ascending: options?.ascending ?? true });
-      return chain;
-    },
-    then(onfulfilled, onrejected) {
-      return execute().then(onfulfilled, onrejected);
-    },
-  };
-
-  return chain;
-}
-
-function createPropertyMembersQueryChain(
-  supabase: TypedSupabaseClient
-): PropertyMembersQueryChain {
-  let selectedColumns: string = PROPERTY_MEMBER_ACCESS_COLUMNS;
-  let filter:
-    | { kind: 'eq'; column: 'user_id' | 'property_id' | 'id'; value: string }
-    | null = null;
-  const orders: { column: 'created_at' | 'id'; ascending: boolean }[] = [];
-
-  const execute = async (): Promise<
-    AccessQueryResponse<PropertyMemberAccessRow>
-  > => {
-    if (selectedColumns !== PROPERTY_MEMBER_ACCESS_COLUMNS) {
-      throw new Error(
-        `Unsupported property_members select columns: ${selectedColumns}`
-      );
-    }
-
-    let query = supabase
-      .from('property_members')
-      .select(PROPERTY_MEMBER_ACCESS_COLUMNS);
-    if (filter?.kind === 'eq') {
-      query = query.eq(filter.column, filter.value);
-    }
-    for (const orderSpec of orders) {
-      query = query.order(orderSpec.column, { ascending: orderSpec.ascending });
-    }
-    return query;
-  };
-
-  const chain: PropertyMembersQueryChain &
-    PromiseLike<AccessQueryResponse<PropertyMemberAccessRow>> = {
-    select(columns: string) {
-      selectedColumns = columns;
-      return chain;
-    },
-    eq(column: 'user_id' | 'property_id' | 'id', value: string) {
-      filter = { kind: 'eq', column, value };
-      return chain;
-    },
-    order(column: 'created_at' | 'id', options?: { ascending?: boolean }) {
-      orders.push({ column, ascending: options?.ascending ?? true });
-      return chain;
-    },
-    then(onfulfilled, onrejected) {
-      return execute().then(onfulfilled, onrejected);
-    },
-  };
-
-  return chain;
-}
+const DEFAULT_ACCESS_RETRY_DELAYS_MS = [250, 750] as const;
 
 export function resolveSingletonAccessClient(): AccessClientResolverResult {
   const initResult = initializeSupabaseClient();
@@ -147,26 +33,9 @@ export function resolveSingletonAccessClient(): AccessClientResolverResult {
     };
   }
 
-  const supabase = initResult.client;
-
-  function from(table: 'properties'): PropertiesQueryChain;
-  function from(table: 'property_members'): PropertyMembersQueryChain;
-  function from(
-    table: 'properties' | 'property_members'
-  ): PropertiesQueryChain | PropertyMembersQueryChain {
-    if (table === 'properties') {
-      return createPropertiesQueryChain(supabase);
-    }
-    return createPropertyMembersQueryChain(supabase);
-  }
-
-  const queryClient: AccessQueryClientLike = {
-    from,
-  };
-
   return {
     ok: true,
-    client: queryClient,
+    client: createSupabaseAccessQueryClient(initResult.client),
   };
 }
 
@@ -229,7 +98,10 @@ export function AccessProvider({
   );
 
   return (
-    <AccessProviderBase auth={authState} resolveClient={clientResolver}>
+    <AccessProviderBase
+      auth={authState}
+      resolveClient={clientResolver}
+      retryDelaysMs={DEFAULT_ACCESS_RETRY_DELAYS_MS}>
       <AccessForegroundRecovery />
       {children}
     </AccessProviderBase>

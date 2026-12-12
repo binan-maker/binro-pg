@@ -31,6 +31,7 @@ export interface AccessProviderBaseProps {
   children?: ReactNode;
   auth: AccessAuthState;
   resolveClient: () => AccessClientResolverResult;
+  retryDelaysMs?: readonly number[];
 }
 
 const INITIAL_ACCESS_SNAPSHOT: AccessSnapshot = {
@@ -52,6 +53,7 @@ export function AccessProviderBase({
   children,
   auth,
   resolveClient,
+  retryDelaysMs,
 }: AccessProviderBaseProps) {
   const controllerRef = useRef<AccessController | null>(null);
   const [snapshot, setSnapshot] = useState<AccessSnapshot>(
@@ -61,6 +63,7 @@ export function AccessProviderBase({
   useEffect(() => {
     const controller = createAccessController({
       resolveClient,
+      retryDelaysMs,
     });
     controllerRef.current = controller;
 
@@ -75,7 +78,7 @@ export function AccessProviderBase({
         controllerRef.current = null;
       }
     };
-  }, [resolveClient]);
+  }, [resolveClient, retryDelaysMs]);
 
   useEffect(() => {
     controllerRef.current?.syncAuthState({

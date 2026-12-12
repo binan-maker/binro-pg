@@ -21,8 +21,12 @@ export {
   type AccessControllerOptions,
 } from './access-controller';
 export {
+  AccessQueryError,
   AccessResolutionError,
   classifyAndMapAccessError,
+  isRetryableAccessError,
+  summarizeAccessErrorForDiagnostics,
+  type AccessErrorDiagnostics,
   type ClassifiedAccessError,
 } from './errors';
 export {

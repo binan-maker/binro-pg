@@ -94,7 +94,10 @@ export interface AccessQueryResponse<Row> {
     details?: string | null;
     hint?: string | null;
     status?: number;
+    statusText?: string;
   } | null;
+  status?: number;
+  statusText?: string;
 }
 
 export interface PropertiesQueryChain {

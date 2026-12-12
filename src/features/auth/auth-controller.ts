@@ -17,6 +17,28 @@ import type {
   SupabaseAuthClientLike,
 } from './types';
 
+function isDevDiagnosticsEnabled(): boolean {
+  return typeof __DEV__ !== 'undefined' && Boolean(__DEV__);
+}
+
+function readAuthErrorDiagnostics(error: unknown): {
+  name: string | null;
+  code: string | null;
+  status: number | null;
+} {
+  if (!error || typeof error !== 'object') {
+    return { name: null, code: null, status: null };
+  }
+  const name = Reflect.get(error, 'name');
+  const code = Reflect.get(error, 'code');
+  const status = Reflect.get(error, 'status');
+  return {
+    name: typeof name === 'string' ? name : null,
+    code: typeof code === 'string' ? code : null,
+    status: typeof status === 'number' ? status : null,
+  };
+}
+
 export interface AuthControllerOptions {
   resolveAuthClient: () => AuthClientResolverResult;
   now?: () => number;
@@ -114,6 +136,14 @@ export function createAuthController(
 
     eventEpoch += 1;
 
+    if (isDevDiagnosticsEnabled()) {
+      console.info('[BinRo Auth] Auth event', {
+        event,
+        hasSession: Boolean(nextSession),
+        hasAccessToken: Boolean(nextSession?.access_token),
+      });
+    }
+
     switch (event) {
       case 'SIGNED_OUT':
         authOpEpoch += 1;
@@ -165,8 +195,20 @@ export function createAuthController(
         return;
       }
 
+      if (error && isDevDiagnosticsEnabled()) {
+        console.warn(
+          '[BinRo Auth] Initial session hydration error',
+          readAuthErrorDiagnostics(error)
+        );
+      }
+
       if (eventEpoch !== startEpoch) {
-        if (state.isLoading) {
+        if (error && !state.isAuthenticated && !state.authError) {
+          updateState({
+            isLoading: false,
+            authError: mapAuthErrorToUserMessage(error, 'init'),
+          });
+        } else if (state.isLoading) {
           updateState({ isLoading: false });
         }
         return;
@@ -182,6 +224,13 @@ export function createAuthController(
         return;
       }
 
+      if (isDevDiagnosticsEnabled()) {
+        console.info('[BinRo Auth] Initial session hydrated', {
+          hasSession: Boolean(data.session),
+          hasAccessToken: Boolean(data.session?.access_token),
+        });
+      }
+
       updateState({
         session: data.session,
         user: data.session?.user ?? null,
@@ -192,11 +241,22 @@ export function createAuthController(
         return;
       }
 
+      if (isDevDiagnosticsEnabled()) {
+        console.warn(
+          '[BinRo Auth] Initial session hydration threw',
+          readAuthErrorDiagnostics(error)
+        );
+      }
+
       if (eventEpoch !== startEpoch) {
-        updateState({
-          isLoading: false,
-          authError: mapAuthErrorToUserMessage(error, 'init'),
-        });
+        if (!state.isAuthenticated) {
+          updateState({
+            isLoading: false,
+            authError: mapAuthErrorToUserMessage(error, 'init'),
+          });
+        } else if (state.isLoading) {
+          updateState({ isLoading: false });
+        }
         return;
       }
 

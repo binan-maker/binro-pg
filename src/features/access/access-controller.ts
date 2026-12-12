@@ -1,4 +1,8 @@
-import { classifyAndMapAccessError } from './errors';
+import {
+  classifyAndMapAccessError,
+  isRetryableAccessError,
+  summarizeAccessErrorForDiagnostics,
+} from './errors';
 import { fetchAuthorizedProperties } from './repository';
 import type {
   AccessClientResolverResult,
@@ -8,6 +12,10 @@ import type {
   RefreshAccessResult,
   SwitchPropertyResult,
 } from './types';
+
+function isDevDiagnosticsEnabled(): boolean {
+  return typeof __DEV__ !== 'undefined' && Boolean(__DEV__);
+}
 
 export interface AccessAuthState {
   isLoading: boolean;
@@ -19,6 +27,7 @@ export interface AccessAuthState {
 export interface AccessControllerOptions {
   resolveClient: () => AccessClientResolverResult;
   nowIso?: () => string;
+  retryDelaysMs?: readonly number[];
 }
 
 export interface AccessController {
@@ -82,7 +91,10 @@ export function createAccessController(
   options: AccessControllerOptions
 ): AccessController {
   const nowIso = options.nowIso ?? (() => new Date().toISOString());
+  const retryDelaysMs = options.retryDelaysMs ?? [];
   const listeners = new Set<(snapshot: AccessSnapshot) => void>();
+  const activeRetryTimers = new Set<ReturnType<typeof setTimeout>>();
+  const retryResolvers = new Set<() => void>();
 
   let state: AccessSnapshot = createEmptySnapshot('loading', null);
   let lastAuthState: AccessAuthState = {
@@ -101,6 +113,32 @@ export function createAccessController(
 
   let inFlightKey: string | null = null;
   let inFlightPromise: Promise<RefreshAccessResult> | null = null;
+
+  function clearPendingRetryTimers(): void {
+    for (const handle of activeRetryTimers) {
+      clearTimeout(handle);
+    }
+    activeRetryTimers.clear();
+    for (const resolve of retryResolvers) {
+      resolve();
+    }
+    retryResolvers.clear();
+  }
+
+  function waitForRetryDelay(delayMs: number): Promise<void> {
+    if (delayMs <= 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const handle = setTimeout(() => {
+        activeRetryTimers.delete(handle);
+        retryResolvers.delete(resolve);
+        resolve();
+      }, delayMs);
+      activeRetryTimers.add(handle);
+      retryResolvers.add(resolve);
+    });
+  }
 
   function emit(next: AccessSnapshot): void {
     if (disposed) {
@@ -134,6 +172,7 @@ export function createAccessController(
 
     if (opts?.forceFresh) {
       requestGeneration += 1;
+      clearPendingRetryTimers();
       inFlightPromise = null;
       inFlightKey = null;
     }
@@ -146,11 +185,17 @@ export function createAccessController(
     const startEpoch = authEpoch;
     const startGeneration = requestGeneration;
 
-    const resolvedClient = options.resolveClient();
-    if (!resolvedClient.ok) {
-      const mapped = classifyAndMapAccessError(
-        resolvedClient.error ?? new Error(resolvedClient.message)
-      );
+    const initialResolvedClient = options.resolveClient();
+    if (!initialResolvedClient.ok) {
+      const sourceError =
+        initialResolvedClient.error ?? new Error(initialResolvedClient.message);
+      const mapped = classifyAndMapAccessError(sourceError);
+      if (isDevDiagnosticsEnabled()) {
+        console.warn(
+          '[BinRo Access] Client resolver failed',
+          summarizeAccessErrorForDiagnostics(sourceError)
+        );
+      }
       if (
         !disposed &&
         startEpoch === authEpoch &&
@@ -189,94 +234,151 @@ export function createAccessController(
       });
     }
 
+    const isStaleOrCancelled = (): boolean =>
+      disposed ||
+      startEpoch !== authEpoch ||
+      startGeneration !== requestGeneration ||
+      lastAuthState.userId !== targetUserId ||
+      !lastAuthState.isAuthenticated;
+
     const execution = (async (): Promise<RefreshAccessResult> => {
       try {
-        const fetched = await fetchAuthorizedProperties(
-          resolvedClient.client,
-          targetUserId
-        );
+        for (let attempt = 0; ; attempt += 1) {
+          if (isStaleOrCancelled()) {
+            return {
+              ok: false,
+              error: 'Account session changed while checking property access.',
+              category: 'auth',
+            };
+          }
 
-        if (
-          disposed ||
-          startEpoch !== authEpoch ||
-          startGeneration !== requestGeneration ||
-          lastAuthState.userId !== targetUserId ||
-          !lastAuthState.isAuthenticated
-        ) {
-          return {
-            ok: false,
-            error: 'Account session changed while checking property access.',
-            category: 'auth',
-          };
+          const currentResolvedClient =
+            attempt === 0 ? initialResolvedClient : options.resolveClient();
+          if (!currentResolvedClient.ok) {
+            const clientErr =
+              currentResolvedClient.error ??
+              new Error(currentResolvedClient.message);
+            const mapped = classifyAndMapAccessError(clientErr);
+            if (!isStaleOrCancelled()) {
+              emit({
+                ...createEmptySnapshot('error', targetUserId),
+                errorMessage: mapped.message,
+                errorCategory: mapped.category,
+                lastResolvedAt: state.lastResolvedAt,
+              });
+            }
+            return {
+              ok: false,
+              error: mapped.message,
+              category: mapped.category,
+            };
+          }
+
+          try {
+            const fetched = await fetchAuthorizedProperties(
+              currentResolvedClient.client,
+              targetUserId
+            );
+
+            if (isStaleOrCancelled()) {
+              return {
+                ok: false,
+                error: 'Account session changed while checking property access.',
+                category: 'auth',
+              };
+            }
+
+            const preferredId = preferredPropertyByUser.get(targetUserId) ?? null;
+            const activeProperty = selectAuthorizedProperty(
+              fetched.properties,
+              preferredId
+            );
+
+            if (activeProperty) {
+              preferredPropertyByUser.set(targetUserId, activeProperty.id);
+            } else {
+              preferredPropertyByUser.delete(targetUserId);
+            }
+
+            const nextStatus: Exclude<
+              AccessSnapshot['status'],
+              'loading' | 'unauthenticated' | 'error'
+            > = activeProperty ? activeProperty.role : 'no_access';
+
+            if (isDevDiagnosticsEnabled()) {
+              console.info('[BinRo Access] Property access resolved', {
+                status: nextStatus,
+                propertyCount: fetched.properties.length,
+                inactiveMembershipCount: fetched.inactiveMembershipCount,
+                archivedPropertyCount: fetched.archivedPropertyCount,
+                attempt,
+              });
+            }
+
+            emit({
+              status: nextStatus,
+              userId: targetUserId,
+              properties: fetched.properties,
+              activeProperty,
+              activePropertyId: activeProperty?.id ?? null,
+              hasMultipleProperties: fetched.properties.length > 1,
+              errorMessage: null,
+              errorCategory: null,
+              isRefreshing: false,
+              lastResolvedAt: nowIso(),
+              inactiveMembershipCount: fetched.inactiveMembershipCount,
+              archivedPropertyCount: fetched.archivedPropertyCount,
+            });
+
+            return {
+              ok: true,
+              status: nextStatus,
+              activeProperty,
+              properties: fetched.properties,
+            };
+          } catch (error) {
+            if (isStaleOrCancelled()) {
+              return {
+                ok: false,
+                error: 'Account session changed while checking property access.',
+                category: 'auth',
+              };
+            }
+
+            const mapped = classifyAndMapAccessError(error);
+            const canRetry =
+              attempt < retryDelaysMs.length &&
+              isRetryableAccessError(error, mapped.category);
+
+            if (isDevDiagnosticsEnabled()) {
+              console.warn('[BinRo Access] Property access check error', {
+                ...summarizeAccessErrorForDiagnostics(error),
+                attempt,
+                willRetry: canRetry,
+              });
+            }
+
+            if (canRetry) {
+              const delayMs = retryDelaysMs[attempt] ?? 0;
+              await waitForRetryDelay(delayMs);
+              continue;
+            }
+
+            // Fail closed on any authorization error: clear trusted properties/role immediately.
+            emit({
+              ...createEmptySnapshot('error', targetUserId),
+              errorMessage: mapped.message,
+              errorCategory: mapped.category,
+              lastResolvedAt: state.lastResolvedAt,
+            });
+
+            return {
+              ok: false,
+              error: mapped.message,
+              category: mapped.category,
+            };
+          }
         }
-
-        const preferredId = preferredPropertyByUser.get(targetUserId) ?? null;
-        const activeProperty = selectAuthorizedProperty(
-          fetched.properties,
-          preferredId
-        );
-
-        if (activeProperty) {
-          preferredPropertyByUser.set(targetUserId, activeProperty.id);
-        } else {
-          preferredPropertyByUser.delete(targetUserId);
-        }
-
-        const nextStatus: Exclude<
-          AccessSnapshot['status'],
-          'loading' | 'unauthenticated' | 'error'
-        > = activeProperty ? activeProperty.role : 'no_access';
-
-        emit({
-          status: nextStatus,
-          userId: targetUserId,
-          properties: fetched.properties,
-          activeProperty,
-          activePropertyId: activeProperty?.id ?? null,
-          hasMultipleProperties: fetched.properties.length > 1,
-          errorMessage: null,
-          errorCategory: null,
-          isRefreshing: false,
-          lastResolvedAt: nowIso(),
-          inactiveMembershipCount: fetched.inactiveMembershipCount,
-          archivedPropertyCount: fetched.archivedPropertyCount,
-        });
-
-        return {
-          ok: true,
-          status: nextStatus,
-          activeProperty,
-          properties: fetched.properties,
-        };
-      } catch (error) {
-        if (
-          disposed ||
-          startEpoch !== authEpoch ||
-          startGeneration !== requestGeneration ||
-          lastAuthState.userId !== targetUserId ||
-          !lastAuthState.isAuthenticated
-        ) {
-          return {
-            ok: false,
-            error: 'Account session changed while checking property access.',
-            category: 'auth',
-          };
-        }
-
-        const mapped = classifyAndMapAccessError(error);
-        // Fail closed on any authorization error: clear trusted properties/role immediately.
-        emit({
-          ...createEmptySnapshot('error', targetUserId),
-          errorMessage: mapped.message,
-          errorCategory: mapped.category,
-          lastResolvedAt: state.lastResolvedAt,
-        });
-
-        return {
-          ok: false,
-          error: mapped.message,
-          category: mapped.category,
-        };
       } finally {
         if (inFlightKey === requestKey) {
           inFlightPromise = null;
@@ -305,6 +407,7 @@ export function createAccessController(
       ) {
         authEpoch += 1;
         requestGeneration += 1;
+        clearPendingRetryTimers();
         inFlightPromise = null;
         inFlightKey = null;
         emit(createEmptySnapshot('loading', null));
@@ -324,6 +427,7 @@ export function createAccessController(
       ) {
         authEpoch += 1;
         requestGeneration += 1;
+        clearPendingRetryTimers();
         inFlightPromise = null;
         inFlightKey = null;
         preferredPropertyByUser.clear();
@@ -337,20 +441,21 @@ export function createAccessController(
       !prevAuth.isAuthenticated ||
       prevAuth.isLoading;
 
-    const tokenRefreshedInErrorState =
+    const tokenRefreshedInRecoverableState =
       Boolean(nextAuth.accessToken) &&
       prevAuth.accessToken !== nextAuth.accessToken &&
-      state.status === 'error';
+      (state.status === 'error' || state.status === 'no_access');
 
     if (
       userChanged ||
-      tokenRefreshedInErrorState ||
+      tokenRefreshedInRecoverableState ||
       state.status === 'unauthenticated' ||
       state.status === 'loading'
     ) {
       if (prevAuth.userId !== nextAuth.userId) {
         authEpoch += 1;
         requestGeneration += 1;
+        clearPendingRetryTimers();
         inFlightPromise = null;
         inFlightKey = null;
         // Never carry over another user's selected property preference.
@@ -361,7 +466,7 @@ export function createAccessController(
       }
 
       void resolveForUser(nextAuth.userId, {
-        forceFresh: tokenRefreshedInErrorState,
+        forceFresh: tokenRefreshedInRecoverableState,
       });
     }
   }
@@ -464,6 +569,7 @@ export function createAccessController(
     disposed = true;
     authEpoch += 1;
     requestGeneration += 1;
+    clearPendingRetryTimers();
     inFlightPromise = null;
     inFlightKey = null;
     preferredPropertyByUser.clear();
