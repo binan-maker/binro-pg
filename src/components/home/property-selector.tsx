@@ -1,0 +1,61 @@
+import { ChevronDown } from 'lucide-react-native';
+import { Pressable, StyleSheet, Text } from 'react-native';
+
+import { Colors } from '@/constants/theme';
+
+type PropertySelectorProps = {
+  selectedLabel: string;
+  hasProperties: boolean;
+  onPress: () => void;
+};
+
+export function PropertySelector({
+  selectedLabel,
+  hasProperties,
+  onPress,
+}: PropertySelectorProps) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={{ top: 4, bottom: 8, left: 0, right: 8 }}
+      accessibilityRole="button"
+      accessibilityLabel={`Property: ${selectedLabel}. Tap to change property.`}
+      style={({ pressed }) => [styles.container, pressed && styles.pressed]}>
+      <Text
+        numberOfLines={1}
+        style={[styles.value, !hasProperties && styles.emptyValue]}>
+        {selectedLabel}
+      </Text>
+      <ChevronDown
+        size={15}
+        color={hasProperties ? Colors.light.text : Colors.light.textSecondary}
+        strokeWidth={2.2}
+      />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    gap: 3,
+    paddingTop: 1,
+    paddingBottom: 2,
+  },
+  value: {
+    flexShrink: 1,
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  emptyValue: {
+    color: Colors.light.textSecondary,
+  },
+  pressed: {
+    opacity: 0.68,
+  },
+});

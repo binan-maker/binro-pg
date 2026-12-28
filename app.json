@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "pg",
-    "slug": "pg",
+    "name": "BinRo PG",
+    "slug": "binro-pg",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "pg",
-    "userInterfaceStyle": "automatic",
+    "scheme": "binro-pg",
+    "userInterfaceStyle": "light",
     "ios": {
       "icon": "./assets/expo.icon"
     },
@@ -28,7 +28,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#0F5C63",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
