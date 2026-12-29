@@ -44,7 +44,7 @@ import {
   HomeLoadingState,
 } from '@/components/home/home-state-views';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import type { FinanceTab, PendingDueTenantItem } from '@/types/home';
 import {
@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: Colors.light.primaryMuted,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#D0E3E5',
+    borderBottomColor: Colors.light.primaryBorder,
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
   },
@@ -406,17 +406,14 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two + 4,
   },
   brand: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
     textTransform: 'uppercase',
     color: Colors.light.primary,
   },
   title: {
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    ...Typography.pageTitle,
     color: Colors.light.text,
   },
   propertyPill: {
@@ -430,11 +427,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
-    borderColor: '#C5DCDF',
+    borderColor: Colors.light.primaryBorder,
   },
   propertyPillText: {
     flexShrink: 1,
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
   },
@@ -498,8 +496,8 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   emptyMessage: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
@@ -522,19 +520,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   refundsTitle: {
-    fontSize: 16,
-    fontWeight: '700',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
     textAlign: 'center',
   },
   refundsMessage: {
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 20,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
   mockFooterNote: {
-    fontSize: 11,
+    fontSize: 11.5,
     lineHeight: 16,
     color: Colors.light.textSecondary,
     textAlign: 'center',

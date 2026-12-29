@@ -1,4 +1,4 @@
-import { Building2, Plus, X } from 'lucide-react-native';
+import { Building2, CirclePlus, LayoutGrid, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef } from 'react';
 import {
   Modal,
@@ -12,8 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Colors, Spacing } from '@/constants/theme';
-import { formatPropertySubtitle } from '@/lib/property-form';
+import { Colors } from '@/constants/theme';
 import { ALL_PROPERTIES_ID, type MockProperty } from '@/types/home';
 
 type PropertySelectionSheetProps = {
@@ -27,6 +26,25 @@ type PropertySelectionSheetProps = {
 
 const SHEET_DISMISS_DELAY_MS = 220;
 
+const SHEET_COLORS = {
+  scrim: Colors.light.scrim,
+  background: Colors.light.surface,
+  handle: Colors.light.primaryLight,
+  title: Colors.light.text,
+  closeStroke: Colors.light.text,
+  allIconBg: Colors.light.text,
+  propertyIconBg: Colors.light.primaryMuted,
+  propertyIconStroke: Colors.light.primary,
+  rowText: Colors.light.text,
+  rowTextSelected: Colors.light.primary,
+  radioUnselected: Colors.light.borderStrong,
+  radioSelected: Colors.light.primary,
+  addButtonBg: Colors.light.surface,
+  addButtonBorder: Colors.light.primaryBorder,
+  addButtonText: Colors.light.primary,
+  emptyText: Colors.light.textSecondary,
+} as const;
+
 export function PropertySelectionSheet({
   visible,
   properties,
@@ -37,7 +55,7 @@ export function PropertySelectionSheet({
 }: PropertySelectionSheetProps) {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const sheetMaxHeight = Math.max(360, Math.round(height * 0.54));
+  const sheetMaxHeight = Math.max(320, Math.round(height * 0.72));
 
   const pendingAddPropertyRef = useRef(false);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -98,6 +116,7 @@ export function PropertySelectionSheet({
       visible={visible}
       transparent
       animationType="slide"
+      statusBarTranslucent
       onDismiss={flushPendingAddProperty}
       onRequestClose={handleClose}>
       <View style={styles.backdrop}>
@@ -108,30 +127,34 @@ export function PropertySelectionSheet({
         />
 
         <View
+          accessibilityViewIsModal
           style={[
             styles.sheet,
             {
               maxHeight: sheetMaxHeight,
-              paddingBottom: Math.max(insets.bottom, Spacing.three),
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
             },
           ]}>
           <View style={styles.handle} />
 
           <View style={styles.header}>
-            <Text style={styles.heading}>Select Property</Text>
+            <Text style={styles.heading} accessibilityRole="header">
+              Select property
+            </Text>
             <Pressable
               onPress={handleClose}
               hitSlop={10}
               accessibilityRole="button"
-              accessibilityLabel="Close Select Property sheet"
+              accessibilityLabel="Close Select property sheet"
               style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}>
-              <X size={20} color={Colors.light.textSecondary} strokeWidth={2} />
+              <X size={15} color={SHEET_COLORS.closeStroke} strokeWidth={2.2} />
             </Pressable>
           </View>
 
           {hasProperties ? (
             <ScrollView
               showsVerticalScrollIndicator={false}
+              style={styles.listScroll}
               contentContainerStyle={styles.listContent}>
               <Pressable
                 onPress={() => {
@@ -140,20 +163,15 @@ export function PropertySelectionSheet({
                 }}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: isAllSelected }}
-                style={({ pressed }) => [
-                  styles.optionRow,
-                  isAllSelected && styles.optionRowSelected,
-                  pressed && styles.pressed,
-                ]}>
-                <View style={styles.optionText}>
-                  <Text style={[styles.optionTitle, isAllSelected && styles.optionTitleSelected]}>
-                    All Properties
-                  </Text>
-                  <Text style={styles.optionSubtitle}>
-                    Combined view ({properties.length}{' '}
-                    {properties.length === 1 ? 'property' : 'properties'})
-                  </Text>
+                style={({ pressed }) => [styles.optionRow, pressed && styles.pressed]}>
+                <View style={styles.allIconWrap}>
+                  <LayoutGrid size={18} color={Colors.light.surface} strokeWidth={1.8} />
                 </View>
+                <Text
+                  numberOfLines={1}
+                  style={[styles.optionTitle, isAllSelected && styles.optionTitleSelected]}>
+                  All Properties
+                </Text>
                 <RadioIndicator selected={isAllSelected} />
               </Pressable>
 
@@ -168,19 +186,20 @@ export function PropertySelectionSheet({
                     }}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: selected }}
-                    style={({ pressed }) => [
-                      styles.optionRow,
-                      selected && styles.optionRowSelected,
-                      pressed && styles.pressed,
-                    ]}>
-                    <View style={styles.optionText}>
-                      <Text style={[styles.optionTitle, selected && styles.optionTitleSelected]}>
-                        {property.name}
-                      </Text>
-                      <Text style={styles.optionSubtitle}>
-                        {formatPropertySubtitle(property)}
-                      </Text>
+                    style={({ pressed }) => [styles.optionRow, pressed && styles.pressed]}>
+                    <View style={styles.propertyIconWrap}>
+                      <Building2
+                        size={19}
+                        color={SHEET_COLORS.propertyIconStroke}
+                        strokeWidth={1.5}
+                      />
                     </View>
+                    <Text
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      style={[styles.optionTitle, selected && styles.optionTitleSelected]}>
+                      {property.name}
+                    </Text>
                     <RadioIndicator selected={selected} />
                   </Pressable>
                 );
@@ -189,11 +208,15 @@ export function PropertySelectionSheet({
           ) : (
             <View style={styles.emptyState}>
               <View style={styles.emptyIconWrap}>
-                <Building2 size={26} color={Colors.light.primary} strokeWidth={1.8} />
+                <Building2
+                  size={24}
+                  color={SHEET_COLORS.propertyIconStroke}
+                  strokeWidth={1.6}
+                />
               </View>
               <Text style={styles.emptyTitle}>No properties yet</Text>
               <Text style={styles.emptySubtitle}>
-                Add your first PG or hostel property to view rooms, tenants, and finances.
+                Add your first property to get started.
               </Text>
             </View>
           )}
@@ -202,8 +225,8 @@ export function PropertySelectionSheet({
             onPress={handlePressAddNewProperty}
             accessibilityRole="button"
             accessibilityLabel="Add New Property"
-            style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
-            <Plus size={18} color={Colors.light.surface} strokeWidth={2.2} />
+            style={({ pressed }) => [styles.addButton, pressed && styles.addButtonPressed]}>
+            <CirclePlus size={19} color={SHEET_COLORS.addButtonText} strokeWidth={1.7} />
             <Text style={styles.addButtonText}>Add New Property</Text>
           </Pressable>
         </View>
@@ -223,142 +246,167 @@ function RadioIndicator({ selected }: { selected: boolean }) {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 28, 0.4)',
+    backgroundColor: SHEET_COLORS.scrim,
     justifyContent: 'flex-end',
   },
   sheet: {
     width: '100%',
-    backgroundColor: Colors.light.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingHorizontal: Spacing.four,
-    paddingTop: Spacing.two,
+    backgroundColor: SHEET_COLORS.background,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 20,
+    paddingTop: 14,
   },
   handle: {
     alignSelf: 'center',
-    width: 40,
+    width: 72,
     height: 4,
     borderRadius: 2,
-    backgroundColor: Colors.light.border,
-    marginBottom: Spacing.three,
+    backgroundColor: SHEET_COLORS.handle,
+    marginBottom: 16,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingBottom: Spacing.three,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    gap: 12,
+    paddingBottom: 12,
   },
   heading: {
+    flexShrink: 1,
     fontSize: 18,
-    fontWeight: '700',
-    color: Colors.light.text,
+    lineHeight: 24,
+    fontWeight: '500',
+    color: SHEET_COLORS.title,
   },
   closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.light.backgroundElement,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: SHEET_COLORS.closeStroke,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  listScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   listContent: {
-    paddingVertical: Spacing.three,
-    gap: Spacing.two,
+    paddingTop: 6,
+    paddingBottom: 14,
+    gap: 8,
   },
   optionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 14,
-    borderRadius: 14,
-    backgroundColor: Colors.light.background,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    gap: 14,
+    minHeight: 54,
+    paddingVertical: 8,
+    backgroundColor: 'transparent',
   },
-  optionRowSelected: {
-    backgroundColor: Colors.light.primaryMuted,
-    borderColor: Colors.light.primary,
+  allIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: SHEET_COLORS.allIconBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
-  optionText: {
-    flex: 1,
+  propertyIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: SHEET_COLORS.propertyIconBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
   },
   optionTitle: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: Colors.light.text,
+    flex: 1,
+    minWidth: 0,
+    fontSize: 15.5,
+    lineHeight: 21,
+    fontWeight: '400',
+    color: SHEET_COLORS.rowText,
   },
   optionTitleSelected: {
-    color: Colors.light.primary,
-  },
-  optionSubtitle: {
-    marginTop: 2,
-    fontSize: 12,
-    color: Colors.light.textSecondary,
+    fontWeight: '600',
+    color: SHEET_COLORS.rowTextSelected,
   },
   radioOuter: {
     width: 22,
     height: 22,
     borderRadius: 11,
-    borderWidth: 2,
-    borderColor: '#CBD5E1',
+    borderWidth: 1.5,
+    borderColor: SHEET_COLORS.radioUnselected,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   radioOuterSelected: {
-    borderColor: Colors.light.primary,
+    borderWidth: 1.75,
+    borderColor: SHEET_COLORS.radioSelected,
   },
   radioInner: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: Colors.light.primary,
+    backgroundColor: SHEET_COLORS.radioSelected,
   },
   emptyState: {
     alignItems: 'center',
-    paddingVertical: Spacing.four,
-    paddingHorizontal: Spacing.three,
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+    gap: 6,
   },
   emptyIconWrap: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
-    backgroundColor: Colors.light.primaryMuted,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: SHEET_COLORS.propertyIconBg,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: Spacing.three,
+    marginBottom: 4,
   },
   emptyTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '600',
-    color: Colors.light.text,
-    marginBottom: Spacing.one,
+    color: SHEET_COLORS.rowTextSelected,
   },
   emptySubtitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 19,
-    color: Colors.light.textSecondary,
+    color: SHEET_COLORS.emptyText,
     textAlign: 'center',
   },
   addButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.two,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: Colors.light.primary,
-    marginTop: Spacing.two,
+    gap: 10,
+    width: '100%',
+    minHeight: 52,
+    borderRadius: 12,
+    backgroundColor: SHEET_COLORS.addButtonBg,
+    borderWidth: 1,
+    borderColor: SHEET_COLORS.addButtonBorder,
+    marginTop: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  addButtonPressed: {
+    opacity: 0.78,
   },
   addButtonText: {
     fontSize: 15,
-    fontWeight: '600',
-    color: Colors.light.surface,
+    lineHeight: 20,
+    fontWeight: '500',
+    color: SHEET_COLORS.addButtonText,
   },
   pressed: {
-    opacity: 0.72,
+    opacity: 0.65,
   },
 });

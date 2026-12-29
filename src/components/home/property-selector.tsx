@@ -27,9 +27,9 @@ export function PropertySelector({
         {selectedLabel}
       </Text>
       <ChevronDown
-        size={15}
-        color={hasProperties ? Colors.light.text : Colors.light.textSecondary}
-        strokeWidth={2.2}
+        size={16}
+        color={hasProperties ? Colors.light.textSecondary : Colors.light.textMuted}
+        strokeWidth={2}
       />
     </Pressable>
   );
@@ -41,15 +41,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     maxWidth: '100%',
-    gap: 3,
-    paddingTop: 1,
+    minHeight: 28,
+    gap: 4,
+    paddingTop: 2,
     paddingBottom: 2,
   },
   value: {
     flexShrink: 1,
-    fontSize: 13,
-    lineHeight: 17,
-    fontWeight: '600',
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '500',
     color: Colors.light.text,
   },
   emptyValue: {

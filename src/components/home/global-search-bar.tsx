@@ -29,12 +29,12 @@ export function GlobalSearchBar({
   return (
     <View style={styles.wrapper}>
       <View style={styles.inputContainer}>
-        <Search size={19} color={Colors.light.textSecondary} strokeWidth={2} />
+        <Search size={19} color={Colors.light.textMuted} strokeWidth={1.9} />
         <TextInput
           value={query}
           onChangeText={onChangeQuery}
           placeholder="Search Raghav or room 101..."
-          placeholderTextColor="#94A3B8"
+          placeholderTextColor={Colors.light.textMuted}
           returnKeyType="search"
           autoCorrect={false}
           autoCapitalize="none"
@@ -48,7 +48,7 @@ export function GlobalSearchBar({
             accessibilityRole="button"
             accessibilityLabel="Clear search"
             style={({ pressed }) => [styles.clearButton, pressed && styles.pressed]}>
-            <X size={15} color={Colors.light.textSecondary} strokeWidth={2.2} />
+            <X size={16} color={Colors.light.textSecondary} strokeWidth={2.2} />
           </Pressable>
         ) : null}
       </View>
@@ -90,7 +90,7 @@ export function GlobalSearchBar({
                         {item.subtitle}
                       </Text>
                     </View>
-                    <ChevronRight size={17} color="#94A3B8" strokeWidth={2} />
+                    <ChevronRight size={17} color={Colors.light.textMuted} strokeWidth={2} />
                   </Pressable>
                 );
               })}
@@ -116,24 +116,24 @@ const styles = StyleSheet.create({
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    height: 48,
+    gap: 11,
+    minHeight: 52,
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#C5DCDF',
+    borderColor: Colors.light.primaryBorder,
     paddingHorizontal: Spacing.three,
   },
   input: {
     flex: 1,
-    fontSize: 15,
+    fontSize: 15.5,
     color: Colors.light.text,
-    paddingVertical: 0,
+    paddingVertical: 12,
   },
   clearButton: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     backgroundColor: Colors.light.backgroundElement,
     alignItems: 'center',
     justifyContent: 'center',
@@ -146,9 +146,10 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   resultsHeader: {
-    fontSize: 11,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '600',
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
     color: Colors.light.textSecondary,
     paddingHorizontal: Spacing.three,
@@ -173,9 +174,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.background,
   },
   resultIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     backgroundColor: Colors.light.primaryMuted,
     alignItems: 'center',
     justifyContent: 'center',
@@ -185,12 +186,14 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   resultTitle: {
-    fontSize: 14,
-    fontWeight: '600',
+    fontSize: 14.5,
+    lineHeight: 20,
+    fontWeight: '500',
     color: Colors.light.text,
   },
   resultSubtitle: {
-    fontSize: 12,
+    fontSize: 13,
+    lineHeight: 18,
     color: Colors.light.textSecondary,
   },
   emptyResults: {
@@ -199,13 +202,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   emptyTitle: {
-    fontSize: 14,
+    fontSize: 15,
+    lineHeight: 20,
     fontWeight: '600',
     color: Colors.light.text,
     marginBottom: 4,
   },
   emptySubtitle: {
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 19,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },

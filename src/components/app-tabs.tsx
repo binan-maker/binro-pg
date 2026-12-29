@@ -9,9 +9,10 @@ export default function AppTabs() {
   return (
     <NativeTabs
       backgroundColor={colors.surface}
-      indicatorColor={colors.primaryMuted}
+      disableIndicator
+      indicatorColor="transparent"
+      rippleColor="transparent"
       tintColor={colors.primary}
-      rippleColor={colors.primaryMuted}
       labelVisibilityMode="labeled"
       iconColor={{
         default: colors.textSecondary,

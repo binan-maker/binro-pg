@@ -1,12 +1,28 @@
 import {
   ALL_PROPERTIES_ID,
+  type FinanceFilter,
   type FinanceMetrics,
+  type FinanceSection,
   type FinancialPeriod,
   type HomeDataset,
   type MockFinancialRecord,
   type PendingDueTenantItem,
   type QuickSummaryData,
 } from '@/types/home';
+
+/**
+ * Strictly scopes Finance Overview cards/records to a single selected category
+ * ('due', 'collection', or 'expenses'), or returns all items when filter is 'all'.
+ */
+export function filterFinanceCardsByCategory<T extends { section: FinanceSection }>(
+  items: readonly T[],
+  filter: FinanceFilter
+): T[] {
+  if (filter === 'all') {
+    return [...items];
+  }
+  return items.filter((item) => item.section === filter);
+}
 
 export function formatINR(amount: number): string {
   const safeAmount = Number.isFinite(amount) ? Math.round(amount) : 0;

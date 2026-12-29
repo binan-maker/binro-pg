@@ -1,6 +1,7 @@
 import {
   DefaultTheme,
   Slot,
+  Stack,
   ThemeProvider,
   usePathname,
   useRouter,
@@ -12,7 +13,6 @@ import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
 import { LoginScreen } from '@/components/auth/login-screen';
 import { OnboardingScreen } from '@/components/auth/onboarding-screen';
 import { ProfileErrorScreen } from '@/components/auth/profile-error-screen';
@@ -23,6 +23,10 @@ import { PropertyProvider } from '@/context/property-context';
 import { ONBOARDING_ROUTE_PATH, resolveAppGateState } from '@/lib/onboarding';
 
 SplashScreen.preventAutoHideAsync();
+
+export const unstable_settings = {
+  anchor: '(tabs)',
+};
 
 const binroLightTheme: Theme = {
   ...DefaultTheme,
@@ -83,7 +87,17 @@ function RootNavigator() {
 
   return (
     <>
-      <AppTabs />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: Colors.light.background },
+        }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="finance" />
+        <Stack.Screen name="tenants" />
+        <Stack.Screen name="property" />
+        <Stack.Screen name="settings" />
+      </Stack>
       <AddPropertyModalHost />
     </>
   );

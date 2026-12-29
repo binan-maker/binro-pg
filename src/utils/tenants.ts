@@ -97,3 +97,45 @@ export function buildTenantStatusSections(
 
   return { movedOut, readyToMoveOut };
 }
+
+function normalizeSearchText(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Case-insensitive partial matcher against a tenant's name, room number,
+ * and normalized "Room <number>" label. Empty/whitespace queries match all items.
+ */
+export function matchesTenantSearch(
+  candidate: { name: string; roomNumber: string },
+  query: string
+): boolean {
+  const normalized = normalizeSearchText(query);
+  if (!normalized) {
+    return true;
+  }
+
+  const name = normalizeSearchText(candidate.name);
+  const roomNumber = normalizeSearchText(candidate.roomNumber);
+  const roomLabel = `room ${roomNumber}`;
+
+  return (
+    name.includes(normalized) ||
+    roomNumber.includes(normalized) ||
+    roomLabel.includes(normalized)
+  );
+}
+
+/**
+ * Filters an already property-scoped list of tenant items by name or room search query.
+ */
+export function filterTenantsBySearch<T extends { name: string; roomNumber: string }>(
+  items: readonly T[],
+  query: string
+): T[] {
+  if (!normalizeSearchText(query)) {
+    return [...items];
+  }
+  return items.filter((item) => matchesTenantSearch(item, query));
+}
+

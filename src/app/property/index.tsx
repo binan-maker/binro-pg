@@ -1,15 +1,16 @@
 import { useRouter } from 'expo-router';
-import { Building2, ChevronDown, Plus } from 'lucide-react-native';
+import { Building2, ChevronDown, CirclePlus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FinanceSearchBar } from '@/components/finance/finance-search-bar';
 import {
@@ -18,21 +19,26 @@ import {
 } from '@/components/home/action-notice-modal';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
 import {
+  PropertyEmptyRoomsState,
   PropertyErrorState,
   PropertyLoadingState,
 } from '@/components/property/property-state-views';
 import { RoomList } from '@/components/property/room-list';
 import { RoomTabs } from '@/components/property/room-tabs';
 import { RoomsSummaryRow } from '@/components/property/rooms-summary-row';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
+import { MOCK_ROOMS } from '@/data/mock-home-data';
+import { buildRoomShareMessage } from '@/lib/room-form';
 import type { RoomListItem, RoomTab } from '@/types/property';
 import { buildFilteredRooms, computeRoomsSummary } from '@/utils/rooms';
 
+const MOCK_ROOM_IDS = new Set(MOCK_ROOMS.map((room) => room.id));
+
 export default function PropertyScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const {
-    isDemoMode,
     properties,
     rooms,
     selectedPropertyId,
@@ -42,6 +48,7 @@ export default function PropertyScreen() {
   } = usePropertySelection();
 
   const [activeTab, setActiveTab] = useState<RoomTab>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [propertySheetVisible, setPropertySheetVisible] = useState(false);
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isLoading] = useState(false);
@@ -49,7 +56,9 @@ export default function PropertyScreen() {
 
   const scopedAllRooms = useMemo(() => {
     const propertyIds = new Set(properties.map((p) => p.id));
-    return rooms.filter((room) => propertyIds.has(room.propertyId));
+    return rooms.filter(
+      (room) => propertyIds.has(room.propertyId) && !MOCK_ROOM_IDS.has(room.id)
+    );
   }, [properties, rooms]);
 
   const summary = useMemo(
@@ -58,83 +67,94 @@ export default function PropertyScreen() {
   );
 
   const filteredRooms = useMemo(
-    () => buildFilteredRooms(scopedAllRooms, properties, selectedPropertyId, activeTab),
-    [scopedAllRooms, properties, selectedPropertyId, activeTab]
+    () =>
+      buildFilteredRooms(
+        scopedAllRooms,
+        properties,
+        selectedPropertyId,
+        activeTab,
+        searchQuery
+      ),
+    [scopedAllRooms, properties, selectedPropertyId, activeTab, searchQuery]
   );
 
-  const handlePressSearch = () => {
-    setNotice({
-      title: 'Search — Specification Pending',
-      message:
-        'Room search fields and filtering criteria have not yet been finalized in PLAN.md.',
-      note: 'No search criteria have been invented or enabled yet.',
-    });
-  };
-
   const handlePressRoom = (room: RoomListItem) => {
-    const statusLabel =
-      room.status === 'vacant'
-        ? 'Vacant'
-        : room.status === 'full'
-          ? 'Full'
-          : 'Occupied';
-    setNotice({
-      title: `Room ${room.roomNumber}`,
-      message: `${room.floor} · ${room.propertyName}\nOccupancy: ${room.occupiedBeds} / ${room.totalBeds} ${room.totalBeds === 1 ? 'bed' : 'beds'} · Status: ${statusLabel}`,
-      note: 'The Room Details screen has not been specified yet.',
+    router.push({
+      pathname: '/property/[roomId]',
+      params: { roomId: room.id },
     });
   };
 
-  const handleAddNewProperty = () => {
-    openAddPropertyModal();
+  const handleShareRoom = async (room: RoomListItem) => {
+    const message = buildRoomShareMessage({
+      roomNumber: room.roomNumber,
+      propertyName: room.propertyName,
+      totalBeds: room.totalBeds,
+      occupiedBeds: room.occupiedBeds,
+      rentPerBed: room.rentPerBed,
+      floor: room.floor,
+    });
+
+    try {
+      await Share.share({
+        title: `Room ${room.roomNumber} · ${room.propertyName}`,
+        message,
+      });
+    } catch {
+      setNotice({
+        title: 'Unable to Share',
+        message: 'Sharing is not available on this device right now.',
+      });
+    }
   };
 
   const hasProperties = properties.length > 0;
+  const hasRoomsForSelection = summary.totalRoomsCount > 0;
+  const fabBottomOffset = Math.max(Spacing.three, insets.bottom > 0 ? Spacing.two : Spacing.three);
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <View style={styles.container}>
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: 92 + fabBottomOffset },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
           <View style={styles.inner}>
+            {/* Header */}
             <View style={styles.topHeader}>
-              <View>
-                <Text style={styles.brand}>BinRo PG</Text>
-                <Text style={styles.title}>Property</Text>
-              </View>
+              <Text style={styles.title}>Property</Text>
 
               <Pressable
                 onPress={() => setPropertySheetVisible(true)}
+                hitSlop={{ top: 6, bottom: 6, left: 8, right: 4 }}
                 accessibilityRole="button"
                 accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
                 style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
-                <Building2 size={15} color={Colors.light.primary} strokeWidth={2} />
-                <Text style={styles.propertyPillText} numberOfLines={1}>
+                <Text
+                  style={[
+                    styles.propertyPillText,
+                    !hasProperties && styles.propertyPillTextEmpty,
+                  ]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail">
                   {selectedPropertyLabel}
                 </Text>
-                <ChevronDown size={15} color={Colors.light.textSecondary} strokeWidth={2.2} />
+                <ChevronDown
+                  size={15}
+                  color={Colors.light.textSecondary}
+                  strokeWidth={2.2}
+                />
               </Pressable>
             </View>
 
-            <Pressable
-              onPress={handlePressSearch}
-              accessibilityRole="button"
-              accessibilityLabel="Search rooms — specification pending"
-              style={({ pressed }) => [pressed && styles.pressed]}>
-              <View pointerEvents="none">
-                <FinanceSearchBar
-                  value=""
-                  onChangeText={() => {}}
-                  placeholder="Search rooms (coming soon)..."
-                  accessibilityLabel="Search rooms input placeholder"
-                />
-              </View>
-            </Pressable>
-
-            <RoomTabs activeTab={activeTab} onChangeTab={setActiveTab} />
+            {/* Category Navigation */}
+            {hasProperties && hasRoomsForSelection ? (
+              <RoomTabs activeTab={activeTab} onChangeTab={setActiveTab} />
+            ) : null}
 
             {isLoading ? (
               <PropertyLoadingState />
@@ -153,24 +173,29 @@ export default function PropertyScreen() {
                   Add a property first to view rooms, occupancy summaries, and availability.
                 </Text>
               </View>
+            ) : !hasRoomsForSelection ? (
+              <PropertyEmptyRoomsState />
             ) : (
               <View style={styles.contentBody}>
+                <FinanceSearchBar
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder='Search "Room 101"'
+                  accessibilityLabel="Search rooms by name or number"
+                />
+
                 <RoomsSummaryRow summary={summary} />
 
                 <RoomList
                   items={filteredRooms}
                   activeTab={activeTab}
                   selectedPropertyLabel={selectedPropertyLabel}
+                  searchQuery={searchQuery}
                   onPressRoom={handlePressRoom}
+                  onShareRoom={handleShareRoom}
                 />
               </View>
             )}
-
-            {isDemoMode ? (
-              <Text style={styles.mockFooterNote}>
-                Mock data preview · Sample rooms shown for UI testing only.
-              </Text>
-            ) : null}
           </View>
         </ScrollView>
 
@@ -178,8 +203,12 @@ export default function PropertyScreen() {
           onPress={() => router.push('/property/add-room')}
           accessibilityRole="button"
           accessibilityLabel="Add Room"
-          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}>
-          <Plus size={20} color={Colors.light.surface} strokeWidth={2.4} />
+          style={({ pressed }) => [
+            styles.fab,
+            { bottom: fabBottomOffset },
+            pressed && styles.fabPressed,
+          ]}>
+          <CirclePlus size={20} color={Colors.light.surface} strokeWidth={2.1} />
           <Text style={styles.fabLabel}>Add Room</Text>
         </Pressable>
       </View>
@@ -190,7 +219,7 @@ export default function PropertyScreen() {
         selectedPropertyId={selectedPropertyId}
         onClose={() => setPropertySheetVisible(false)}
         onSelect={selectProperty}
-        onAddNewProperty={handleAddNewProperty}
+        onAddNewProperty={openAddPropertyModal}
       />
 
       <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
@@ -211,14 +240,15 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
+    flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
-    paddingBottom: 96,
   },
   inner: {
+    flexGrow: 1,
     width: '100%',
     maxWidth: MaxContentWidth,
-    gap: Spacing.three,
+    gap: 14,
   },
   topHeader: {
     flexDirection: 'row',
@@ -227,46 +257,44 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingTop: Spacing.three,
   },
-  brand: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
-    color: Colors.light.primary,
-  },
   title: {
-    fontSize: 26,
-    lineHeight: 32,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    flexShrink: 0,
+    ...Typography.pageTitle,
     color: Colors.light.text,
   },
   propertyPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '62%',
     gap: 6,
-    maxWidth: '58%',
     minHeight: 38,
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     paddingVertical: 7,
-    borderRadius: 12,
+    borderRadius: 19,
     backgroundColor: Colors.light.surface,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: Colors.light.border,
   },
   propertyPillText: {
     flexShrink: 1,
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
   },
+  propertyPillTextEmpty: {
+    color: Colors.light.textSecondary,
+  },
   contentBody: {
-    gap: Spacing.three,
+    gap: 14,
   },
   emptyCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: Colors.light.border,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.five,
@@ -287,25 +315,18 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   emptyMessage: {
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 19,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
-  mockFooterNote: {
-    fontSize: 11,
-    lineHeight: 16,
-    color: Colors.light.textSecondary,
-    textAlign: 'center',
-    paddingTop: Spacing.one,
-  },
   fab: {
     position: 'absolute',
     right: Spacing.three,
-    bottom: Spacing.three,
-    height: 52,
+    minHeight: 50,
     paddingHorizontal: 18,
-    borderRadius: 26,
+    paddingVertical: 12,
+    borderRadius: 25,
     backgroundColor: Colors.light.primary,
     flexDirection: 'row',
     alignItems: 'center',
@@ -313,16 +334,16 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     ...Platform.select({
       ios: {
-        shadowColor: '#0F172A',
+        shadowColor: Colors.light.shadow,
         shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.2,
+        shadowOpacity: 0.18,
         shadowRadius: 12,
       },
       android: {
         elevation: 6,
       },
       web: {
-        boxShadow: '0 6px 16px rgba(15, 23, 42, 0.2)',
+        boxShadow: '0 6px 16px rgba(15, 23, 42, 0.18)',
       },
     }),
   },
@@ -335,6 +356,6 @@ const styles = StyleSheet.create({
     color: Colors.light.surface,
   },
   pressed: {
-    opacity: 0.74,
+    opacity: 0.72,
   },
 });

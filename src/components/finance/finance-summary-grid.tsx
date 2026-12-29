@@ -1,7 +1,7 @@
 import type { LucideIcon } from 'lucide-react-native';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 
 export type FinanceSummaryCardItem = {
   id: string;
@@ -37,7 +37,8 @@ export function FinanceSummaryGrid({ items }: FinanceSummaryGridProps) {
               <Text
                 style={[styles.value, { color: colors.accent }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit>
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}>
                 {item.value}
               </Text>
               {item.helper ? (
@@ -58,7 +59,7 @@ function getToneColors(tone: FinanceSummaryCardItem['tone']) {
     return { accent: Colors.light.due, muted: Colors.light.dueMuted };
   }
   if (tone === 'expense') {
-    return { accent: Colors.light.expense, muted: Colors.light.expenseMuted };
+    return { accent: Colors.light.expenseText, muted: Colors.light.expenseMuted };
   }
   if (tone === 'neutral') {
     return { accent: Colors.light.textSecondary, muted: Colors.light.backgroundElement };
@@ -110,14 +111,11 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   value: {
-    fontSize: 20,
-    lineHeight: 26,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    ...Typography.metricValue,
   },
   helper: {
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 12,
+    lineHeight: 16,
     color: Colors.light.textSecondary,
   },
 });

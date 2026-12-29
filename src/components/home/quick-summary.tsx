@@ -29,7 +29,6 @@ export function QuickSummary({
       value: String(summary.tenantsCount),
       icon: Users,
       tint: Colors.light.primary,
-      bg: Colors.light.primaryMuted,
       valueColor: Colors.light.text,
       isWarning: false,
       onPress: onPressTenants,
@@ -41,7 +40,6 @@ export function QuickSummary({
       value: String(summary.bedsCount),
       icon: BedDouble,
       tint: Colors.light.primary,
-      bg: Colors.light.primaryMuted,
       valueColor: Colors.light.text,
       isWarning: false,
       onPress: onPressBeds,
@@ -53,7 +51,6 @@ export function QuickSummary({
       value: String(summary.staffCount),
       icon: UserRoundCog,
       tint: Colors.light.primary,
-      bg: Colors.light.primaryMuted,
       valueColor: Colors.light.text,
       isWarning: false,
       onPress: onPressStaff,
@@ -65,7 +62,6 @@ export function QuickSummary({
       value: String(summary.duesCount),
       icon: CircleAlert,
       tint: Colors.light.due,
-      bg: Colors.light.dueMuted,
       valueColor: Colors.light.due,
       isWarning: true,
       onPress: onPressDues,
@@ -89,37 +85,29 @@ export function QuickSummary({
                 item.isWarning && styles.cardWarning,
                 pressed && styles.cardPressed,
               ]}>
-              <View
-                style={[
-                  styles.iconWrap,
-                  isCompact && styles.iconWrapCompact,
-                  { backgroundColor: item.bg },
-                ]}>
-                <IconComponent
-                  size={isCompact ? 21 : 23}
-                  color={item.tint}
-                  strokeWidth={2}
-                />
-              </View>
+              <IconComponent
+                size={isCompact ? 16 : 18}
+                color={item.tint}
+                strokeWidth={1.75}
+              />
               <Text
                 style={[styles.value, { color: item.valueColor }]}
                 numberOfLines={1}
-                adjustsFontSizeToFit>
+                adjustsFontSizeToFit
+                minimumFontScale={0.78}>
                 {item.value}
               </Text>
               <Text
                 style={styles.label}
                 numberOfLines={1}
-                adjustsFontSizeToFit>
+                adjustsFontSizeToFit
+                minimumFontScale={0.82}>
                 {item.label}
               </Text>
             </Pressable>
           );
         })}
       </View>
-      <Text style={styles.caption}>
-        Demo data · Dues shown as pending count (final definition pending confirmation).
-      </Text>
     </View>
   );
 }
@@ -133,61 +121,43 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   rowCompact: {
-    gap: 8,
+    gap: 6,
   },
   rowRegular: {
-    gap: 10,
+    gap: 8,
   },
   card: {
     flex: 1,
     minWidth: 0,
     backgroundColor: Colors.light.surface,
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
-    paddingVertical: 14,
-    paddingHorizontal: 6,
+    paddingVertical: 11,
+    paddingHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 5,
   },
   cardWarning: {
-    borderColor: '#F3D28B',
+    borderColor: Colors.light.dueBorder,
   },
   cardPressed: {
     opacity: 0.76,
     transform: [{ scale: 0.98 }],
   },
-  iconWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 1,
-  },
-  iconWrapCompact: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-  },
   value: {
-    fontSize: 20,
-    lineHeight: 24,
-    fontWeight: '700',
+    fontSize: 19,
+    lineHeight: 23,
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
   },
   label: {
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '600',
+    fontSize: 13,
+    lineHeight: 17.5,
+    fontWeight: '500',
     color: Colors.light.textSecondary,
     textAlign: 'center',
-  },
-  caption: {
-    fontSize: 11,
-    lineHeight: 15,
-    color: Colors.light.textSecondary,
   },
 });

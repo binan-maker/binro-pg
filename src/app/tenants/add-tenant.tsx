@@ -1,47 +1,1487 @@
-import { useRouter } from 'expo-router';
-import { ArrowLeft, UserPlus } from 'lucide-react-native';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Calendar,
+  Check,
+  ChevronDown,
+  IndianRupee,
+  Plus,
+  Trash2,
+} from 'lucide-react-native';
+import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { FinanceFormScreenHeader } from '@/components/finance/finance-form-screen-header';
+import {
+  ActionNoticeModal,
+  type ActionNotice,
+} from '@/components/home/action-notice-modal';
+import {
+  BillingCycleSheet,
+  ConfirmDeleteDueModal,
+  CustomDurationModal,
+  TenantCitySheet,
+  TenantDatePickerModal,
+  TenantDurationSheet,
+  TenantOptionSheet,
+  TenantPropertySelectionSheet,
+  TenantRoomSelectionSheet,
+  TenantStateSheet,
+} from '@/components/tenants/tenant-picker-sheets';
+import {
+  KeyboardAwareForm,
+  KeyboardAwareScrollView,
+} from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { usePropertySelection } from '@/context/property-context';
+import { MOCK_ROOMS, MOCK_TENANTS } from '@/data/mock-home-data';
+import { getIndianStateByCode } from '@/lib/locations';
+import { formatPaiseAsRupeesString } from '@/lib/room-form';
+import {
+  AGREEMENT_PERIOD_PRESETS,
+  DEFAULT_PHONE_COUNTRY_CODE,
+  EXTRA_DUE_CATEGORY_OPTIONS,
+  LOCK_IN_PERIOD_PRESETS,
+  MAX_AREA_LENGTH,
+  MAX_CUSTOM_PROFESSION_LENGTH,
+  MAX_DUE_CUSTOM_NAME_LENGTH,
+  MAX_DUE_DESCRIPTION_LENGTH,
+  MAX_EXTRA_DUES_COUNT,
+  MAX_PERMANENT_ADDRESS_LENGTH,
+  MAX_TENANT_NAME_LENGTH,
+  NOTICE_PERIOD_PRESETS,
+  PHONE_DIGIT_LENGTH,
+  PINCODE_DIGIT_LENGTH,
+  TENANT_GENDER_OPTIONS,
+  TENANT_PROFESSION_OPTIONS,
+  TENANT_RENTAL_TYPE_OPTIONS,
+  TENANT_STEPS,
+  createEmptyTenantForm,
+  filterMoneyInput,
+  formatBillingCycleLabel,
+  getAvailableRoomsForProperty,
+  getBillingCyclePreview,
+  getExtraDueDisplayLabel,
+  getRoomAvailableBeds,
+  hasExtraDueContent,
+  sanitizeDigits,
+  validateTenantStep1,
+  validateTenantStep2,
+  validateTenantStep3,
+  type SelectableRoomOption,
+  type TenantFormErrors,
+  type TenantFormField,
+  type TenantFormStep,
+} from '@/lib/tenant-form';
+import type {
+  AddTenantInput,
+  TenantDuration,
+  TenantExtraDueCategory,
+  TenantExtraDueInput,
+  TenantGender,
+  TenantProfessionOption,
+  TenantRentalType,
+} from '@/types/home';
+import { formatShortDate } from '@/utils/finance';
+
+const MOCK_ROOM_IDS = new Set(MOCK_ROOMS.map((room) => room.id));
+const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
+
+type DurationTarget = 'lockIn' | 'notice' | 'agreement' | null;
+
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return (
+    <View style={styles.errorRow} accessibilityRole="alert">
+      <AlertCircle size={13.5} color={Colors.light.expense} strokeWidth={2.2} />
+      <Text style={styles.errorText}>{message}</Text>
+    </View>
+  );
+}
+
+function SelectBox({
+  value,
+  placeholder,
+  error,
+  disabled = false,
+  onPress,
+  trailingIcon,
+  accessibilityLabel,
+}: {
+  value: string;
+  placeholder: string;
+  error?: string;
+  disabled?: boolean;
+  onPress: () => void;
+  trailingIcon?: React.ReactNode;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? placeholder}
+      accessibilityState={{ disabled }}
+      style={({ pressed }) => [
+        styles.selectBox,
+        disabled && styles.selectBoxDisabled,
+        Boolean(error) && styles.inputError,
+        pressed && !disabled && styles.pressed,
+      ]}>
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        style={[
+          styles.selectText,
+          !value && styles.selectPlaceholder,
+          disabled && styles.selectTextDisabled,
+        ]}>
+        {value || placeholder}
+      </Text>
+      {trailingIcon ?? (
+        <ChevronDown
+          size={18}
+          color={disabled ? Colors.light.textDisabled : Colors.light.textMuted}
+          strokeWidth={2}
+        />
+      )}
+    </Pressable>
+  );
+}
 
 export default function AddTenantScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const params = useLocalSearchParams<{ propertyId?: string; roomId?: string }>();
+
+  const {
+    isDemoMode,
+    properties,
+    rooms,
+    tenants,
+    movedOutTenants,
+    openAddPropertyModal,
+    addTenant,
+  } = usePropertySelection();
+
+  const excludedTenantIds = useMemo(
+    () => (isDemoMode ? undefined : MOCK_TENANT_IDS),
+    [isDemoMode]
+  );
+
+  // Exclude mock rooms in production mode so users only assign real rooms.
+  const usableRooms = useMemo(() => {
+    const propertyIds = new Set(properties.map((p) => p.id));
+    return rooms.filter(
+      (room) =>
+        propertyIds.has(room.propertyId) &&
+        (isDemoMode || !MOCK_ROOM_IDS.has(room.id))
+    );
+  }, [isDemoMode, properties, rooms]);
+
+  // Compute safe initial preselection from route params (e.g. from Room Details).
+  const initialDefaults = useMemo(() => {
+    const paramPropertyId = typeof params.propertyId === 'string' ? params.propertyId : '';
+    const paramRoomId = typeof params.roomId === 'string' ? params.roomId : '';
+
+    const matchedRoom = paramRoomId
+      ? usableRooms.find((room) => room.id === paramRoomId) ?? null
+      : null;
+
+    if (matchedRoom) {
+      const freeBeds = getRoomAvailableBeds({
+        room: matchedRoom,
+        allRooms: usableRooms,
+        tenants,
+        movedOutTenants,
+        excludedTenantIds,
+      });
+      const rentPrefill =
+        matchedRoom.rentPerBedPaise !== undefined && matchedRoom.rentPerBedPaise > 0
+          ? formatPaiseAsRupeesString(matchedRoom.rentPerBedPaise)
+          : matchedRoom.rentPerBed !== undefined && matchedRoom.rentPerBed > 0
+            ? String(matchedRoom.rentPerBed)
+            : '';
+      return {
+        propertyId: matchedRoom.propertyId,
+        roomId: freeBeds > 0 ? matchedRoom.id : '',
+        rentAmount: rentPrefill,
+      };
+    }
+
+    if (paramPropertyId && properties.some((p) => p.id === paramPropertyId)) {
+      return { propertyId: paramPropertyId, roomId: '', rentAmount: '' };
+    }
+
+    return { propertyId: '', roomId: '', rentAmount: '' };
+    // Intentionally evaluated once on screen mount to keep user edits intact.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [step, setStep] = useState<TenantFormStep>(1);
+  const [form, setForm] = useState<AddTenantInput>(() =>
+    createEmptyTenantForm(initialDefaults)
+  );
+  const [errors, setErrors] = useState<TenantFormErrors>({});
+  const [notice, setNotice] = useState<ActionNotice | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const savingRef = useRef(false);
+  const dueRowCounterRef = useRef(0);
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  // Sheet / modal states
+  const [genderSheetOpen, setGenderSheetOpen] = useState(false);
+  const [professionSheetOpen, setProfessionSheetOpen] = useState(false);
+  const [stateSheetOpen, setStateSheetOpen] = useState(false);
+  const [citySheetOpen, setCitySheetOpen] = useState(false);
+  const [propertySheetOpen, setPropertySheetOpen] = useState(false);
+  const [roomSheetOpen, setRoomSheetOpen] = useState(false);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [rentalTypeSheetOpen, setRentalTypeSheetOpen] = useState(false);
+  const [billingCycleSheetOpen, setBillingCycleSheetOpen] = useState(false);
+  const [durationSheetTarget, setDurationSheetTarget] = useState<DurationTarget>(null);
+  const [customDurationTarget, setCustomDurationTarget] = useState<DurationTarget>(null);
+  const [activeDueCategoryId, setActiveDueCategoryId] = useState<string | null>(null);
+  const [deleteConfirmDue, setDeleteConfirmDue] = useState<TenantExtraDueInput | null>(null);
+
+  const stackTwoColumn = windowWidth < 350;
+
+  const selectedState = useMemo(
+    () => (form.stateCode ? getIndianStateByCode(form.stateCode) : null),
+    [form.stateCode]
+  );
+
+  const selectedProperty = useMemo(
+    () => properties.find((item) => item.id === form.propertyId) ?? null,
+    [properties, form.propertyId]
+  );
+
+  const availableRoomOptions = useMemo<SelectableRoomOption[]>(
+    () =>
+      getAvailableRoomsForProperty({
+        propertyId: form.propertyId,
+        rooms: usableRooms,
+        tenants,
+        movedOutTenants,
+        excludedTenantIds,
+      }),
+    [excludedTenantIds, form.propertyId, movedOutTenants, tenants, usableRooms]
+  );
+
+  const selectedRoom = useMemo(
+    () => usableRooms.find((item) => item.id === form.roomId && item.propertyId === form.propertyId) ?? null,
+    [form.propertyId, form.roomId, usableRooms]
+  );
+
+  const selectedRoomOption = useMemo(
+    () => availableRoomOptions.find((item) => item.room.id === form.roomId) ?? null,
+    [availableRoomOptions, form.roomId]
+  );
+
+  const billingCycleLabel = formatBillingCycleLabel(
+    form.rentBillingCycleType,
+    form.rentBillingCycleDay
+  );
+  const billingCyclePreview = getBillingCyclePreview(
+    form.rentBillingCycleType,
+    form.rentBillingCycleDay,
+    form.joiningDate
+  );
+
+  const clearFieldError = useCallback((field: TenantFormField) => {
+    setErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  }, []);
+
+  const clearDueItemError = useCallback((id: string, key: 'category' | 'customName' | 'amount' | 'description') => {
+    setErrors((prev) => {
+      const existing = prev.extraDueItems?.[id];
+      if (!existing?.[key]) return prev;
+      const nextItem = { ...existing };
+      delete nextItem[key];
+      const nextItems = { ...(prev.extraDueItems ?? {}) };
+      if (Object.keys(nextItem).length === 0) {
+        delete nextItems[id];
+      } else {
+        nextItems[id] = nextItem;
+      }
+      const next: TenantFormErrors = { ...prev, extraDueItems: nextItems };
+      if (Object.keys(nextItems).length === 0) {
+        delete next.extraDues;
+      }
+      return next;
+    });
+  }, []);
+
+  const scrollToTop = useCallback(() => {
+    scrollViewRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
+
+  const handleSelectProperty = useCallback(
+    (nextPropertyId: string) => {
+      setForm((prev) => {
+        if (prev.propertyId === nextPropertyId) return prev;
+        return {
+          ...prev,
+          propertyId: nextPropertyId,
+          roomId: '',
+        };
+      });
+      clearFieldError('propertyId');
+      clearFieldError('roomId');
+    },
+    [clearFieldError]
+  );
+
+  const handleSelectRoom = useCallback(
+    (option: SelectableRoomOption) => {
+      setForm((prev) => {
+        const nextRent =
+          !prev.rentAmount.trim() && option.room.rentPerBedPaise && option.room.rentPerBedPaise > 0
+            ? formatPaiseAsRupeesString(option.room.rentPerBedPaise)
+            : prev.rentAmount;
+        return {
+          ...prev,
+          roomId: option.room.id,
+          rentAmount: nextRent,
+        };
+      });
+      clearFieldError('roomId');
+      if (option.room.rentPerBedPaise && option.room.rentPerBedPaise > 0) {
+        clearFieldError('rentAmount');
+      }
+    },
+    [clearFieldError]
+  );
+
+  const handleAddExtraDue = useCallback(() => {
+    setForm((prev) => {
+      if (prev.extraDues.length >= MAX_EXTRA_DUES_COUNT) {
+        return prev;
+      }
+      dueRowCounterRef.current += 1;
+      const newDue: TenantExtraDueInput = {
+        id: `extra-due-${Date.now()}-${dueRowCounterRef.current}`,
+        category: '',
+        customName: '',
+        amount: '',
+        description: '',
+      };
+      return { ...prev, extraDues: [...prev.extraDues, newDue] };
+    });
+    clearFieldError('extraDues');
+  }, [clearFieldError]);
+
+  const removeExtraDueById = useCallback((id: string) => {
+    setForm((prev) => ({
+      ...prev,
+      extraDues: prev.extraDues.filter((item) => item.id !== id),
+    }));
+    setErrors((prev) => {
+      if (!prev.extraDueItems?.[id]) return prev;
+      const nextItems = { ...prev.extraDueItems };
+      delete nextItems[id];
+      const next: TenantFormErrors = { ...prev, extraDueItems: nextItems };
+      if (Object.keys(nextItems).length === 0) {
+        delete next.extraDues;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRequestRemoveDue = useCallback(
+    (item: TenantExtraDueInput) => {
+      if (hasExtraDueContent(item)) {
+        setDeleteConfirmDue(item);
+        return;
+      }
+      removeExtraDueById(item.id);
+    },
+    [removeExtraDueById]
+  );
+
+  const updateExtraDue = useCallback(
+    (id: string, patch: Partial<TenantExtraDueInput>) => {
+      setForm((prev) => ({
+        ...prev,
+        extraDues: prev.extraDues.map((item) =>
+          item.id === id ? { ...item, ...patch } : item
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleNext = () => {
+    if (step === 1) {
+      const check = validateTenantStep1(form);
+      if (!check.valid) {
+        setErrors(check.errors);
+        return;
+      }
+      setErrors({});
+      setStep(2);
+      scrollToTop();
+      return;
+    }
+
+    if (step === 2) {
+      const check = validateTenantStep2(form, {
+        properties,
+        rooms: usableRooms,
+        tenants,
+        movedOutTenants,
+        excludedTenantIds,
+      });
+      if (!check.valid) {
+        setErrors(check.errors);
+        return;
+      }
+      setErrors({});
+      setStep(3);
+      scrollToTop();
+    }
+  };
+
+  const handleBack = () => {
+    if (step === 1) {
+      router.back();
+      return;
+    }
+    setStep((prev) => (prev === 3 ? 2 : 1));
+    scrollToTop();
+  };
+
+  const handleSubmit = () => {
+    if (savingRef.current) return;
+
+    const s3Check = validateTenantStep3(form);
+    if (!s3Check.valid) {
+      setErrors(s3Check.errors);
+      return;
+    }
+
+    savingRef.current = true;
+    setIsSubmitting(true);
+
+    const result = addTenant(form);
+    if (!result.ok) {
+      savingRef.current = false;
+      setIsSubmitting(false);
+      if (result.errors) {
+        setErrors(result.errors);
+      }
+      if (result.firstInvalidStep && result.firstInvalidStep !== step) {
+        setStep(result.firstInvalidStep);
+        scrollToTop();
+      } else {
+        setNotice({
+          title: 'Cannot Add Tenant',
+          message: result.message,
+        });
+      }
+      return;
+    }
+
+    savingRef.current = false;
+    setIsSubmitting(false);
+    router.back();
+  };
+
+  const activeDurationValue: TenantDuration | null =
+    durationSheetTarget === 'lockIn'
+      ? form.lockInPeriod
+      : durationSheetTarget === 'notice'
+        ? form.noticePeriod
+        : durationSheetTarget === 'agreement'
+          ? form.agreementPeriod
+          : null;
+
+  const activeDurationPresets =
+    durationSheetTarget === 'lockIn'
+      ? LOCK_IN_PERIOD_PRESETS
+      : durationSheetTarget === 'notice'
+        ? NOTICE_PERIOD_PRESETS
+        : AGREEMENT_PERIOD_PRESETS;
+
+  const activeDurationTitle =
+    durationSheetTarget === 'lockIn'
+      ? 'Lock-in Period'
+      : durationSheetTarget === 'notice'
+        ? 'Notice Period'
+        : 'Agreement Period';
+
+  const applyDuration = (target: DurationTarget, duration: TenantDuration | null) => {
+    if (target === 'lockIn') {
+      setForm((prev) => ({ ...prev, lockInPeriod: duration }));
+      clearFieldError('lockInPeriod');
+    } else if (target === 'notice') {
+      setForm((prev) => ({ ...prev, noticePeriod: duration }));
+      clearFieldError('noticePeriod');
+    } else if (target === 'agreement') {
+      setForm((prev) => ({ ...prev, agreementPeriod: duration }));
+      clearFieldError('agreementPeriod');
+    }
+  };
+
+  const activeDueForCategory = form.extraDues.find((item) => item.id === activeDueCategoryId);
 
   return (
-    <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.inner}>
-          <FinanceFormScreenHeader
-            title="Add Tenant"
-            subtitle="Specification pending"
-            onBack={() => router.back()}
-          />
-
-          <View style={styles.card}>
-            <View style={styles.iconWrap}>
-              <UserPlus size={28} color={Colors.light.primary} strokeWidth={1.9} />
-            </View>
-            <Text style={styles.title}>Add Tenant — Specification Pending</Text>
-            <Text style={styles.message}>
-              The Add Tenant form fields, validation rules, and tenant creation workflow will be specified separately in PLAN.md. No unapproved inputs or mock save actions have been added here.
-            </Text>
-
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <KeyboardAwareForm bottomSafeAreaInset={0}>
+        {/* Header */}
+        <View style={styles.headerWrap}>
+          <View style={styles.headerInner}>
             <Pressable
-              onPress={() => router.back()}
+              onPress={handleBack}
+              hitSlop={10}
               accessibilityRole="button"
-              accessibilityLabel="Back to Tenants"
-              style={({ pressed }) => [styles.backActionButton, pressed && styles.pressed]}>
-              <ArrowLeft size={16} color={Colors.light.surface} strokeWidth={2.2} />
-              <Text style={styles.backActionText}>Back to Tenants</Text>
+              accessibilityLabel="Go back"
+              style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}>
+              <ArrowLeft size={21} color={Colors.light.text} strokeWidth={2.2} />
             </Pressable>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              Add Tenant
+            </Text>
+          </View>
+
+          {/* 3-Step Progress Indicator */}
+          <View style={styles.stepperInner}>
+            {TENANT_STEPS.map((item, idx) => {
+              const isCurrent = step === item.id;
+              const isCompleted = step > item.id;
+              const canJumpBack = item.id < step;
+              return (
+                <View key={item.id} style={styles.stepItemWrap}>
+                  <Pressable
+                    disabled={!canJumpBack}
+                    onPress={() => {
+                      if (canJumpBack) {
+                        setStep(item.id);
+                        scrollToTop();
+                      }
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isCurrent, disabled: !canJumpBack }}
+                    style={styles.stepButton}>
+                    <View
+                      style={[
+                        styles.stepCircle,
+                        isCurrent && styles.stepCircleCurrent,
+                        isCompleted && styles.stepCircleCompleted,
+                      ]}>
+                      {isCompleted ? (
+                        <Check size={13} color={Colors.light.surface} strokeWidth={2.8} />
+                      ) : (
+                        <Text
+                          style={[
+                            styles.stepNumber,
+                            (isCurrent || isCompleted) && styles.stepNumberActive,
+                          ]}>
+                          {item.id}
+                        </Text>
+                      )}
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.stepLabel,
+                        isCurrent && styles.stepLabelCurrent,
+                        isCompleted && styles.stepLabelCompleted,
+                      ]}>
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                  {idx < TENANT_STEPS.length - 1 ? (
+                    <View
+                      style={[
+                        styles.stepConnector,
+                        step > item.id && styles.stepConnectorActive,
+                      ]}
+                    />
+                  ) : null}
+                </View>
+              );
+            })}
           </View>
         </View>
-      </ScrollView>
+
+        <KeyboardAwareScrollView
+          scrollViewRef={scrollViewRef}
+          style={styles.scrollView}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: 28 },
+          ]}>
+          <View style={styles.formInner}>
+            {step === 1 ? (
+              <View style={styles.stepFields}>
+                {/* 1. Full Name */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Full Name <Text style={styles.required}>*</Text>
+                  </Text>
+                  <TextInput
+                    value={form.fullName}
+                    onChangeText={(text) => {
+                      setForm((prev) => ({ ...prev, fullName: text }));
+                      clearFieldError('fullName');
+                    }}
+                    placeholder="Enter tenant’s full name"
+                    placeholderTextColor={Colors.light.textMuted}
+                    autoCapitalize="words"
+                    maxLength={MAX_TENANT_NAME_LENGTH}
+                    style={[styles.input, Boolean(errors.fullName) && styles.inputError]}
+                  />
+                  <FieldError message={errors.fullName} />
+                </View>
+
+                {/* 2. Gender */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Gender <Text style={styles.required}>*</Text>
+                  </Text>
+                  <SelectBox
+                    value={form.gender}
+                    placeholder="Select gender"
+                    error={errors.gender}
+                    onPress={() => setGenderSheetOpen(true)}
+                  />
+                  <FieldError message={errors.gender} />
+                </View>
+
+                {/* 3. Profession */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Profession <Text style={styles.required}>*</Text>
+                  </Text>
+                  <SelectBox
+                    value={form.profession}
+                    placeholder="Select profession"
+                    error={errors.profession}
+                    onPress={() => setProfessionSheetOpen(true)}
+                  />
+                  <FieldError message={errors.profession} />
+                </View>
+
+                {form.profession === 'Other' ? (
+                  <View style={styles.field}>
+                    <View style={styles.labelRow}>
+                      <Text style={styles.label}>
+                        Custom Profession <Text style={styles.required}>*</Text>
+                      </Text>
+                      <Text style={styles.counter}>
+                        {form.customProfession.length}/{MAX_CUSTOM_PROFESSION_LENGTH}
+                      </Text>
+                    </View>
+                    <TextInput
+                      value={form.customProfession}
+                      onChangeText={(text) => {
+                        setForm((prev) => ({
+                          ...prev,
+                          customProfession: text.slice(0, MAX_CUSTOM_PROFESSION_LENGTH),
+                        }));
+                        clearFieldError('customProfession');
+                      }}
+                      placeholder="Specify profession"
+                      placeholderTextColor={Colors.light.textMuted}
+                      maxLength={MAX_CUSTOM_PROFESSION_LENGTH}
+                      style={[
+                        styles.input,
+                        Boolean(errors.customProfession) && styles.inputError,
+                      ]}
+                    />
+                    <FieldError message={errors.customProfession} />
+                  </View>
+                ) : null}
+
+                {/* 4. Phone Number */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Phone Number <Text style={styles.required}>*</Text>
+                  </Text>
+                  <View
+                    style={[
+                      styles.phoneRow,
+                      Boolean(errors.phoneNumber) && styles.inputError,
+                    ]}>
+                    <View style={styles.countryCodePill}>
+                      <Text style={styles.countryCodeText}>
+                        {form.phoneCountryCode || DEFAULT_PHONE_COUNTRY_CODE}
+                      </Text>
+                    </View>
+                    <TextInput
+                      value={form.phoneNumber}
+                      onChangeText={(text) => {
+                        const digits = sanitizeDigits(text, PHONE_DIGIT_LENGTH);
+                        setForm((prev) => ({ ...prev, phoneNumber: digits }));
+                        clearFieldError('phoneNumber');
+                      }}
+                      placeholder="10-digit mobile number"
+                      placeholderTextColor={Colors.light.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={PHONE_DIGIT_LENGTH}
+                      style={styles.phoneInput}
+                    />
+                  </View>
+                  <FieldError message={errors.phoneNumber} />
+                </View>
+
+                {/* 5. Email */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>Email</Text>
+                  <TextInput
+                    value={form.email}
+                    onChangeText={(text) => {
+                      setForm((prev) => ({ ...prev, email: text }));
+                      clearFieldError('email');
+                    }}
+                    placeholder="Optional email address"
+                    placeholderTextColor={Colors.light.textMuted}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[styles.input, Boolean(errors.email) && styles.inputError]}
+                  />
+                  <FieldError message={errors.email} />
+                </View>
+
+                {/* 6. Permanent Address */}
+                <View style={styles.field}>
+                  <View style={styles.labelRow}>
+                    <Text style={styles.label}>Permanent Address</Text>
+                    <Text style={styles.counter}>
+                      {form.permanentAddress.length}/{MAX_PERMANENT_ADDRESS_LENGTH}
+                    </Text>
+                  </View>
+                  <TextInput
+                    value={form.permanentAddress}
+                    onChangeText={(text) => {
+                      setForm((prev) => ({
+                        ...prev,
+                        permanentAddress: text.slice(0, MAX_PERMANENT_ADDRESS_LENGTH),
+                      }));
+                      clearFieldError('permanentAddress');
+                    }}
+                    placeholder="House / street / landmark (optional)"
+                    placeholderTextColor={Colors.light.textMuted}
+                    multiline
+                    textAlignVertical="top"
+                    maxLength={MAX_PERMANENT_ADDRESS_LENGTH}
+                    style={[
+                      styles.input,
+                      styles.textArea,
+                      Boolean(errors.permanentAddress) && styles.inputError,
+                    ]}
+                  />
+                  <FieldError message={errors.permanentAddress} />
+                </View>
+
+                {/* 7. PIN Code */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>PIN Code</Text>
+                  <TextInput
+                    value={form.pincode}
+                    onChangeText={(text) => {
+                      const digits = sanitizeDigits(text, PINCODE_DIGIT_LENGTH);
+                      setForm((prev) => ({ ...prev, pincode: digits }));
+                      clearFieldError('pincode');
+                    }}
+                    placeholder="6-digit PIN code (optional)"
+                    placeholderTextColor={Colors.light.textMuted}
+                    keyboardType="number-pad"
+                    maxLength={PINCODE_DIGIT_LENGTH}
+                    style={[styles.input, Boolean(errors.pincode) && styles.inputError]}
+                  />
+                  <FieldError message={errors.pincode} />
+                </View>
+
+                {/* 8. State */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>State</Text>
+                  <SelectBox
+                    value={selectedState?.name ?? ''}
+                    placeholder="Select state (optional)"
+                    error={errors.stateCode}
+                    onPress={() => setStateSheetOpen(true)}
+                  />
+                  <FieldError message={errors.stateCode} />
+                </View>
+
+                {/* 9. City */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>City</Text>
+                  {form.isCustomCity ? (
+                    <View style={styles.customCityWrap}>
+                      <TextInput
+                        value={form.city}
+                        onChangeText={(text) => {
+                          setForm((prev) => ({ ...prev, city: text }));
+                          clearFieldError('city');
+                        }}
+                        placeholder="Enter city or town"
+                        placeholderTextColor={Colors.light.textMuted}
+                        style={[
+                          styles.input,
+                          styles.customCityInput,
+                          Boolean(errors.city) && styles.inputError,
+                        ]}
+                      />
+                      <Pressable
+                        onPress={() => {
+                          setForm((prev) => ({ ...prev, city: '', isCustomCity: false }));
+                          setCitySheetOpen(true);
+                        }}
+                        style={({ pressed }) => [styles.changeCityBtn, pressed && styles.pressed]}>
+                        <Text style={styles.changeCityText}>List</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <SelectBox
+                      value={form.city}
+                      placeholder={
+                        selectedState ? 'Select city (optional)' : 'Select a state first'
+                      }
+                      disabled={!selectedState}
+                      error={errors.city}
+                      onPress={() => setCitySheetOpen(true)}
+                    />
+                  )}
+                  <FieldError message={errors.city} />
+                </View>
+
+                {/* 10. Area / Locality */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>Area / Locality</Text>
+                  <TextInput
+                    value={form.area}
+                    onChangeText={(text) => {
+                      setForm((prev) => ({ ...prev, area: text.slice(0, MAX_AREA_LENGTH) }));
+                      clearFieldError('area');
+                    }}
+                    placeholder="Locality or neighbourhood (optional)"
+                    placeholderTextColor={Colors.light.textMuted}
+                    maxLength={MAX_AREA_LENGTH}
+                    style={[styles.input, Boolean(errors.area) && styles.inputError]}
+                  />
+                  <FieldError message={errors.area} />
+                </View>
+              </View>
+            ) : null}
+
+            {step === 2 ? (
+              <View style={styles.stepFields}>
+                {/* 1. Property */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Property <Text style={styles.required}>*</Text>
+                  </Text>
+                  <SelectBox
+                    value={selectedProperty?.name ?? ''}
+                    placeholder="Select property"
+                    error={errors.propertyId}
+                    onPress={() => setPropertySheetOpen(true)}
+                  />
+                  <FieldError message={errors.propertyId} />
+                </View>
+
+                {/* 2. Room Number */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Room Number <Text style={styles.required}>*</Text>
+                  </Text>
+                  <SelectBox
+                    value={
+                      selectedRoom
+                        ? selectedRoomOption
+                          ? `Room ${selectedRoom.roomNumber} · ${selectedRoomOption.freeBeds} of ${selectedRoomOption.totalBeds} free`
+                          : `Room ${selectedRoom.roomNumber}`
+                        : ''
+                    }
+                    placeholder={
+                      selectedProperty ? 'Select available room' : 'Select a property first'
+                    }
+                    disabled={!selectedProperty}
+                    error={errors.roomId}
+                    onPress={() => setRoomSheetOpen(true)}
+                  />
+                  <FieldError message={errors.roomId} />
+                </View>
+
+                {/* 3. Joining Date */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Joining Date <Text style={styles.required}>*</Text>
+                  </Text>
+                  <SelectBox
+                    value={form.joiningDate ? formatShortDate(form.joiningDate) : ''}
+                    placeholder="Select joining date"
+                    error={errors.joiningDate}
+                    onPress={() => setDatePickerOpen(true)}
+                    trailingIcon={
+                      <Calendar size={18} color={Colors.light.primary} strokeWidth={2} />
+                    }
+                  />
+                  <FieldError message={errors.joiningDate} />
+                </View>
+
+                {/* 4. Lock-in & Notice */}
+                <View style={[styles.twoColRow, stackTwoColumn && styles.twoColStacked]}>
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label}>
+                      Lock-in Period <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={form.lockInPeriod?.label ?? ''}
+                      placeholder="Select"
+                      error={errors.lockInPeriod}
+                      onPress={() => setDurationSheetTarget('lockIn')}
+                    />
+                    <FieldError message={errors.lockInPeriod} />
+                  </View>
+
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label}>
+                      Notice Period <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={form.noticePeriod?.label ?? ''}
+                      placeholder="Select"
+                      error={errors.noticePeriod}
+                      onPress={() => setDurationSheetTarget('notice')}
+                    />
+                    <FieldError message={errors.noticePeriod} />
+                  </View>
+                </View>
+
+                {/* 5. Agreement & Rental Type */}
+                <View style={[styles.twoColRow, stackTwoColumn && styles.twoColStacked]}>
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label}>Agreement Period</Text>
+                    <SelectBox
+                      value={form.agreementPeriod?.label ?? ''}
+                      placeholder="Optional"
+                      error={errors.agreementPeriod}
+                      onPress={() => setDurationSheetTarget('agreement')}
+                    />
+                    <FieldError message={errors.agreementPeriod} />
+                  </View>
+
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label}>
+                      Rental Type <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={form.rentalType}
+                      placeholder="Select"
+                      error={errors.rentalType}
+                      onPress={() => setRentalTypeSheetOpen(true)}
+                    />
+                    <FieldError message={errors.rentalType} />
+                  </View>
+                </View>
+              </View>
+            ) : null}
+
+            {step === 3 ? (
+              <View style={styles.stepFields}>
+                {/* 1. Rent Amount */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Rent Amount <Text style={styles.required}>*</Text>
+                  </Text>
+                  <View
+                    style={[
+                      styles.moneyInputWrap,
+                      Boolean(errors.rentAmount) && styles.inputError,
+                    ]}>
+                    <IndianRupee size={16} color={Colors.light.textSecondary} strokeWidth={2.2} />
+                    <TextInput
+                      value={form.rentAmount}
+                      onChangeText={(text) => {
+                        setForm((prev) => ({ ...prev, rentAmount: filterMoneyInput(text) }));
+                        clearFieldError('rentAmount');
+                      }}
+                      placeholder="0"
+                      placeholderTextColor={Colors.light.textMuted}
+                      keyboardType="decimal-pad"
+                      style={styles.moneyInput}
+                    />
+                  </View>
+                  <FieldError message={errors.rentAmount} />
+                </View>
+
+                {/* 2. Security Deposit */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Security Deposit <Text style={styles.required}>*</Text>
+                  </Text>
+                  <View
+                    style={[
+                      styles.moneyInputWrap,
+                      Boolean(errors.securityDeposit) && styles.inputError,
+                    ]}>
+                    <IndianRupee size={16} color={Colors.light.textSecondary} strokeWidth={2.2} />
+                    <TextInput
+                      value={form.securityDeposit}
+                      onChangeText={(text) => {
+                        setForm((prev) => ({
+                          ...prev,
+                          securityDeposit: filterMoneyInput(text),
+                        }));
+                        clearFieldError('securityDeposit');
+                      }}
+                      placeholder="0 (allowed if no deposit)"
+                      placeholderTextColor={Colors.light.textMuted}
+                      keyboardType="decimal-pad"
+                      style={styles.moneyInput}
+                    />
+                  </View>
+                  <FieldError message={errors.securityDeposit} />
+                </View>
+
+                {/* 3. Rent Billing Cycle */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Rent Billing Cycle <Text style={styles.required}>*</Text>
+                  </Text>
+                  <SelectBox
+                    value={billingCycleLabel}
+                    placeholder="Select billing day (1–31) or Month End"
+                    error={errors.rentBillingCycle}
+                    onPress={() => setBillingCycleSheetOpen(true)}
+                  />
+                  <FieldError message={errors.rentBillingCycle} />
+                  {billingCyclePreview ? (
+                    <View style={styles.cyclePreview}>
+                      <Text style={styles.cyclePreviewText}>{billingCyclePreview}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* 4. Compact Joining Date Summary (read-only) */}
+                <View style={styles.summaryStrip}>
+                  <Calendar size={15} color={Colors.light.primary} strokeWidth={2} />
+                  <Text style={styles.summaryStripLabel}>Joining Date:</Text>
+                  <Text style={styles.summaryStripValue}>
+                    {form.joiningDate ? formatShortDate(form.joiningDate) : 'Not set'}
+                  </Text>
+                </View>
+
+                {/* 5. Extra Dues */}
+                <View style={styles.extraDuesSection}>
+                  <View style={styles.extraDuesHeader}>
+                    <Text style={styles.sectionHeading}>Extra Dues (Optional)</Text>
+                    <Text style={styles.counter}>
+                      {form.extraDues.length}/{MAX_EXTRA_DUES_COUNT}
+                    </Text>
+                  </View>
+
+                  {form.extraDues.map((due, index) => {
+                    const rowErr = errors.extraDueItems?.[due.id];
+                    return (
+                      <View key={due.id} style={styles.dueCard}>
+                        <View style={styles.dueCardHeader}>
+                          <Text style={styles.dueCardTitle}>Extra Due #{index + 1}</Text>
+                          <Pressable
+                            onPress={() => handleRequestRemoveDue(due)}
+                            hitSlop={8}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove Extra Due ${index + 1}`}
+                            style={({ pressed }) => [styles.deleteDueBtn, pressed && styles.pressed]}>
+                            <Trash2 size={16} color={Colors.light.expense} strokeWidth={2} />
+                          </Pressable>
+                        </View>
+
+                        <View style={styles.field}>
+                          <Text style={styles.smallLabel}>
+                            Category <Text style={styles.required}>*</Text>
+                          </Text>
+                          <SelectBox
+                            value={due.category}
+                            placeholder="Select due category"
+                            error={rowErr?.category}
+                            onPress={() => setActiveDueCategoryId(due.id)}
+                          />
+                          <FieldError message={rowErr?.category} />
+                        </View>
+
+                        {due.category === 'Other' ? (
+                          <View style={styles.field}>
+                            <View style={styles.labelRow}>
+                              <Text style={styles.smallLabel}>
+                                Custom Due Name <Text style={styles.required}>*</Text>
+                              </Text>
+                              <Text style={styles.counter}>
+                                {due.customName.length}/{MAX_DUE_CUSTOM_NAME_LENGTH}
+                              </Text>
+                            </View>
+                            <TextInput
+                              value={due.customName}
+                              onChangeText={(text) => {
+                                updateExtraDue(due.id, {
+                                  customName: text.slice(0, MAX_DUE_CUSTOM_NAME_LENGTH),
+                                });
+                                clearDueItemError(due.id, 'customName');
+                              }}
+                              placeholder="e.g. Key replacement"
+                              placeholderTextColor={Colors.light.textMuted}
+                              maxLength={MAX_DUE_CUSTOM_NAME_LENGTH}
+                              style={[
+                                styles.input,
+                                Boolean(rowErr?.customName) && styles.inputError,
+                              ]}
+                            />
+                            <FieldError message={rowErr?.customName} />
+                          </View>
+                        ) : null}
+
+                        <View style={styles.field}>
+                          <Text style={styles.smallLabel}>
+                            Amount <Text style={styles.required}>*</Text>
+                          </Text>
+                          <View
+                            style={[
+                              styles.moneyInputWrap,
+                              Boolean(rowErr?.amount) && styles.inputError,
+                            ]}>
+                            <IndianRupee
+                              size={15}
+                              color={Colors.light.textSecondary}
+                              strokeWidth={2.2}
+                            />
+                            <TextInput
+                              value={due.amount}
+                              onChangeText={(text) => {
+                                updateExtraDue(due.id, { amount: filterMoneyInput(text) });
+                                clearDueItemError(due.id, 'amount');
+                              }}
+                              placeholder="0"
+                              placeholderTextColor={Colors.light.textMuted}
+                              keyboardType="decimal-pad"
+                              style={styles.moneyInput}
+                            />
+                          </View>
+                          <FieldError message={rowErr?.amount} />
+                        </View>
+
+                        <View style={styles.field}>
+                          <View style={styles.labelRow}>
+                            <Text style={styles.smallLabel}>Description</Text>
+                            <Text style={styles.counter}>
+                              {due.description.length}/{MAX_DUE_DESCRIPTION_LENGTH}
+                            </Text>
+                          </View>
+                          <TextInput
+                            value={due.description}
+                            onChangeText={(text) => {
+                              updateExtraDue(due.id, {
+                                description: text.slice(0, MAX_DUE_DESCRIPTION_LENGTH),
+                              });
+                              clearDueItemError(due.id, 'description');
+                            }}
+                            placeholder="Optional notes"
+                            placeholderTextColor={Colors.light.textMuted}
+                            maxLength={MAX_DUE_DESCRIPTION_LENGTH}
+                            style={[
+                              styles.input,
+                              Boolean(rowErr?.description) && styles.inputError,
+                            ]}
+                          />
+                          <FieldError message={rowErr?.description} />
+                        </View>
+                      </View>
+                    );
+                  })}
+
+                  <FieldError message={errors.extraDues} />
+
+                  <Pressable
+                    onPress={handleAddExtraDue}
+                    disabled={form.extraDues.length >= MAX_EXTRA_DUES_COUNT}
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      disabled: form.extraDues.length >= MAX_EXTRA_DUES_COUNT,
+                    }}
+                    style={({ pressed }) => [
+                      styles.addDueBtn,
+                      form.extraDues.length >= MAX_EXTRA_DUES_COUNT && styles.addDueBtnDisabled,
+                      pressed &&
+                        form.extraDues.length < MAX_EXTRA_DUES_COUNT &&
+                        styles.pressed,
+                    ]}>
+                    <Plus
+                      size={17}
+                      color={
+                        form.extraDues.length >= MAX_EXTRA_DUES_COUNT
+                          ? Colors.light.textSecondary
+                          : Colors.light.primary
+                      }
+                      strokeWidth={2.2}
+                    />
+                    <Text
+                      style={[
+                        styles.addDueBtnText,
+                        form.extraDues.length >= MAX_EXTRA_DUES_COUNT &&
+                          styles.addDueBtnTextDisabled,
+                      ]}>
+                      {form.extraDues.length >= MAX_EXTRA_DUES_COUNT
+                        ? `Maximum ${MAX_EXTRA_DUES_COUNT} Extra Dues Added`
+                        : 'Add Extra Due'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+          </View>
+        </KeyboardAwareScrollView>
+
+        {/* Pinned Footer */}
+        <View
+          style={[
+            styles.footer,
+            { paddingBottom: Math.max(insets.bottom, Spacing.three) },
+          ]}>
+          <View style={styles.footerInner}>
+            {step > 1 ? (
+              <Pressable
+                onPress={handleBack}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}>
+                <Text style={styles.secondaryBtnText}>Back</Text>
+              </Pressable>
+            ) : null}
+
+            {step < 3 ? (
+              <Pressable
+                onPress={handleNext}
+                accessibilityRole="button"
+                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}>
+                <Text style={styles.primaryBtnText}>Next</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={handleSubmit}
+                disabled={isSubmitting}
+                accessibilityRole="button"
+                accessibilityLabel="Add Tenant"
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  isSubmitting && styles.primaryBtnDisabled,
+                  pressed && !isSubmitting && styles.pressed,
+                ]}>
+                <Text style={styles.primaryBtnText}>
+                  {isSubmitting ? 'Saving...' : 'Add Tenant'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      </KeyboardAwareForm>
+
+      {/* Step 1 Pickers */}
+      <TenantOptionSheet
+        visible={genderSheetOpen}
+        title="Select Gender"
+        options={TENANT_GENDER_OPTIONS.map((value) => ({ value, label: value }))}
+        selectedValue={form.gender}
+        onSelect={(value) => {
+          setForm((prev) => ({ ...prev, gender: value as TenantGender }));
+          clearFieldError('gender');
+        }}
+        onClose={() => setGenderSheetOpen(false)}
+      />
+
+      <TenantOptionSheet
+        visible={professionSheetOpen}
+        title="Select Profession"
+        options={TENANT_PROFESSION_OPTIONS.map((value) => ({ value, label: value }))}
+        selectedValue={form.profession}
+        onSelect={(value) => {
+          const next = value as TenantProfessionOption;
+          setForm((prev) => ({
+            ...prev,
+            profession: next,
+            customProfession: next === 'Other' ? prev.customProfession : '',
+          }));
+          clearFieldError('profession');
+          if (next !== 'Other') clearFieldError('customProfession');
+        }}
+        onClose={() => setProfessionSheetOpen(false)}
+      />
+
+      <TenantStateSheet
+        visible={stateSheetOpen}
+        selectedStateCode={form.stateCode}
+        onSelect={(state) => {
+          setForm((prev) => ({
+            ...prev,
+            stateCode: state.code,
+            city: prev.stateCode === state.code ? prev.city : '',
+            isCustomCity: prev.stateCode === state.code ? prev.isCustomCity : false,
+          }));
+          clearFieldError('stateCode');
+          clearFieldError('city');
+        }}
+        onClose={() => setStateSheetOpen(false)}
+      />
+
+      <TenantCitySheet
+        visible={citySheetOpen}
+        stateCode={form.stateCode}
+        stateName={selectedState?.name ?? ''}
+        selectedCity={form.city}
+        isCustomCity={form.isCustomCity}
+        onSelectCity={(city) => {
+          setForm((prev) => ({ ...prev, city, isCustomCity: false }));
+          clearFieldError('city');
+        }}
+        onSelectOther={() => {
+          setForm((prev) => ({ ...prev, city: '', isCustomCity: true }));
+          clearFieldError('city');
+        }}
+        onClose={() => setCitySheetOpen(false)}
+      />
+
+      {/* Step 2 Pickers */}
+      <TenantPropertySelectionSheet
+        visible={propertySheetOpen}
+        properties={properties}
+        selectedPropertyId={form.propertyId}
+        onSelect={handleSelectProperty}
+        onAddNewProperty={openAddPropertyModal}
+        onClose={() => setPropertySheetOpen(false)}
+      />
+
+      <TenantRoomSelectionSheet
+        visible={roomSheetOpen}
+        propertyName={selectedProperty?.name ?? ''}
+        roomOptions={availableRoomOptions}
+        selectedRoomId={form.roomId}
+        onSelect={handleSelectRoom}
+        onClose={() => setRoomSheetOpen(false)}
+      />
+
+      <TenantDatePickerModal
+        visible={datePickerOpen}
+        value={form.joiningDate}
+        onSelect={(date) => {
+          setForm((prev) => ({ ...prev, joiningDate: date }));
+          clearFieldError('joiningDate');
+        }}
+        onClose={() => setDatePickerOpen(false)}
+      />
+
+      <TenantDurationSheet
+        visible={durationSheetTarget !== null}
+        title={activeDurationTitle}
+        presets={activeDurationPresets}
+        selected={activeDurationValue}
+        allowClear={durationSheetTarget === 'agreement'}
+        onSelect={(duration) => applyDuration(durationSheetTarget, duration)}
+        onRequestCustom={() => setCustomDurationTarget(durationSheetTarget)}
+        onClose={() => setDurationSheetTarget(null)}
+      />
+
+      <CustomDurationModal
+        visible={customDurationTarget !== null}
+        title={
+          customDurationTarget === 'lockIn'
+            ? 'Custom Lock-in Period'
+            : customDurationTarget === 'notice'
+              ? 'Custom Notice Period'
+              : 'Custom Agreement Period'
+        }
+        allowZero={customDurationTarget === 'lockIn'}
+        initialUnit={customDurationTarget === 'notice' ? 'days' : 'months'}
+        onCancel={() => setCustomDurationTarget(null)}
+        onSave={(duration) => applyDuration(customDurationTarget, duration)}
+      />
+
+      <TenantOptionSheet
+        visible={rentalTypeSheetOpen}
+        title="Rental Type"
+        options={TENANT_RENTAL_TYPE_OPTIONS.map((value) => ({ value, label: value }))}
+        selectedValue={form.rentalType}
+        onSelect={(value) => {
+          setForm((prev) => ({ ...prev, rentalType: value as TenantRentalType }));
+          clearFieldError('rentalType');
+        }}
+        onClose={() => setRentalTypeSheetOpen(false)}
+      />
+
+      {/* Step 3 Pickers */}
+      <BillingCycleSheet
+        visible={billingCycleSheetOpen}
+        cycleType={form.rentBillingCycleType}
+        cycleDay={form.rentBillingCycleDay}
+        joiningDate={form.joiningDate}
+        onSelectDay={(day) => {
+          setForm((prev) => ({
+            ...prev,
+            rentBillingCycleType: 'day_of_month',
+            rentBillingCycleDay: day,
+          }));
+          clearFieldError('rentBillingCycle');
+        }}
+        onSelectMonthEnd={() => {
+          setForm((prev) => ({
+            ...prev,
+            rentBillingCycleType: 'month_end',
+            rentBillingCycleDay: null,
+          }));
+          clearFieldError('rentBillingCycle');
+        }}
+        onClose={() => setBillingCycleSheetOpen(false)}
+      />
+
+      <TenantOptionSheet
+        visible={activeDueCategoryId !== null}
+        title="Due Category"
+        options={EXTRA_DUE_CATEGORY_OPTIONS.map((value) => ({ value, label: value }))}
+        selectedValue={activeDueForCategory?.category ?? ''}
+        onSelect={(value) => {
+          if (!activeDueCategoryId) return;
+          const cat = value as TenantExtraDueCategory;
+          updateExtraDue(activeDueCategoryId, {
+            category: cat,
+            customName: cat === 'Other' ? (activeDueForCategory?.customName ?? '') : '',
+          });
+          clearDueItemError(activeDueCategoryId, 'category');
+          if (cat !== 'Other') clearDueItemError(activeDueCategoryId, 'customName');
+        }}
+        onClose={() => setActiveDueCategoryId(null)}
+      />
+
+      <ConfirmDeleteDueModal
+        visible={deleteConfirmDue !== null}
+        label={deleteConfirmDue ? getExtraDueDisplayLabel(deleteConfirmDue) : ''}
+        onCancel={() => setDeleteConfirmDue(null)}
+        onConfirm={() => {
+          if (deleteConfirmDue) {
+            removeExtraDueById(deleteConfirmDue.id);
+          }
+          setDeleteConfirmDue(null);
+        }}
+      />
+
+      <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
     </SafeAreaView>
   );
 }
@@ -49,69 +1489,440 @@ export default function AddTenantScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+    backgroundColor: Colors.light.surface,
+  },
+  headerWrap: {
+    backgroundColor: Colors.light.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.light.border,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.two,
+    paddingBottom: Spacing.three,
+    gap: Spacing.three,
+    alignItems: 'center',
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: Colors.light.background,
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 20,
+    lineHeight: 25,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    color: Colors.light.text,
+  },
+  stepperInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  stepItemWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  stepButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  stepCircle: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  stepCircleCurrent: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primary,
+  },
+  stepCircleCompleted: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primary,
+  },
+  stepNumber: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.light.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  stepNumberActive: {
+    color: Colors.light.surface,
+  },
+  stepLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.light.textSecondary,
+    flexShrink: 1,
+  },
+  stepLabelCurrent: {
+    color: Colors.light.primary,
+    fontWeight: '600',
+  },
+  stepLabelCompleted: {
+    color: Colors.light.text,
+    fontWeight: '600',
+  },
+  stepConnector: {
+    flex: 1,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: Colors.light.border,
+    marginHorizontal: 6,
+    minWidth: 8,
+  },
+  stepConnectorActive: {
+    backgroundColor: Colors.light.primary,
   },
   scrollView: {
     flex: 1,
+    backgroundColor: Colors.light.background,
   },
   scrollContent: {
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.five,
+    paddingTop: Spacing.three,
   },
-  inner: {
+  formInner: {
     width: '100%',
     maxWidth: MaxContentWidth,
-    gap: Spacing.three,
   },
-  card: {
-    backgroundColor: Colors.light.surface,
-    borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.five,
+  stepFields: {
+    gap: 16,
+  },
+  field: {
+    gap: 6,
+  },
+  labelRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.three,
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  iconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+  label: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  smallLabel: {
+    fontSize: 13,
+    lineHeight: 17.5,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  required: {
+    color: Colors.light.expenseText,
+  },
+  counter: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.light.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  input: {
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: Colors.light.text,
+  },
+  textArea: {
+    height: 84,
+    paddingTop: 12,
+    paddingBottom: 12,
+  },
+  inputError: {
+    borderColor: Colors.light.expense,
+  },
+  selectBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  selectBoxDisabled: {
+    backgroundColor: Colors.light.backgroundElement,
+  },
+  selectText: {
+    flex: 1,
+    fontSize: 15,
+    color: Colors.light.text,
+  },
+  selectPlaceholder: {
+    color: Colors.light.textMuted,
+  },
+  selectTextDisabled: {
+    color: Colors.light.textSecondary,
+  },
+  phoneRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    overflow: 'hidden',
+  },
+  countryCodePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    justifyContent: 'center',
+    backgroundColor: Colors.light.primaryMuted,
+    borderRightWidth: 1,
+    borderRightColor: Colors.light.border,
+  },
+  countryCodeText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.light.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  phoneInput: {
+    flex: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: Colors.light.text,
+    fontVariant: ['tabular-nums'],
+  },
+  customCityWrap: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  customCityInput: {
+    flex: 1,
+  },
+  changeCityBtn: {
+    minHeight: 50,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.primary,
     backgroundColor: Colors.light.primaryMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: {
-    fontSize: 17,
-    lineHeight: 23,
-    fontWeight: '700',
-    color: Colors.light.text,
-    textAlign: 'center',
+  changeCityText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: Colors.light.primary,
   },
-  message: {
-    fontSize: 13,
-    lineHeight: 20,
-    color: Colors.light.textSecondary,
-    textAlign: 'center',
-  },
-  backActionButton: {
-    marginTop: Spacing.one,
+  twoColRow: {
     flexDirection: 'row',
+    gap: 12,
+  },
+  twoColStacked: {
+    flexDirection: 'column',
+  },
+  halfField: {
+    flex: 1,
+    minWidth: 0,
+  },
+  moneyInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 8,
-    height: 48,
-    paddingHorizontal: Spacing.four,
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 14,
+  },
+  moneyInput: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: Colors.light.text,
+    fontVariant: ['tabular-nums'],
+  },
+  cyclePreview: {
+    backgroundColor: Colors.light.primaryMuted,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  cyclePreviewText: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: Colors.light.primary,
+    fontWeight: '500',
+  },
+  summaryStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.light.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  summaryStripLabel: {
+    fontSize: 13,
+    color: Colors.light.textSecondary,
+    fontWeight: '500',
+  },
+  summaryStripValue: {
+    fontSize: 13.5,
+    color: Colors.light.text,
+    fontWeight: '600',
+  },
+  extraDuesSection: {
+    gap: 12,
+    marginTop: 4,
+  },
+  extraDuesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sectionHeading: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  dueCard: {
+    backgroundColor: Colors.light.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    padding: 14,
+    gap: 12,
+  },
+  dueCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  dueCardTitle: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: Colors.light.primary,
+  },
+  deleteDueBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: Colors.light.expenseMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addDueBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1.2,
+    borderColor: Colors.light.primary,
+    borderStyle: 'dashed',
+    backgroundColor: Colors.light.primaryMuted,
+  },
+  addDueBtnDisabled: {
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.backgroundElement,
+  },
+  addDueBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.light.primary,
+  },
+  addDueBtnTextDisabled: {
+    color: Colors.light.textSecondary,
+  },
+  errorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: Colors.light.expenseText,
+  },
+  footer: {
+    backgroundColor: Colors.light.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.light.border,
+    paddingHorizontal: Spacing.three,
+    paddingTop: 12,
+    alignItems: 'center',
+  },
+  footerInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    flexDirection: 'row',
+    gap: 12,
+  },
+  secondaryBtn: {
+    flex: 1,
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  primaryBtn: {
+    flex: 2,
+    minHeight: 50,
     borderRadius: 14,
     backgroundColor: Colors.light.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backActionText: {
-    fontSize: 14,
+  primaryBtnDisabled: {
+    opacity: 0.6,
+  },
+  primaryBtnText: {
+    fontSize: 15,
     fontWeight: '600',
     color: Colors.light.surface,
   },
   pressed: {
-    opacity: 0.78,
+    opacity: 0.72,
   },
 });

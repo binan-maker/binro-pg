@@ -54,9 +54,12 @@ export function searchHomeRecords(
       property.type ?? '',
       property.ownerName ?? '',
       property.ownerPhone ?? '',
-      property.pincode ?? '',
+      property.country ?? '',
+      property.state ?? '',
       property.city ?? '',
       property.area ?? '',
+      property.pincode ?? '',
+      property.fullAddress ?? '',
     ]
       .join(' ')
       .toLowerCase();

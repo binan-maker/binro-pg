@@ -1,7 +1,7 @@
 import { Building2, Home, LogOut, User, UserCheck } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import type { TenantStatusListItem } from '@/types/tenants';
 
 type TenantStatusSectionProps = {
@@ -12,6 +12,7 @@ type TenantStatusSectionProps = {
   emptyTitle: string;
   emptyMessage: string;
   onPressItem: (item: TenantStatusListItem) => void;
+  hideHeader?: boolean;
 };
 
 export function TenantStatusSection({
@@ -22,33 +23,36 @@ export function TenantStatusSection({
   emptyTitle,
   emptyMessage,
   onPressItem,
+  hideHeader = false,
 }: TenantStatusSectionProps) {
   const isReady = tone === 'ready_to_move_out';
   const accentColor = isReady ? Colors.light.due : Colors.light.textSecondary;
   const accentBg = isReady ? Colors.light.dueMuted : Colors.light.backgroundElement;
-  const badgeBorderColor = isReady ? '#F3D28B' : Colors.light.border;
+  const badgeBorderColor = isReady ? Colors.light.dueBorder : Colors.light.border;
   const EmptyIcon = isReady ? UserCheck : LogOut;
 
   return (
     <View style={styles.section}>
-      <View style={styles.headerRow}>
-        <View style={styles.headingGroup}>
-          <View style={[styles.sectionIconWrap, { backgroundColor: accentBg }]}>
-            <EmptyIcon size={15} color={accentColor} strokeWidth={2} />
+      {!hideHeader ? (
+        <View style={styles.headerRow}>
+          <View style={styles.headingGroup}>
+            <View style={[styles.sectionIconWrap, { backgroundColor: accentBg }]}>
+              <EmptyIcon size={15} color={accentColor} strokeWidth={2} />
+            </View>
+            <Text style={styles.heading} numberOfLines={1}>
+              {title}
+            </Text>
           </View>
-          <Text style={styles.heading} numberOfLines={1}>
-            {title}
-          </Text>
-        </View>
 
-        <View
-          style={[
-            styles.countBadge,
-            { backgroundColor: accentBg, borderColor: badgeBorderColor },
-          ]}>
-          <Text style={[styles.countText, { color: accentColor }]}>{items.length}</Text>
+          <View
+            style={[
+              styles.countBadge,
+              { backgroundColor: accentBg, borderColor: badgeBorderColor },
+            ]}>
+            <Text style={[styles.countText, { color: accentColor }]}>{items.length}</Text>
+          </View>
         </View>
-      </View>
+      ) : null}
 
       {items.length > 0 ? (
         <View style={styles.listStack}>
@@ -89,7 +93,7 @@ export function TenantStatusSection({
                 </View>
 
                 <View style={styles.metaRow}>
-                  <Building2 size={12} color="#94A3B8" strokeWidth={1.9} />
+                  <Building2 size={12} color={Colors.light.textMuted} strokeWidth={1.9} />
                   <Text style={styles.subMeta} numberOfLines={1}>
                     {item.propertyName}
                   </Text>
@@ -138,9 +142,7 @@ const styles = StyleSheet.create({
   },
   heading: {
     flex: 1,
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '700',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   countBadge: {
@@ -155,7 +157,7 @@ const styles = StyleSheet.create({
   },
   countText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   listStack: {
@@ -200,7 +202,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontSize: 15,
     lineHeight: 20,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.light.text,
   },
   metaRow: {
@@ -210,16 +212,16 @@ const styles = StyleSheet.create({
   },
   meta: {
     flexShrink: 1,
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 12.5,
+    lineHeight: 17,
     fontWeight: '500',
     color: Colors.light.textSecondary,
   },
   subMeta: {
     flexShrink: 1,
-    fontSize: 11,
-    lineHeight: 15,
-    color: '#94A3B8',
+    fontSize: 12,
+    lineHeight: 16.5,
+    color: Colors.light.textMuted,
   },
   statusBadge: {
     paddingHorizontal: 8,
@@ -229,9 +231,9 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   statusText: {
-    fontSize: 10,
-    lineHeight: 14,
-    fontWeight: '700',
+    fontSize: 11,
+    lineHeight: 14.5,
+    fontWeight: '600',
   },
   emptyCard: {
     backgroundColor: Colors.light.surface,
@@ -252,14 +254,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   emptyTitle: {
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '600',
     color: Colors.light.text,
     textAlign: 'center',
   },
   emptyMessage: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },

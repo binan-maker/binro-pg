@@ -227,7 +227,7 @@ function OnboardingFormContent() {
                 onFocus={() => scrollInputIntoView(firstNameRef)}
                 onBlur={() => clearFocusedInput(firstNameRef)}
                 placeholder="Enter your first name"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={Colors.light.textMuted}
                 autoCapitalize="words"
                 autoComplete="given-name"
                 autoCorrect={false}
@@ -269,7 +269,7 @@ function OnboardingFormContent() {
                     onFocus={() => scrollInputIntoView(middleNameRef)}
                     onBlur={() => clearFocusedInput(middleNameRef)}
                     placeholder="Middle name"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={Colors.light.textMuted}
                     autoCapitalize="words"
                     autoComplete="additional-name"
                     autoCorrect={false}
@@ -301,7 +301,7 @@ function OnboardingFormContent() {
                     onFocus={() => scrollInputIntoView(lastNameRef)}
                     onBlur={() => clearFocusedInput(lastNameRef)}
                     placeholder="Last name"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={Colors.light.textMuted}
                     autoCapitalize="words"
                     autoComplete="family-name"
                     autoCorrect={false}
@@ -351,7 +351,7 @@ function OnboardingFormContent() {
                   onFocus={() => scrollInputIntoView(phoneRef)}
                   onBlur={() => clearFocusedInput(phoneRef)}
                   placeholder="10-digit mobile number"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={Colors.light.textMuted}
                   keyboardType="phone-pad"
                   inputMode="tel"
                   autoComplete="tel-national"
@@ -454,7 +454,7 @@ const styles = StyleSheet.create({
     gap: Spacing.four,
     ...Platform.select({
       ios: {
-        shadowColor: '#0F172A',
+        shadowColor: Colors.light.shadow,
         shadowOffset: { width: 0, height: 2 },
         shadowOpacity: 0.05,
         shadowRadius: 8,
@@ -476,9 +476,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   heading: {
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: '700',
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: '600',
     letterSpacing: -0.3,
     color: Colors.light.text,
   },
@@ -522,13 +522,13 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   requiredMark: {
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
     fontWeight: '700',
   },
   input: {
     minHeight: 50,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: Colors.light.borderStrong,
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -551,7 +551,7 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     minHeight: 50,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: Colors.light.borderStrong,
     borderRadius: 12,
     backgroundColor: Colors.light.surface,
     overflow: 'hidden',
@@ -565,11 +565,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     backgroundColor: Colors.light.primaryMuted,
     borderRightWidth: 1,
-    borderRightColor: '#C5DCDF',
+    borderRightColor: Colors.light.primaryBorder,
   },
   countryPrefixText: {
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.light.primary,
   },
   phoneInput: {
@@ -583,7 +583,7 @@ const styles = StyleSheet.create({
   fieldErrorText: {
     fontSize: 12.5,
     lineHeight: 17,
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
   },
   submitErrorBanner: {
     backgroundColor: Colors.light.expenseMuted,
@@ -594,7 +594,7 @@ const styles = StyleSheet.create({
   submitErrorText: {
     fontSize: 13.5,
     lineHeight: 19,
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
     fontWeight: '500',
   },
   continueButton: {
@@ -622,7 +622,7 @@ const styles = StyleSheet.create({
   continueButtonText: {
     fontSize: 16,
     lineHeight: 20,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.light.surface,
   },
 });

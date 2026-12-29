@@ -37,7 +37,7 @@ export function SettingsMenuList({ items }: SettingsMenuListProps) {
             <Text style={styles.title} numberOfLines={1}>
               {item.title}
             </Text>
-            <ChevronRight size={18} color="#94A3B8" strokeWidth={2} />
+            <ChevronRight size={18} color={Colors.light.textMuted} strokeWidth={2} />
           </Pressable>
         );
       })}

@@ -134,7 +134,7 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 13,
     lineHeight: 19,
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
     textAlign: 'center',
   },
 });

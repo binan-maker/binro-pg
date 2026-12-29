@@ -15,7 +15,7 @@ import {
   SettingsMenuList,
   type SettingsMenuItem,
 } from '@/components/settings/settings-menu-list';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -106,17 +106,14 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.three,
   },
   brand: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
     textTransform: 'uppercase',
     color: Colors.light.primary,
   },
   title: {
-    fontSize: 26,
-    lineHeight: 32,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    ...Typography.pageTitle,
     color: Colors.light.text,
   },
 });

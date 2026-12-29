@@ -60,14 +60,15 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   title: {
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '600',
     color: Colors.light.text,
     textAlign: 'center',
   },
   subtitle: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },

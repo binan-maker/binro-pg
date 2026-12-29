@@ -118,7 +118,7 @@ export function DateInputField({
           value={value}
           onChangeText={onChange}
           placeholder={placeholder}
-          placeholderTextColor="#94A3B8"
+          placeholderTextColor={Colors.light.textMuted}
           keyboardType="numbers-and-punctuation"
           autoCapitalize="none"
           autoCorrect={false}
@@ -239,17 +239,18 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   label: {
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
   },
   required: {
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
   },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 50,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
@@ -272,7 +273,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     fontSize: 15,
     color: Colors.light.text,
-    paddingVertical: 0,
+    paddingVertical: 10,
   },
   inputCompact: {
     fontSize: 13.5,
@@ -293,12 +294,13 @@ const styles = StyleSheet.create({
     borderRadius: 9,
   },
   errorText: {
-    fontSize: 12,
-    color: Colors.light.expense,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: Colors.light.expenseText,
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 28, 0.42)',
+    backgroundColor: Colors.light.scrim,
     justifyContent: 'center',
     alignItems: 'center',
     padding: Spacing.four,
@@ -319,8 +321,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   calendarHeading: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   closeBtn: {
@@ -383,10 +386,11 @@ const styles = StyleSheet.create({
   },
   dayTextSelected: {
     color: Colors.light.surface,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   todayBtn: {
-    height: 40,
+    minHeight: 42,
+    paddingVertical: 10,
     borderRadius: 10,
     backgroundColor: Colors.light.primaryMuted,
     alignItems: 'center',

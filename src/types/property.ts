@@ -11,6 +11,12 @@ export type RoomListItem = {
   totalBeds: number;
   occupiedBeds: number;
   status: RoomOccupancyStatus;
+  rentPerBed?: number;
+  hasIndividualMeter?: boolean;
+  isAC?: boolean;
+  amenities?: readonly string[];
+  photos?: readonly string[];
+  createdAt?: string;
 };
 
 export type RoomsSummaryData = {

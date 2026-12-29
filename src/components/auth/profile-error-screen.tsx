@@ -92,7 +92,8 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 19,
-    fontWeight: '700',
+    lineHeight: 24,
+    fontWeight: '600',
     color: Colors.light.text,
     textAlign: 'center',
   },

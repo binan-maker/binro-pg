@@ -201,8 +201,9 @@ const styles = StyleSheet.create({
     gap: Spacing.two + 2,
   },
   sectionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   listStack: {
@@ -243,14 +244,16 @@ const styles = StyleSheet.create({
   },
   tenantName: {
     fontSize: 15,
-    fontWeight: '700',
+    lineHeight: 20,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   tenantNameSelected: {
     color: Colors.light.primary,
   },
   tenantMeta: {
-    fontSize: 12,
+    fontSize: 12.5,
+    lineHeight: 17,
     color: Colors.light.textSecondary,
   },
   radioOuter: {
@@ -258,7 +261,7 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     borderWidth: 1.8,
-    borderColor: '#CBD5E1',
+    borderColor: Colors.light.borderStrong,
     backgroundColor: Colors.light.surface,
     alignItems: 'center',
     justifyContent: 'center',
@@ -291,13 +294,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   emptyTitle: {
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '600',
     color: Colors.light.text,
   },
   emptyMessage: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
@@ -328,12 +332,13 @@ const styles = StyleSheet.create({
   },
   panelTitle: {
     fontSize: 15,
-    fontWeight: '700',
+    lineHeight: 20,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   panelSubtitle: {
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 12.5,
+    lineHeight: 17.5,
     color: Colors.light.textSecondary,
   },
   specNotice: {
@@ -345,13 +350,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   specNoticeTitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
     color: Colors.light.primary,
   },
   specNoticeText: {
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 12.5,
+    lineHeight: 18.5,
     color: Colors.light.textSecondary,
   },
   pressed: {

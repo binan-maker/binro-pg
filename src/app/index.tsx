@@ -1,9 +1,7 @@
 import { useRouter } from 'expo-router';
-import { Building2, Plus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
   Linking,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +17,7 @@ import { FinanceOverview } from '@/components/home/finance-overview';
 import { GlobalSearchBar } from '@/components/home/global-search-bar';
 import { HomeHeader } from '@/components/home/home-header';
 import {
+  FirstPropertyEmptyState,
   HomeErrorState,
   HomeLoadingState,
 } from '@/components/home/home-state-views';
@@ -126,6 +125,7 @@ export default function HomeScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasProperties = properties.length > 0;
+  const showEmptyState = !isLoading && !errorMessage && !hasProperties;
 
   const activeDataset = useMemo(() => {
     const propertyIds = new Set(properties.map((p) => p.id));
@@ -198,6 +198,17 @@ export default function HomeScreen() {
   };
 
   const handleQuickAction = (actionId: QuickActionId) => {
+    if (actionId === 'add-tenant') {
+      if (selectedPropertyId && selectedPropertyId !== 'all') {
+        router.push({
+          pathname: '/tenants/add-tenant',
+          params: { propertyId: selectedPropertyId },
+        });
+      } else {
+        router.push('/tenants/add-tenant');
+      }
+      return;
+    }
     if (actionId === 'view-dues') {
       navigateToFinanceSection('due');
       return;
@@ -221,7 +232,10 @@ export default function HomeScreen() {
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          showEmptyState && styles.scrollContentCentered,
+        ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <View style={styles.topBand}>
@@ -229,11 +243,13 @@ export default function HomeScreen() {
             <HomeHeader
               firstName={verifiedFirstName}
               propertySelector={
-                <PropertySelector
-                  selectedLabel={selectedPropertyLabel}
-                  hasProperties={hasProperties}
-                  onPress={() => setIsPropertySheetVisible(true)}
-                />
+                hasProperties ? (
+                  <PropertySelector
+                    selectedLabel={selectedPropertyLabel}
+                    hasProperties={hasProperties}
+                    onPress={() => setIsPropertySheetVisible(true)}
+                  />
+                ) : undefined
               }
               onPressProfile={() => router.navigate('/settings')}
               onPressWhatsAppSupport={handlePressWhatsAppSupport}
@@ -246,16 +262,19 @@ export default function HomeScreen() {
               }
             />
 
-            <GlobalSearchBar
-              query={searchQuery}
-              onChangeQuery={setSearchQuery}
-              results={searchResults}
-              onSelectResult={handleSelectSearchResult}
-            />
+            {hasProperties ? (
+              <GlobalSearchBar
+                query={searchQuery}
+                onChangeQuery={setSearchQuery}
+                results={searchResults}
+                onSelectResult={handleSelectSearchResult}
+              />
+            ) : null}
           </View>
         </View>
 
-        <View style={styles.bodyInner}>
+        <View
+          style={[styles.bodyInner, showEmptyState && styles.bodyInnerCentered]}>
           {isLoading ? (
             <View style={styles.paddedBlock}>
               <HomeLoadingState />
@@ -267,30 +286,10 @@ export default function HomeScreen() {
                 onRetry={() => setErrorMessage(null)}
               />
             </View>
+          ) : !hasProperties ? (
+            <FirstPropertyEmptyState onAddProperty={handlePressAddProperty} />
           ) : (
             <>
-              {!hasProperties ? (
-                <View style={styles.paddedBlock}>
-                  <View style={styles.noPropertiesBanner}>
-                    <View style={styles.emptyIconWrap}>
-                      <Building2 size={24} color={Colors.light.primary} strokeWidth={1.9} />
-                    </View>
-                    <Text style={styles.emptyTitle}>No properties added yet</Text>
-                    <Text style={styles.emptyMessage}>
-                      Add your first PG or hostel property to start tracking rooms, tenants, and finances.
-                    </Text>
-                    <Pressable
-                      onPress={handlePressAddProperty}
-                      accessibilityRole="button"
-                      accessibilityLabel="Add New Property"
-                      style={({ pressed }) => [styles.emptyCta, pressed && styles.pressed]}>
-                      <Plus size={16} color={Colors.light.surface} strokeWidth={2.2} />
-                      <Text style={styles.emptyCtaText}>Add New Property</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              ) : null}
-
               <FinanceOverview
                 metrics={financeMetrics}
                 selectedFilter={financeFilter}
@@ -324,14 +323,16 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
 
-      <PropertySelectionSheet
-        visible={isPropertySheetVisible}
-        properties={properties}
-        selectedPropertyId={selectedPropertyId}
-        onClose={() => setIsPropertySheetVisible(false)}
-        onSelect={selectProperty}
-        onAddNewProperty={handlePressAddProperty}
-      />
+      {hasProperties ? (
+        <PropertySelectionSheet
+          visible={isPropertySheetVisible}
+          properties={properties}
+          selectedPropertyId={selectedPropertyId}
+          onClose={() => setIsPropertySheetVisible(false)}
+          onSelect={selectProperty}
+          onAddNewProperty={handlePressAddProperty}
+        />
+      ) : null}
 
       <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
     </SafeAreaView>
@@ -350,13 +351,17 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: Spacing.five,
   },
+  scrollContentCentered: {
+    flexGrow: 1,
+    paddingBottom: Spacing.four,
+  },
   topBand: {
     width: '100%',
     backgroundColor: Colors.light.primaryMuted,
     borderBottomLeftRadius: 24,
     borderBottomRightRadius: 24,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#D0E3E5',
+    borderBottomColor: Colors.light.primaryBorder,
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
     paddingBottom: Spacing.three,
@@ -364,61 +369,22 @@ const styles = StyleSheet.create({
   topBandInner: {
     width: '100%',
     maxWidth: MaxContentWidth,
-    gap: 12,
+    gap: 10,
   },
   bodyInner: {
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
-    paddingTop: Spacing.three + 2,
-    gap: Spacing.three + 6,
+    paddingTop: 14,
+    gap: 18,
+  },
+  bodyInnerCentered: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingTop: 0,
   },
   paddedBlock: {
     paddingHorizontal: Spacing.three,
-  },
-  noPropertiesBanner: {
-    backgroundColor: Colors.light.surface,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
-    paddingHorizontal: Spacing.four,
-    paddingVertical: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.two,
-  },
-  emptyIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: Colors.light.primaryMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: Colors.light.text,
-  },
-  emptyMessage: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: Colors.light.textSecondary,
-    textAlign: 'center',
-  },
-  emptyCta: {
-    marginTop: Spacing.one,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.light.primary,
-    paddingHorizontal: Spacing.three + 2,
-    paddingVertical: 10,
-    borderRadius: 12,
-  },
-  emptyCtaText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: Colors.light.surface,
   },
   mockFooterNote: {
     fontSize: 11,
@@ -427,8 +393,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.one,
-  },
-  pressed: {
-    opacity: 0.72,
   },
 });

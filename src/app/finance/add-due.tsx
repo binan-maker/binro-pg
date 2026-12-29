@@ -239,7 +239,7 @@ export default function AddNewDueScreen() {
                     }
                   }}
                   placeholder="Enter amount"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={Colors.light.textMuted}
                   keyboardType="decimal-pad"
                   accessibilityLabel="Due Amount"
                   style={styles.amountInput}
@@ -290,7 +290,7 @@ export default function AddNewDueScreen() {
                 value={description}
                 onChangeText={setDescription}
                 placeholder="Add optional notes about this due"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={Colors.light.textMuted}
                 multiline
                 numberOfLines={4}
                 textAlignVertical="top"
@@ -404,24 +404,26 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   label: {
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
   },
   required: {
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
   },
   selectTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.two,
-    height: 50,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.surface,
     paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
   },
   selectText: {
     flex: 1,
@@ -429,12 +431,12 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   placeholderText: {
-    color: '#94A3B8',
+    color: Colors.light.textMuted,
   },
   amountInputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 50,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
@@ -451,7 +453,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     color: Colors.light.text,
-    paddingVertical: 0,
+    paddingVertical: 10,
     fontVariant: ['tabular-nums'],
   },
   dateRow: {
@@ -478,12 +480,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   errorText: {
-    fontSize: 12,
-    color: Colors.light.expense,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: Colors.light.expenseText,
   },
   mockNote: {
-    fontSize: 12,
-    lineHeight: 17,
+    fontSize: 12.5,
+    lineHeight: 18,
     color: Colors.light.textSecondary,
     textAlign: 'center',
     paddingTop: Spacing.one,
@@ -499,7 +502,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.two,
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 14,
     backgroundColor: Colors.light.primary,
   },

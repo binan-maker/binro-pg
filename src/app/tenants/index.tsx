@@ -1,7 +1,17 @@
 import { useRouter } from 'expo-router';
-import { Building2, CalendarClock, ChevronDown, UserPlus } from 'lucide-react-native';
+import {
+  Building2,
+  CalendarClock,
+  ChevronDown,
+  Home,
+  MessageCircle,
+  Phone,
+  UserPlus,
+  Users,
+} from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -24,16 +34,38 @@ import {
   TenantsLoadingState,
 } from '@/components/tenants/tenants-state-views';
 import { TenantsSummaryRow } from '@/components/tenants/tenants-summary-row';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
+import { MOCK_TENANTS } from '@/data/mock-home-data';
+import { formatInrAmount } from '@/lib/room-form';
+import { formatTenantPhone } from '@/lib/tenant-form';
+import { ALL_PROPERTIES_ID } from '@/types/home';
 import type {
   TenantStatusListItem,
   TenantsSectionTab,
 } from '@/types/tenants';
+import { filterByProperty } from '@/utils/finance';
 import {
   buildTenantStatusSections,
   computeTenantsSummary,
 } from '@/utils/tenants';
+
+const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
+
+function sanitizePhoneForDial(raw?: string): string | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/[^0-9+]/g, '');
+  const digits = cleaned.replace(/[^0-9]/g, '');
+  return digits.length >= 10 ? cleaned : null;
+}
+
+function sanitizePhoneForWhatsApp(raw?: string): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/[^0-9]/g, '');
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length >= 11 && digits.length <= 15) return digits;
+  return null;
+}
 
 export default function TenantsScreen() {
   const router = useRouter();
@@ -63,11 +95,13 @@ export default function TenantsScreen() {
     return {
       properties,
       rooms: rooms.filter((r) => propertyIds.has(r.propertyId)),
-      tenants: tenants.filter((t) => propertyIds.has(t.propertyId)),
+      tenants: tenants.filter(
+        (t) => propertyIds.has(t.propertyId) && (isDemoMode || !MOCK_TENANT_IDS.has(t.id))
+      ),
       staff: staff.filter((s) => propertyIds.has(s.propertyId)),
       financialRecords: financialRecords.filter((f) => propertyIds.has(f.propertyId)),
     };
-  }, [properties, rooms, tenants, staff, financialRecords]);
+  }, [isDemoMode, properties, rooms, tenants, staff, financialRecords]);
 
   const summary = useMemo(
     () =>
@@ -90,6 +124,95 @@ export default function TenantsScreen() {
     [activeDataset, activeTenantStatuses, movedOutTenants, selectedPropertyId]
   );
 
+  const activeTenantsList = useMemo(() => {
+    const propertyMap = new Map(properties.map((p) => [p.id, p.name]));
+    const statusMap = new Map(activeTenantStatuses.map((s) => [s.tenantId, s.status]));
+    const dueByTenant = new Map<string, number>();
+
+    for (const record of activeDataset.financialRecords) {
+      if (record.type !== 'due' || !record.tenantId) continue;
+      dueByTenant.set(record.tenantId, (dueByTenant.get(record.tenantId) ?? 0) + record.amount);
+    }
+
+    return filterByProperty(activeDataset.tenants, selectedPropertyId).map((tenant) => {
+      const status = statusMap.get(tenant.id);
+      const displayPhone =
+        tenant.phone ||
+        (tenant.phoneNumber
+          ? formatTenantPhone(tenant.phoneCountryCode ?? '+91', tenant.phoneNumber)
+          : undefined);
+      return {
+        tenant,
+        propertyName: propertyMap.get(tenant.propertyId) ?? 'Property',
+        displayPhone,
+        pendingDueAmount: dueByTenant.get(tenant.id) ?? 0,
+        statusLabel:
+          status === 'notice'
+            ? 'Under Notice'
+            : status === 'ready_to_move_out'
+              ? 'Ready to Move Out'
+              : 'Active',
+        isNotice: status === 'notice' || status === 'ready_to_move_out',
+      };
+    });
+  }, [activeDataset.financialRecords, activeDataset.tenants, activeTenantStatuses, properties, selectedPropertyId]);
+
+  const handleCall = async (phone?: string) => {
+    const dialNumber = sanitizePhoneForDial(phone);
+    if (!dialNumber) {
+      setNotice({
+        title: 'Phone Number Unavailable',
+        message: 'A valid phone number is not available for this tenant.',
+      });
+      return;
+    }
+    try {
+      const url = `tel:${dialNumber}`;
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
+        setNotice({
+          title: 'Cannot Place Call',
+          message: 'Phone calling is not supported on this device.',
+        });
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      setNotice({
+        title: 'Cannot Place Call',
+        message: 'Unable to open the phone dialer right now.',
+      });
+    }
+  };
+
+  const handleWhatsApp = async (phone?: string) => {
+    const waNumber = sanitizePhoneForWhatsApp(phone);
+    if (!waNumber) {
+      setNotice({
+        title: 'Phone Number Unavailable',
+        message: 'A valid phone number is required to open WhatsApp.',
+      });
+      return;
+    }
+    try {
+      const url = `https://wa.me/${waNumber}`;
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
+        setNotice({
+          title: 'WhatsApp Unavailable',
+          message: 'WhatsApp could not be opened on this device.',
+        });
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      setNotice({
+        title: 'WhatsApp Unavailable',
+        message: 'Unable to open WhatsApp right now.',
+      });
+    }
+  };
+
   const handlePressSearch = () => {
     setNotice({
       title: 'Search — Specification Pending',
@@ -111,6 +234,17 @@ export default function TenantsScreen() {
 
   const handleAddNewProperty = () => {
     openAddPropertyModal();
+  };
+
+  const handlePressAddTenant = () => {
+    if (selectedPropertyId && selectedPropertyId !== ALL_PROPERTIES_ID) {
+      router.push({
+        pathname: '/tenants/add-tenant',
+        params: { propertyId: selectedPropertyId },
+      });
+      return;
+    }
+    router.push('/tenants/add-tenant');
   };
 
   const hasProperties = properties.length > 0;
@@ -192,6 +326,129 @@ export default function TenantsScreen() {
               <View style={styles.sectionBody}>
                 <TenantsSummaryRow summary={summary} />
 
+                {/* Active Tenants */}
+                <View style={styles.activeSection}>
+                  <View style={styles.activeSectionHeader}>
+                    <View style={styles.activeHeadingGroup}>
+                      <View style={styles.activeSectionIcon}>
+                        <Users size={15} color={Colors.light.primary} strokeWidth={2} />
+                      </View>
+                      <Text style={styles.activeHeading}>Active Tenants</Text>
+                    </View>
+                    <View style={styles.activeCountBadge}>
+                      <Text style={styles.activeCountText}>{activeTenantsList.length}</Text>
+                    </View>
+                  </View>
+
+                  {activeTenantsList.length > 0 ? (
+                    <View style={styles.activeList}>
+                      {activeTenantsList.map(
+                        ({
+                          tenant,
+                          propertyName,
+                          displayPhone,
+                          pendingDueAmount,
+                          statusLabel,
+                          isNotice,
+                        }) => {
+                          const initial = tenant.name.trim().charAt(0).toUpperCase() || 'T';
+                          return (
+                            <View key={tenant.id} style={styles.activeCard}>
+                              <View style={styles.activeTopRow}>
+                                <View style={styles.activeAvatar}>
+                                  <Text style={styles.activeAvatarText}>{initial}</Text>
+                                </View>
+                                <View style={styles.activeInfo}>
+                                  <View style={styles.activeNameRow}>
+                                    <Text style={styles.activeName} numberOfLines={1}>
+                                      {tenant.name}
+                                    </Text>
+                                    <View
+                                      style={[
+                                        styles.activeStatusBadge,
+                                        isNotice ? styles.badgeDue : styles.badgeOk,
+                                      ]}>
+                                      <Text
+                                        style={[
+                                          styles.activeStatusText,
+                                          isNotice ? styles.badgeDueText : styles.badgeOkText,
+                                        ]}>
+                                        {statusLabel}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                  <View style={styles.activeMetaRow}>
+                                    <Home size={12.5} color={Colors.light.primary} strokeWidth={2} />
+                                    <Text style={styles.activeMeta} numberOfLines={1}>
+                                      Room {tenant.roomNumber} · {tenant.bedLabel} · {propertyName}
+                                    </Text>
+                                  </View>
+                                  {displayPhone ? (
+                                    <Text style={styles.activeSubMeta} numberOfLines={1}>
+                                      {displayPhone}
+                                      {tenant.rentAmount !== undefined
+                                        ? ` · ${formatInrAmount(tenant.rentAmount)}/mo`
+                                        : ''}
+                                    </Text>
+                                  ) : null}
+                                </View>
+                              </View>
+
+                              <View style={styles.activeFooterRow}>
+                                <Text style={styles.activeDueLabel}>
+                                  Pending Dues:{' '}
+                                  <Text
+                                    style={
+                                      pendingDueAmount > 0
+                                        ? styles.activeDueDanger
+                                        : styles.activeDueOk
+                                    }>
+                                    {formatInrAmount(pendingDueAmount)}
+                                  </Text>
+                                </Text>
+
+                                <View style={styles.activeIconActions}>
+                                  <Pressable
+                                    onPress={() => handleCall(displayPhone)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Call ${tenant.name}`}
+                                    style={({ pressed }) => [
+                                      styles.contactBtn,
+                                      pressed && styles.pressed,
+                                    ]}>
+                                    <Phone size={15} color={Colors.light.primary} strokeWidth={2} />
+                                  </Pressable>
+                                  <Pressable
+                                    onPress={() => handleWhatsApp(displayPhone)}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`WhatsApp ${tenant.name}`}
+                                    style={({ pressed }) => [
+                                      styles.contactBtn,
+                                      styles.whatsappBtn,
+                                      pressed && styles.pressed,
+                                    ]}>
+                                    <MessageCircle size={15} color={Colors.light.successText} strokeWidth={2} />
+                                  </Pressable>
+                                </View>
+                              </View>
+                            </View>
+                          );
+                        }
+                      )}
+                    </View>
+                  ) : (
+                    <View style={styles.emptyCard}>
+                      <View style={styles.emptyIconWrap}>
+                        <Users size={22} color={Colors.light.primary} strokeWidth={1.8} />
+                      </View>
+                      <Text style={styles.emptyTitle}>No active tenants yet</Text>
+                      <Text style={styles.emptyMessage}>
+                        Tap Add Tenant to assign your first tenant to an available room.
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
                 <TenantStatusSection
                   title="Tenants Moved Out"
                   badgeLabel="Moved Out"
@@ -235,7 +492,7 @@ export default function TenantsScreen() {
         </ScrollView>
 
         <Pressable
-          onPress={() => router.push('/tenants/add-tenant')}
+          onPress={handlePressAddTenant}
           accessibilityRole="button"
           accessibilityLabel="Add Tenant"
           style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}>
@@ -278,7 +535,7 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: Colors.light.primaryMuted,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#D0E3E5',
+    borderBottomColor: Colors.light.primaryBorder,
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
   },
@@ -295,17 +552,14 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two + 4,
   },
   brand: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
     textTransform: 'uppercase',
     color: Colors.light.primary,
   },
   title: {
-    fontSize: 24,
-    lineHeight: 30,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    ...Typography.pageTitle,
     color: Colors.light.text,
   },
   propertyPill: {
@@ -319,11 +573,12 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
-    borderColor: '#C5DCDF',
+    borderColor: Colors.light.primaryBorder,
   },
   propertyPillText: {
     flexShrink: 1,
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
   },
@@ -362,8 +617,8 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   emptyMessage: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
@@ -386,19 +641,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pendingTitle: {
-    fontSize: 16,
-    fontWeight: '700',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
     textAlign: 'center',
   },
   pendingMessage: {
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 20,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
   mockFooterNote: {
-    fontSize: 11,
+    fontSize: 11.5,
     lineHeight: 16,
     color: Colors.light.textSecondary,
     textAlign: 'center',
@@ -408,9 +662,10 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: Spacing.three,
     bottom: Spacing.three,
-    height: 52,
+    minHeight: 50,
     paddingHorizontal: 18,
-    borderRadius: 26,
+    paddingVertical: 12,
+    borderRadius: 25,
     backgroundColor: Colors.light.primary,
     flexDirection: 'row',
     alignItems: 'center',
@@ -418,7 +673,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     ...Platform.select({
       ios: {
-        shadowColor: '#0F172A',
+        shadowColor: Colors.light.shadow,
         shadowOffset: { width: 0, height: 6 },
         shadowOpacity: 0.2,
         shadowRadius: 12,
@@ -438,6 +693,181 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: Colors.light.surface,
+  },
+  activeSection: {
+    gap: Spacing.two + 2,
+  },
+  activeSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  activeHeadingGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  activeSectionIcon: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    backgroundColor: Colors.light.primaryMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeHeading: {
+    flex: 1,
+    ...Typography.sectionHeading,
+    color: Colors.light.text,
+  },
+  activeCountBadge: {
+    minWidth: 28,
+    height: 24,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    backgroundColor: Colors.light.primaryMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.light.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeCountText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.light.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  activeList: {
+    gap: Spacing.two + 2,
+  },
+  activeCard: {
+    backgroundColor: Colors.light.surface,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.light.border,
+    padding: 14,
+    gap: 12,
+  },
+  activeTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  activeAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.light.primaryMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  activeAvatarText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: Colors.light.primary,
+  },
+  activeInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  activeNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  activeName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  activeStatusBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  badgeOk: {
+    backgroundColor: Colors.light.successMuted,
+  },
+  badgeDue: {
+    backgroundColor: Colors.light.dueMuted,
+  },
+  activeStatusText: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontWeight: '600',
+  },
+  badgeOkText: {
+    color: Colors.light.successText,
+  },
+  badgeDueText: {
+    color: Colors.light.due,
+  },
+  activeMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  activeMeta: {
+    flexShrink: 1,
+    fontSize: 13,
+    color: Colors.light.textSecondary,
+    fontWeight: '500',
+  },
+  activeSubMeta: {
+    fontSize: 12,
+    color: Colors.light.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  activeFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.light.border,
+  },
+  activeDueLabel: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.light.textSecondary,
+  },
+  activeDueOk: {
+    fontWeight: '600',
+    color: Colors.light.text,
+    fontVariant: ['tabular-nums'],
+  },
+  activeDueDanger: {
+    fontWeight: '600',
+    color: Colors.light.expenseText,
+    fontVariant: ['tabular-nums'],
+  },
+  activeIconActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  contactBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    backgroundColor: Colors.light.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  whatsappBtn: {
+    borderColor: Colors.light.successBorder,
+    backgroundColor: Colors.light.successMuted,
   },
   pressed: {
     opacity: 0.74,

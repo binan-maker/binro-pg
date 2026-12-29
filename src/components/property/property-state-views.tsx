@@ -1,7 +1,27 @@
-import { AlertTriangle, RefreshCw } from 'lucide-react-native';
+import { AlertTriangle, DoorOpen, RefreshCw } from 'lucide-react-native';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colors, Spacing } from '@/constants/theme';
+
+export function PropertyEmptyRoomsState() {
+  return (
+    <View
+      style={styles.emptyRoomsContainer}
+      accessibilityRole="text"
+      accessibilityLabel="No rooms added yet. Add your first room to start adding tenants and tracking beds.">
+      <DoorOpen
+        size={38}
+        color={Colors.light.primary}
+        strokeWidth={1.6}
+        style={styles.emptyRoomsIcon}
+      />
+      <Text style={styles.emptyRoomsTitle}>No rooms added yet</Text>
+      <Text style={styles.emptyRoomsDescription}>
+        Add your first room to start adding tenants and tracking beds.
+      </Text>
+    </View>
+  );
+}
 
 export function PropertyLoadingState() {
   return (
@@ -39,6 +59,33 @@ export function PropertyErrorState({
 }
 
 const styles = StyleSheet.create({
+  emptyRoomsContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.six,
+  },
+  emptyRoomsIcon: {
+    marginBottom: Spacing.three,
+  },
+  emptyRoomsTitle: {
+    fontSize: 19,
+    lineHeight: 26,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    color: Colors.light.text,
+    textAlign: 'center',
+    marginBottom: Spacing.two,
+  },
+  emptyRoomsDescription: {
+    maxWidth: 280,
+    fontSize: 14,
+    lineHeight: 21,
+    fontWeight: '400',
+    color: Colors.light.textSecondary,
+    textAlign: 'center',
+  },
   container: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -60,14 +107,15 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   title: {
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '600',
     color: Colors.light.text,
     textAlign: 'center',
   },
   subtitle: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },

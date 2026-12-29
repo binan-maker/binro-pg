@@ -53,17 +53,11 @@ function TabButton({ label, sfIcon, androidIcon, isFocused, ...props }: TabButto
       accessibilityState={{ selected: Boolean(isFocused) }}
       accessibilityLabel={label}
       style={({ pressed }) => [styles.tabButton, pressed && styles.pressed]}>
-      <View
-        style={[
-          styles.iconPill,
-          isFocused && { backgroundColor: colors.primaryMuted },
-        ]}>
-        <SymbolView
-          tintColor={tintColor}
-          name={{ ios: sfIcon, android: androidIcon, web: androidIcon }}
-          size={22}
-        />
-      </View>
+      <SymbolView
+        tintColor={tintColor}
+        name={{ ios: sfIcon, android: androidIcon, web: androidIcon }}
+        size={22}
+      />
       <Text
         numberOfLines={1}
         style={[
@@ -111,17 +105,11 @@ const styles = StyleSheet.create({
   },
   tabButton: {
     flex: 1,
+    minHeight: 57,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
+    gap: 5,
     paddingVertical: Spacing.one,
-  },
-  iconPill: {
-    width: 52,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   label: {
     fontSize: 12,

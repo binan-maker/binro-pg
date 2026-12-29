@@ -1,7 +1,7 @@
 import { AlertCircle, FileText, Home, User } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import type { PendingDueTenantItem } from '@/types/home';
 import {
   formatINR,
@@ -137,9 +137,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two + 2,
   },
   heading: {
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: '700',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   listStack: {
@@ -177,7 +175,7 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 15,
     lineHeight: 20,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.light.text,
   },
   metaRow: {
@@ -194,16 +192,16 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   metaText: {
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 12.5,
+    lineHeight: 17,
     fontWeight: '500',
     color: Colors.light.textSecondary,
     flexShrink: 1,
   },
   subMeta: {
-    fontSize: 11,
-    lineHeight: 15,
-    color: '#94A3B8',
+    fontSize: 12,
+    lineHeight: 16.5,
+    color: Colors.light.textMuted,
   },
   rightCol: {
     alignItems: 'center',
@@ -222,23 +220,23 @@ const styles = StyleSheet.create({
   },
   amountPillDue: {
     backgroundColor: Colors.light.dueMuted,
-    borderColor: '#F3D28B',
+    borderColor: Colors.light.dueBorder,
   },
   amountPillOverdue: {
     backgroundColor: Colors.light.expenseMuted,
-    borderColor: '#F5B8C4',
+    borderColor: Colors.light.expenseBorder,
   },
   amountText: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '700',
+    fontSize: 14.5,
+    lineHeight: 19,
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   amountTextDue: {
     color: Colors.light.due,
   },
   amountTextOverdue: {
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
   },
   statusBadge: {
     paddingHorizontal: 8,
@@ -254,16 +252,16 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.expenseMuted,
   },
   statusBadgeText: {
-    fontSize: 10,
-    lineHeight: 13,
-    fontWeight: '700',
-    letterSpacing: 0.4,
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '600',
+    letterSpacing: 0.3,
   },
   statusBadgeTextDue: {
     color: Colors.light.due,
   },
   statusBadgeTextOverdue: {
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
   },
   footerCaption: {
     fontSize: 12,
@@ -291,13 +289,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   emptyTitle: {
-    fontSize: 15,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '600',
     color: Colors.light.text,
   },
   emptyMessage: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },

@@ -141,12 +141,12 @@ export function SelectionSheet({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 28, 0.4)',
+    backgroundColor: Colors.light.scrim,
     justifyContent: 'flex-end',
   },
   sheet: {
     width: '100%',
-    backgroundColor: Colors.light.primaryMuted,
+    backgroundColor: Colors.light.surface,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: Spacing.four,
@@ -157,8 +157,8 @@ const styles = StyleSheet.create({
     width: 48,
     height: 4,
     borderRadius: 2,
-    backgroundColor: Colors.light.primary,
-    opacity: 0.45,
+    backgroundColor: Colors.light.primaryLight,
+    opacity: 0.75,
     marginBottom: Spacing.three,
   },
   header: {
@@ -168,12 +168,13 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
     paddingBottom: Spacing.three,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#C5DCDF',
+    borderBottomColor: Colors.light.border,
   },
   heading: {
     flex: 1,
     fontSize: 18,
-    fontWeight: '700',
+    lineHeight: 24,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   closeButton: {
@@ -182,7 +183,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
-    borderColor: '#C5DCDF',
+    borderColor: Colors.light.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -200,10 +201,10 @@ const styles = StyleSheet.create({
   },
   optionDivider: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#D0E3E5',
+    borderBottomColor: Colors.light.border,
   },
   optionRowSelected: {
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    backgroundColor: Colors.light.primaryMuted,
   },
   optionText: {
     flex: 1,
@@ -218,8 +219,8 @@ const styles = StyleSheet.create({
     color: Colors.light.primary,
   },
   optionSubtitle: {
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 12.5,
+    lineHeight: 17.5,
     color: Colors.light.textSecondary,
   },
   radioOuter: {
@@ -227,7 +228,7 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 11,
     borderWidth: 1.8,
-    borderColor: '#94A3B8',
+    borderColor: Colors.light.borderStrong,
     backgroundColor: Colors.light.surface,
     alignItems: 'center',
     justifyContent: 'center',
@@ -253,7 +254,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: Colors.light.surface,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#C5DCDF',
+    borderColor: Colors.light.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -264,8 +265,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   emptyMessage: {
-    fontSize: 13,
-    lineHeight: 19,
+    fontSize: 13.5,
+    lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
@@ -277,7 +278,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   dismissText: {
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '600',
     color: Colors.light.surface,
   },

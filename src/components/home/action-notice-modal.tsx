@@ -58,7 +58,7 @@ export function ActionNoticeModal({ notice, onClose }: ActionNoticeModalProps) {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 28, 0.42)',
+    backgroundColor: Colors.light.scrim,
     justifyContent: 'center',
     alignItems: 'center',
     padding: Spacing.four,
@@ -97,7 +97,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 18,
     lineHeight: 24,
-    fontWeight: '700',
+    fontWeight: '600',
     color: Colors.light.text,
     marginBottom: Spacing.two,
   },
@@ -108,8 +108,8 @@ const styles = StyleSheet.create({
   },
   note: {
     marginTop: Spacing.two,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 12.5,
+    lineHeight: 18.5,
     color: Colors.light.primary,
     backgroundColor: Colors.light.primaryMuted,
     paddingHorizontal: Spacing.three,
@@ -119,7 +119,8 @@ const styles = StyleSheet.create({
   },
   confirmButton: {
     marginTop: Spacing.four,
-    height: 46,
+    minHeight: 48,
+    paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: Colors.light.primary,
     alignItems: 'center',

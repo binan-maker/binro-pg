@@ -2,9 +2,9 @@ import type { AndroidSymbol } from 'expo-symbols';
 import type { SFSymbol } from 'sf-symbols-typescript';
 
 export type AppTabConfig = {
-  name: 'index' | 'finance' | 'tenants' | 'property' | 'settings';
+  name: 'index' | 'finance' | 'tenants' | 'property';
   title: string;
-  href: '/' | '/finance' | '/tenants' | '/property' | '/settings';
+  href: '/' | '/finance' | '/tenants' | '/property';
   sfIcon: {
     default: SFSymbol;
     selected: SFSymbol;
@@ -40,12 +40,5 @@ export const APP_TABS: readonly AppTabConfig[] = [
     href: '/property',
     sfIcon: { default: 'building.2', selected: 'building.2.fill' },
     androidIcon: 'apartment',
-  },
-  {
-    name: 'settings',
-    title: 'Settings',
-    href: '/settings',
-    sfIcon: { default: 'gearshape', selected: 'gearshape.fill' },
-    androidIcon: 'settings',
   },
 ] as const;

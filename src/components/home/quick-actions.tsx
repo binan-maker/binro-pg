@@ -111,7 +111,7 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
           accessibilityLabel="View all quick actions"
           style={({ pressed }) => [styles.viewMoreButton, pressed && styles.pressed]}>
           <Text style={styles.viewMoreText}>View More</Text>
-          <ChevronRight size={15} color={Colors.light.primary} strokeWidth={2.2} />
+          <ChevronRight size={16} color={Colors.light.primary} strokeWidth={2} />
         </Pressable>
       </View>
 
@@ -137,10 +137,10 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
                   styles.iconBox,
                   action.tone !== 'primary' && {
                     backgroundColor: colors.muted,
-                    borderColor: action.tone === 'due' ? '#F3D28B' : '#F5B8C4',
+                    borderColor: action.tone === 'due' ? Colors.light.dueBorder : Colors.light.expenseBorder,
                   },
                 ]}>
-                <IconComponent size={24} color={colors.accent} strokeWidth={1.9} />
+                <IconComponent size={23} color={colors.accent} strokeWidth={1.75} />
               </View>
               <Text style={styles.label} numberOfLines={2}>
                 {action.label}
@@ -187,7 +187,7 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
                 accessibilityRole="button"
                 accessibilityLabel="Close All Quick Actions"
                 style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}>
-                <X size={20} color={Colors.light.textSecondary} strokeWidth={2} />
+                <X size={17} color={Colors.light.textSecondary} strokeWidth={1.8} />
               </Pressable>
             </View>
 
@@ -217,10 +217,10 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
                         styles.sheetIconBox,
                         action.tone !== 'primary' && {
                           backgroundColor: colors.muted,
-                          borderColor: action.tone === 'due' ? '#F3D28B' : '#F5B8C4',
+                          borderColor: action.tone === 'due' ? Colors.light.dueBorder : Colors.light.expenseBorder,
                         },
                       ]}>
-                      <IconComponent size={24} color={colors.accent} strokeWidth={1.9} />
+                      <IconComponent size={23} color={colors.accent} strokeWidth={1.75} />
                     </View>
                     <Text style={styles.sheetLabel} numberOfLines={2}>
                       {action.label}
@@ -258,20 +258,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   heading: {
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: '700',
+    fontSize: 18.5,
+    lineHeight: 24,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   viewMoreButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
-    paddingVertical: 2,
+    gap: 3,
+    minHeight: 36,
+    paddingVertical: 4,
+    paddingHorizontal: 4,
   },
   viewMoreText: {
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '500',
     color: Colors.light.primary,
   },
   carouselContent: {
@@ -279,13 +282,13 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   carouselItem: {
-    width: 72,
+    width: 80,
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
   },
   iconBox: {
-    width: 62,
-    height: 62,
+    width: 56,
+    height: 56,
     borderRadius: 16,
     backgroundColor: Colors.light.surface,
     borderWidth: StyleSheet.hairlineWidth,
@@ -294,9 +297,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   label: {
-    fontSize: 12,
-    lineHeight: 15,
-    fontWeight: '500',
+    fontSize: 13.5,
+    lineHeight: 18,
+    fontWeight: '400',
     color: Colors.light.text,
     textAlign: 'center',
   },
@@ -319,7 +322,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 28, 0.4)',
+    backgroundColor: Colors.light.scrim,
     justifyContent: 'flex-end',
   },
   sheet: {
@@ -348,14 +351,15 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.light.border,
   },
   sheetTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 18.5,
+    lineHeight: 24,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   closeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: Colors.light.backgroundElement,
     alignItems: 'center',
     justifyContent: 'center',
@@ -363,18 +367,18 @@ const styles = StyleSheet.create({
   sheetGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    paddingTop: Spacing.three + 4,
+    paddingTop: Spacing.three,
     paddingBottom: Spacing.two,
-    rowGap: 18,
+    rowGap: 16,
     columnGap: '2.4%',
   },
   sheetItem: {
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
   },
   sheetIconBox: {
-    width: 62,
-    height: 62,
+    width: 56,
+    height: 56,
     borderRadius: 16,
     backgroundColor: Colors.light.surface,
     borderWidth: StyleSheet.hairlineWidth,
@@ -383,9 +387,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sheetLabel: {
-    fontSize: 12,
-    lineHeight: 15,
-    fontWeight: '500',
+    fontSize: 13.5,
+    lineHeight: 18,
+    fontWeight: '400',
     color: Colors.light.text,
     textAlign: 'center',
   },

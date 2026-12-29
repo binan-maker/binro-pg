@@ -201,7 +201,7 @@ export default function AddNewExpenseScreen() {
                     if (errors.amount) setErrors((prev) => ({ ...prev, amount: undefined }));
                   }}
                   placeholder="Enter amount"
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={Colors.light.textMuted}
                   keyboardType="decimal-pad"
                   accessibilityLabel="Expense Amount"
                   style={styles.amountInput}
@@ -263,7 +263,7 @@ export default function AddNewExpenseScreen() {
                 value={transactionId}
                 onChangeText={setTransactionId}
                 placeholder="Enter UTR / Reference Number"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={Colors.light.textMuted}
                 autoCapitalize="characters"
                 accessibilityLabel="Transaction ID"
                 style={styles.textInput}
@@ -294,7 +294,7 @@ export default function AddNewExpenseScreen() {
                   if (errors.paidBy) setErrors((prev) => ({ ...prev, paidBy: undefined }));
                 }}
                 placeholder="Enter name"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={Colors.light.textMuted}
                 accessibilityLabel="Paid By"
                 style={[styles.textInput, Boolean(errors.paidBy) && styles.inputError]}
               />
@@ -313,7 +313,7 @@ export default function AddNewExpenseScreen() {
                   if (errors.paidTo) setErrors((prev) => ({ ...prev, paidTo: undefined }));
                 }}
                 placeholder="Enter payee or vendor name"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={Colors.light.textMuted}
                 accessibilityLabel="Paid To"
                 style={[styles.textInput, Boolean(errors.paidTo) && styles.inputError]}
               />
@@ -327,7 +327,7 @@ export default function AddNewExpenseScreen() {
                 value={description}
                 onChangeText={setDescription}
                 placeholder="Add optional expense notes"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={Colors.light.textMuted}
                 multiline
                 numberOfLines={3}
                 textAlignVertical="top"
@@ -447,24 +447,26 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   label: {
-    fontSize: 13,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
   },
   required: {
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
   },
   selectTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.two,
-    height: 50,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.surface,
     paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
   },
   selectText: {
     flex: 1,
@@ -472,12 +474,12 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
   },
   placeholderText: {
-    color: '#94A3B8',
+    color: Colors.light.textMuted,
   },
   amountInputWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 50,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
@@ -494,7 +496,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     color: Colors.light.text,
-    paddingVertical: 0,
+    paddingVertical: 10,
     fontVariant: ['tabular-nums'],
   },
   optionRow: {
@@ -507,7 +509,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
@@ -525,15 +529,16 @@ const styles = StyleSheet.create({
   },
   methodTextSelected: {
     color: Colors.light.primary,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   textInput: {
-    height: 50,
+    minHeight: 50,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.border,
     backgroundColor: Colors.light.surface,
     paddingHorizontal: Spacing.three,
+    paddingVertical: 10,
     fontSize: 15,
     color: Colors.light.text,
   },
@@ -580,7 +585,8 @@ const styles = StyleSheet.create({
     color: Colors.light.primary,
   },
   uploadHint: {
-    fontSize: 11,
+    fontSize: 12,
+    lineHeight: 16,
     color: Colors.light.textSecondary,
   },
   receiptPreviewCard: {
@@ -604,17 +610,18 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.light.border,
   },
   removeReceiptText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '600',
-    color: Colors.light.expense,
+    color: Colors.light.expenseText,
   },
   inputError: {
     borderColor: Colors.light.expense,
     borderWidth: 1,
   },
   errorText: {
-    fontSize: 12,
-    color: Colors.light.expense,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: Colors.light.expenseText,
   },
   bottomBar: {
     paddingTop: Spacing.two + 2,
@@ -627,7 +634,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: Spacing.two,
-    height: 50,
+    minHeight: 50,
+    paddingVertical: 12,
     borderRadius: 14,
     backgroundColor: Colors.light.primary,
   },

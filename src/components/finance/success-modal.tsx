@@ -27,7 +27,7 @@ export function SuccessModal({
       <View style={styles.backdrop}>
         <View style={styles.card}>
           <View style={styles.iconBadge}>
-            <CheckCircle2 size={28} color={Colors.light.primary} strokeWidth={2.2} />
+            <CheckCircle2 size={28} color={Colors.light.success} strokeWidth={2.2} />
           </View>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
@@ -46,7 +46,7 @@ export function SuccessModal({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(17, 24, 28, 0.42)',
+    backgroundColor: Colors.light.scrim,
     justifyContent: 'center',
     alignItems: 'center',
     padding: Spacing.four,
@@ -66,14 +66,15 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 18,
-    backgroundColor: Colors.light.primaryMuted,
+    backgroundColor: Colors.light.successMuted,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: Spacing.one,
   },
   title: {
     fontSize: 18,
-    fontWeight: '700',
+    lineHeight: 24,
+    fontWeight: '600',
     color: Colors.light.text,
     textAlign: 'center',
   },
@@ -86,7 +87,8 @@ const styles = StyleSheet.create({
   button: {
     marginTop: Spacing.three,
     width: '100%',
-    height: 46,
+    minHeight: 48,
+    paddingVertical: 12,
     borderRadius: 12,
     backgroundColor: Colors.light.primary,
     alignItems: 'center',

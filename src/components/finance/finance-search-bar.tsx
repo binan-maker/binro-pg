@@ -16,7 +16,7 @@ export function FinanceSearchBar({
   placeholder,
   accessibilityLabel,
 }: FinanceSearchBarProps) {
-  const hasValue = value.trim().length > 0;
+  const hasValue = value.length > 0;
 
   return (
     <View style={styles.container}>
@@ -25,7 +25,7 @@ export function FinanceSearchBar({
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor="#94A3B8"
+        placeholderTextColor={Colors.light.textMuted}
         returnKeyType="search"
         autoCorrect={false}
         autoCapitalize="none"
@@ -51,7 +51,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    height: 48,
+    minHeight: 46,
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
@@ -62,7 +62,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     color: Colors.light.text,
-    paddingVertical: 0,
+    paddingVertical: 10,
   },
   clearButton: {
     width: 26,
