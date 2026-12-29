@@ -50,7 +50,7 @@ const lightPalette = {
   dueBorder: '#F3D28B',
 
   // Overlays and shadows
-  scrim: 'rgba(15, 23, 42, 0.42)',
+  scrim: 'rgba(15, 23, 42, 0.28)',
   shadow: '#0F172A',
 } as const;
 

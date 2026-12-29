@@ -6,7 +6,7 @@ import {
   User,
   X,
 } from 'lucide-react-native';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Colors, Spacing } from '@/constants/theme';
 import type { SearchResultItem } from '@/types/home';
@@ -29,7 +29,7 @@ export function GlobalSearchBar({
   return (
     <View style={styles.wrapper}>
       <View style={styles.inputContainer}>
-        <Search size={19} color={Colors.light.textMuted} strokeWidth={1.9} />
+        <Search size={21} color={Colors.light.textMuted} strokeWidth={1.9} />
         <TextInput
           value={query}
           onChangeText={onChangeQuery}
@@ -117,16 +117,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
-    minHeight: 52,
+    minHeight: 50,
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: Colors.light.primaryBorder,
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: 14,
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.light.shadow,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.05,
+        shadowRadius: 8,
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: '0 2px 8px rgba(15, 23, 42, 0.05)',
+      },
+    }),
   },
   input: {
     flex: 1,
-    fontSize: 15.5,
+    fontSize: 15,
     color: Colors.light.text,
     paddingVertical: 12,
   },

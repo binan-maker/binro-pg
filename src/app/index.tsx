@@ -7,7 +7,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
   ActionNoticeModal,
@@ -17,7 +18,6 @@ import { FinanceOverview } from '@/components/home/finance-overview';
 import { GlobalSearchBar } from '@/components/home/global-search-bar';
 import { HomeHeader } from '@/components/home/home-header';
 import {
-  FirstPropertyEmptyState,
   HomeErrorState,
   HomeLoadingState,
 } from '@/components/home/home-state-views';
@@ -97,6 +97,7 @@ const MISSING_ROUTE_MESSAGES: Partial<Record<QuickActionId, ActionNotice>> = {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, profile } = useAuth();
   const verifiedFirstName = useMemo(
     () => getVerifiedFirstName(profile, user?.id),
@@ -125,7 +126,6 @@ export default function HomeScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasProperties = properties.length > 0;
-  const showEmptyState = !isLoading && !errorMessage && !hasProperties;
 
   const activeDataset = useMemo(() => {
     const propertyIds = new Set(properties.map((p) => p.id));
@@ -234,22 +234,37 @@ export default function HomeScreen() {
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
-          showEmptyState && styles.scrollContentCentered,
+          { paddingBottom: 108 + Math.max(insets.bottom, 10) },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <View style={styles.topBand}>
+          <Svg
+            style={StyleSheet.absoluteFill}
+            width="100%"
+            height="100%"
+            preserveAspectRatio="none"
+            pointerEvents="none">
+            <Defs>
+              <LinearGradient id="homeRootHeaderGrad" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor="#DCEBFF" stopOpacity="1" />
+                <Stop offset="0.65" stopColor={Colors.light.primaryMuted} stopOpacity="1" />
+                <Stop offset="1" stopColor={Colors.light.background} stopOpacity="1" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeRootHeaderGrad)" />
+          </Svg>
           <View style={styles.topBandInner}>
             <HomeHeader
               firstName={verifiedFirstName}
               propertySelector={
-                hasProperties ? (
-                  <PropertySelector
-                    selectedLabel={selectedPropertyLabel}
-                    hasProperties={hasProperties}
-                    onPress={() => setIsPropertySheetVisible(true)}
-                  />
-                ) : undefined
+                <PropertySelector
+                  selectedLabel={
+                    hasProperties ? selectedPropertyLabel : 'Add Property'
+                  }
+                  hasProperties={hasProperties}
+                  onPress={() => setIsPropertySheetVisible(true)}
+                />
               }
               onPressProfile={() => router.navigate('/settings')}
               onPressWhatsAppSupport={handlePressWhatsAppSupport}
@@ -273,8 +288,7 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        <View
-          style={[styles.bodyInner, showEmptyState && styles.bodyInnerCentered]}>
+        <View style={styles.bodyInner}>
           {isLoading ? (
             <View style={styles.paddedBlock}>
               <HomeLoadingState />
@@ -286,8 +300,6 @@ export default function HomeScreen() {
                 onRetry={() => setErrorMessage(null)}
               />
             </View>
-          ) : !hasProperties ? (
-            <FirstPropertyEmptyState onAddProperty={handlePressAddProperty} />
           ) : (
             <>
               <FinanceOverview
@@ -323,16 +335,14 @@ export default function HomeScreen() {
         </View>
       </ScrollView>
 
-      {hasProperties ? (
-        <PropertySelectionSheet
-          visible={isPropertySheetVisible}
-          properties={properties}
-          selectedPropertyId={selectedPropertyId}
-          onClose={() => setIsPropertySheetVisible(false)}
-          onSelect={selectProperty}
-          onAddNewProperty={handlePressAddProperty}
-        />
-      ) : null}
+      <PropertySelectionSheet
+        visible={isPropertySheetVisible}
+        properties={properties}
+        selectedPropertyId={selectedPropertyId}
+        onClose={() => setIsPropertySheetVisible(false)}
+        onSelect={selectProperty}
+        onAddNewProperty={handlePressAddProperty}
+      />
 
       <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
     </SafeAreaView>
@@ -342,46 +352,34 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.primaryMuted,
+    backgroundColor: '#DCEBFF',
   },
   scrollView: {
     flex: 1,
     backgroundColor: Colors.light.background,
   },
   scrollContent: {
-    paddingBottom: Spacing.five,
-  },
-  scrollContentCentered: {
-    flexGrow: 1,
-    paddingBottom: Spacing.four,
+    paddingBottom: 118,
   },
   topBand: {
     width: '100%',
     backgroundColor: Colors.light.primaryMuted,
-    borderBottomLeftRadius: 24,
-    borderBottomRightRadius: 24,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.primaryBorder,
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
-    paddingBottom: Spacing.three,
+    paddingBottom: 16,
+    overflow: 'hidden',
   },
   topBandInner: {
     width: '100%',
     maxWidth: MaxContentWidth,
-    gap: 10,
+    gap: 14,
   },
   bodyInner: {
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
-    paddingTop: 14,
-    gap: 18,
-  },
-  bodyInnerCentered: {
-    flex: 1,
-    justifyContent: 'center',
-    paddingTop: 0,
+    paddingTop: 10,
+    gap: 20,
   },
   paddedBlock: {
     paddingHorizontal: Spacing.three,

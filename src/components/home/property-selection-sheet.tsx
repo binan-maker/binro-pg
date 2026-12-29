@@ -1,8 +1,6 @@
 import { Building2, CirclePlus, LayoutGrid, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 import { Colors } from '@/constants/theme';
 import { ALL_PROPERTIES_ID, type MockProperty } from '@/types/home';
 
@@ -27,7 +26,6 @@ type PropertySelectionSheetProps = {
 const SHEET_DISMISS_DELAY_MS = 220;
 
 const SHEET_COLORS = {
-  scrim: Colors.light.scrim,
   background: Colors.light.surface,
   handle: Colors.light.primaryLight,
   title: Colors.light.text,
@@ -82,12 +80,11 @@ export function PropertySelectionSheet({
     }
 
     if (pendingAddPropertyRef.current) {
-      // iOS triggers Modal.onDismiss reliably; Android and web fall back to this timer
-      // so the selection sheet finishes closing before the Add Property modal appears.
-      const delay = Platform.OS === 'ios' ? 400 : SHEET_DISMISS_DELAY_MS;
+      // Fallback timer in case a platform does not deliver onDismiss promptly;
+      // cleared immediately when SheetOverlayModal invokes onDismiss.
       dismissTimerRef.current = setTimeout(() => {
         flushPendingAddProperty();
-      }, delay);
+      }, SHEET_DISMISS_DELAY_MS + 100);
     }
 
     return () => {
@@ -112,30 +109,19 @@ export function PropertySelectionSheet({
   const isAllSelected = selectedPropertyId === ALL_PROPERTIES_ID;
 
   return (
-    <Modal
+    <SheetOverlayModal
       visible={visible}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
+      onRequestClose={handleClose}
       onDismiss={flushPendingAddProperty}
-      onRequestClose={handleClose}>
-      <View style={styles.backdrop}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={handleClose}
-          accessibilityLabel="Close property selector"
-        />
-
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.sheet,
-            {
-              maxHeight: sheetMaxHeight,
-              paddingBottom: Math.max(insets.bottom, 16) + 8,
-            },
-          ]}>
-          <View style={styles.handle} />
+      backdropAccessibilityLabel="Close property selector"
+      sheetStyle={[
+        styles.sheet,
+        {
+          maxHeight: sheetMaxHeight,
+          paddingBottom: Math.max(insets.bottom, 16) + 8,
+        },
+      ]}>
+      <View style={styles.handle} />
 
           <View style={styles.header}>
             <Text style={styles.heading} accessibilityRole="header">
@@ -221,17 +207,15 @@ export function PropertySelectionSheet({
             </View>
           )}
 
-          <Pressable
-            onPress={handlePressAddNewProperty}
-            accessibilityRole="button"
-            accessibilityLabel="Add New Property"
-            style={({ pressed }) => [styles.addButton, pressed && styles.addButtonPressed]}>
-            <CirclePlus size={19} color={SHEET_COLORS.addButtonText} strokeWidth={1.7} />
-            <Text style={styles.addButtonText}>Add New Property</Text>
-          </Pressable>
-        </View>
-      </View>
-    </Modal>
+      <Pressable
+        onPress={handlePressAddNewProperty}
+        accessibilityRole="button"
+        accessibilityLabel="Add New Property"
+        style={({ pressed }) => [styles.addButton, pressed && styles.addButtonPressed]}>
+        <CirclePlus size={19} color={SHEET_COLORS.addButtonText} strokeWidth={1.7} />
+        <Text style={styles.addButtonText}>Add New Property</Text>
+      </Pressable>
+    </SheetOverlayModal>
   );
 }
 
@@ -244,11 +228,6 @@ function RadioIndicator({ selected }: { selected: boolean }) {
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: SHEET_COLORS.scrim,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     width: '100%',
     backgroundColor: SHEET_COLORS.background,

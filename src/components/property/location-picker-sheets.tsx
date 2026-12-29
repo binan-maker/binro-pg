@@ -22,13 +22,18 @@ import {
   View,
 } from 'react-native';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import {
+  SHEET_CLOSE_DURATION_MS,
+  SHEET_CLOSE_EASING,
+  SHEET_OPEN_DURATION_MS,
+  SHEET_OPEN_EASING,
+} from '@/components/ui/sheet-overlay-modal';
 import { Colors, Spacing } from '@/constants/theme';
 import {
   OTHER_CITY_LABEL,
@@ -38,8 +43,6 @@ import {
 } from '@/lib/locations';
 
 const ROW_HEIGHT = 52;
-const OPEN_DURATION_MS = 210;
-const CLOSE_DURATION_MS = 150;
 const INITIAL_VISIBLE_ROWS = 12;
 const BATCH_ROWS = 10;
 const BATCH_PERIOD_MS = 40;
@@ -267,12 +270,12 @@ function useSheetSlideAnimation(isKeyboardVisible: boolean) {
   useEffect(() => {
     progress.value = closing
       ? withTiming(0, {
-          duration: CLOSE_DURATION_MS,
-          easing: Easing.in(Easing.cubic),
+          duration: SHEET_CLOSE_DURATION_MS,
+          easing: SHEET_CLOSE_EASING,
         })
       : withTiming(1, {
-          duration: OPEN_DURATION_MS,
-          easing: Easing.out(Easing.cubic),
+          duration: SHEET_OPEN_DURATION_MS,
+          easing: SHEET_OPEN_EASING,
         });
   }, [closing, progress]);
 
@@ -296,7 +299,7 @@ function useSheetSlideAnimation(isKeyboardVisible: boolean) {
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
       onFinished();
-    }, CLOSE_DURATION_MS);
+    }, SHEET_CLOSE_DURATION_MS);
   }, []);
 
   return { sheetHeight, progress, closing, animateClose };

@@ -386,7 +386,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.background,
   },
   scrollContent: {
-    paddingBottom: Spacing.five,
+    paddingBottom: 118,
   },
   topBand: {
     width: '100%',

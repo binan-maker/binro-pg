@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 import { Colors, Spacing } from '@/constants/theme';
 import {
   BED_OPTIONS,
@@ -140,30 +141,19 @@ function BottomSheetShell({
   const sheetMaxHeight = Math.max(300, Math.round(height * maxHeightRatio));
 
   return (
-    <Modal
+    <SheetOverlayModal
       visible={visible}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
+      onRequestClose={onClose}
       onDismiss={onDismiss}
-      onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={onClose}
-          accessibilityLabel={`Close ${title}`}
-        />
-
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.sheet,
-            {
-              maxHeight: sheetMaxHeight,
-              paddingBottom: Math.max(insets.bottom, Spacing.three) + 4,
-            },
-          ]}>
-          <View style={styles.handle} />
+      backdropAccessibilityLabel={`Close ${title}`}
+      sheetStyle={[
+        styles.sheet,
+        {
+          maxHeight: sheetMaxHeight,
+          paddingBottom: Math.max(insets.bottom, Spacing.three) + 4,
+        },
+      ]}>
+      <View style={styles.handle} />
 
           <View style={styles.sheetHeader}>
             <View style={styles.sheetHeadingWrap}>
@@ -188,9 +178,7 @@ function BottomSheetShell({
 
           {children}
           {footer}
-        </View>
-      </View>
-    </Modal>
+    </SheetOverlayModal>
   );
 }
 
@@ -915,11 +903,6 @@ export function PhotoSourceSheet({
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: SHEET_THEME.scrim,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     width: '100%',
     backgroundColor: SHEET_THEME.surface,

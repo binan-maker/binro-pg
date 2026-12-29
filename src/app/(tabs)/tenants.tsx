@@ -20,7 +20,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FinanceSearchBar } from '@/components/finance/finance-search-bar';
 import {
@@ -66,6 +66,8 @@ function sanitizePhoneForWhatsApp(raw?: string): string | null {
 
 export default function TenantsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const fabBottomOffset = Math.max(insets.bottom, 10) + 86;
   const {
     isDemoMode,
     properties,
@@ -243,7 +245,10 @@ export default function TenantsScreen() {
       <View style={styles.container}>
         <ScrollView
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: 80 + fabBottomOffset },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
           <View style={styles.topBand}>
@@ -482,7 +487,11 @@ export default function TenantsScreen() {
           onPress={handlePressAddTenant}
           accessibilityRole="button"
           accessibilityLabel="Add Tenant"
-          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}>
+          style={({ pressed }) => [
+            styles.fab,
+            { bottom: fabBottomOffset },
+            pressed && styles.fabPressed,
+          ]}>
           <UserPlus size={19} color={Colors.light.surface} strokeWidth={2.2} />
           <Text style={styles.fabLabel}>Add Tenant</Text>
         </Pressable>
@@ -516,7 +525,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingBottom: 96,
+    paddingBottom: 118,
   },
   topBand: {
     width: '100%',

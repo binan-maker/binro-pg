@@ -13,6 +13,11 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -24,6 +29,10 @@ import {
   KeyboardAwareScrollView,
   useKeyboardAwareForm,
 } from '@/components/ui/keyboard-aware-form';
+import {
+  SheetOverlayBackdrop,
+  useSheetOverlayTransition,
+} from '@/components/ui/sheet-overlay-modal';
 import { Colors, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
@@ -82,6 +91,7 @@ export function AddPropertyModal({
   onSubmitProperty,
 }: AddPropertyModalProps) {
   const backHandlerRef = useRef<(() => void) | null>(null);
+  const { mounted, progress } = useSheetOverlayTransition({ visible });
 
   const handleRequestClose = useCallback(() => {
     if (backHandlerRef.current) {
@@ -91,24 +101,35 @@ export function AddPropertyModal({
     onClose();
   }, [onClose]);
 
-  if (!visible) {
+  if (!mounted) {
     return null;
   }
 
   return (
     <Modal
-      visible={visible}
+      visible={mounted}
       transparent
-      animationType="slide"
+      animationType="none"
       statusBarTranslucent
       onRequestClose={handleRequestClose}>
-      <KeyboardAwareForm bottomSafeAreaInset={0}>
-        <AddPropertyModalBody
-          onClose={onClose}
-          onSubmitProperty={onSubmitProperty}
-          backHandlerRef={backHandlerRef}
+      <View
+        style={styles.modalOverlayRoot}
+        pointerEvents={visible ? 'auto' : 'none'}>
+        <SheetOverlayBackdrop
+          progress={progress}
+          onPress={handleRequestClose}
+          accessibilityLabel="Dismiss Add Property sheet"
         />
-      </KeyboardAwareForm>
+
+        <KeyboardAwareForm bottomSafeAreaInset={0}>
+          <AddPropertyModalBody
+            onClose={onClose}
+            onSubmitProperty={onSubmitProperty}
+            backHandlerRef={backHandlerRef}
+            progress={progress}
+          />
+        </KeyboardAwareForm>
+      </View>
     </Modal>
   );
 }
@@ -117,6 +138,7 @@ type AddPropertyModalBodyProps = {
   onClose: () => void;
   onSubmitProperty: (input: AddPropertyInput) => MockProperty | Promise<MockProperty>;
   backHandlerRef: { current: (() => void) | null };
+  progress: SharedValue<number>;
 };
 
 type ActiveLocationSheet = 'state' | 'city' | null;
@@ -137,6 +159,7 @@ function AddPropertyModalBody({
   onClose,
   onSubmitProperty,
   backHandlerRef,
+  progress,
 }: AddPropertyModalBodyProps) {
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
@@ -145,6 +168,10 @@ function AddPropertyModalBody({
   const isCompact = windowWidth < 360 || windowHeight < 680;
   const topMargin = Math.max(insets.top + Spacing.two, Spacing.three);
   const preferredSheetMaxHeight = Math.round(windowHeight * 0.92);
+  const sheetSlideDistance = useSharedValue(preferredSheetMaxHeight);
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: (1 - progress.value) * sheetSlideDistance.value }],
+  }));
 
   const [name, setName] = useState('');
   const [ownerName, setOwnerName] = useState('');
@@ -519,9 +546,19 @@ function AddPropertyModalBody({
         accessibilityLabel="Dismiss Add Property sheet"
       />
 
-      <View
+      <Animated.View
         accessibilityViewIsModal
-        style={[styles.sheet, { maxHeight: preferredSheetMaxHeight }]}>
+        onLayout={(event) => {
+          const measuredHeight = event.nativeEvent.layout.height;
+          if (measuredHeight > 0) {
+            sheetSlideDistance.value = measuredHeight + 24;
+          }
+        }}
+        style={[
+          styles.sheet,
+          { maxHeight: preferredSheetMaxHeight },
+          sheetAnimatedStyle,
+        ]}>
         <View style={styles.handle} />
 
         <View style={[styles.header, isCompact && styles.headerCompact]}>
@@ -1014,7 +1051,7 @@ function AddPropertyModalBody({
             </Text>
           </Pressable>
         </View>
-      </View>
+      </Animated.View>
 
       <StateSelectionSheet
         visible={activeLocationSheet === 'state'}
@@ -1039,9 +1076,11 @@ function AddPropertyModalBody({
 }
 
 const styles = StyleSheet.create({
+  modalOverlayRoot: {
+    flex: 1,
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: Colors.light.scrim,
     alignItems: 'center',
     justifyContent: 'flex-end',
   },

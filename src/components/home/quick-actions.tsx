@@ -18,7 +18,7 @@ import {
 } from 'lucide-react-native';
 import { useState } from 'react';
 import {
-  Modal,
+  Platform,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Pressable,
@@ -29,6 +29,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 
 import { Colors, Spacing } from '@/constants/theme';
 
@@ -111,7 +113,7 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
           accessibilityLabel="View all quick actions"
           style={({ pressed }) => [styles.viewMoreButton, pressed && styles.pressed]}>
           <Text style={styles.viewMoreText}>View More</Text>
-          <ChevronRight size={16} color={Colors.light.primary} strokeWidth={2} />
+          <ChevronRight size={16} color={Colors.light.text} strokeWidth={2.2} />
         </Pressable>
       </View>
 
@@ -132,15 +134,8 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
               accessibilityRole="button"
               accessibilityLabel={action.label}
               style={({ pressed }) => [styles.carouselItem, pressed && styles.tilePressed]}>
-              <View
-                style={[
-                  styles.iconBox,
-                  action.tone !== 'primary' && {
-                    backgroundColor: colors.muted,
-                    borderColor: action.tone === 'due' ? Colors.light.dueBorder : Colors.light.expenseBorder,
-                  },
-                ]}>
-                <IconComponent size={23} color={colors.accent} strokeWidth={1.75} />
+              <View style={styles.iconBox}>
+                <IconComponent size={24} color={colors.accent} strokeWidth={1.75} />
               </View>
               <Text style={styles.label} numberOfLines={2}>
                 {action.label}
@@ -157,27 +152,18 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
         })}
       </View>
 
-      <Modal
+      <SheetOverlayModal
         visible={sheetVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSheetVisible(false)}>
-        <View style={styles.backdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setSheetVisible(false)}
-            accessibilityLabel="Close All Quick Actions sheet"
-          />
-
-          <View
-            style={[
-              styles.sheet,
-              {
-                maxHeight: sheetMaxHeight,
-                paddingBottom: Math.max(insets.bottom, Spacing.four),
-              },
-            ]}>
-            <View style={styles.handle} />
+        onRequestClose={() => setSheetVisible(false)}
+        backdropAccessibilityLabel="Close All Quick Actions sheet"
+        sheetStyle={[
+          styles.sheet,
+          {
+            maxHeight: sheetMaxHeight,
+            paddingBottom: Math.max(insets.bottom, Spacing.four),
+          },
+        ]}>
+        <View style={styles.handle} />
 
             <View style={styles.sheetHeader}>
               <Text style={styles.sheetTitle}>All Quick Actions</Text>
@@ -212,15 +198,8 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
                       { width: sheetTileWidth },
                       pressed && styles.tilePressed,
                     ]}>
-                    <View
-                      style={[
-                        styles.sheetIconBox,
-                        action.tone !== 'primary' && {
-                          backgroundColor: colors.muted,
-                          borderColor: action.tone === 'due' ? Colors.light.dueBorder : Colors.light.expenseBorder,
-                        },
-                      ]}>
-                      <IconComponent size={23} color={colors.accent} strokeWidth={1.75} />
+                    <View style={styles.sheetIconBox}>
+                      <IconComponent size={24} color={colors.accent} strokeWidth={1.75} />
                     </View>
                     <Text style={styles.sheetLabel} numberOfLines={2}>
                       {action.label}
@@ -229,21 +208,19 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
                 );
               })}
             </ScrollView>
-          </View>
-        </View>
-      </Modal>
+      </SheetOverlayModal>
     </View>
   );
 }
 
 function getActionTone(tone: QuickActionItem['tone']) {
   if (tone === 'due') {
-    return { accent: Colors.light.due, muted: Colors.light.dueMuted };
+    return { accent: Colors.light.due };
   }
   if (tone === 'expense') {
-    return { accent: Colors.light.expense, muted: Colors.light.expenseMuted };
+    return { accent: Colors.light.expenseText };
   }
-  return { accent: Colors.light.primary, muted: Colors.light.primaryMuted };
+  return { accent: Colors.light.text };
 }
 
 const styles = StyleSheet.create({
@@ -258,48 +235,63 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   heading: {
-    fontSize: 18.5,
-    lineHeight: 24,
-    fontWeight: '600',
+    fontSize: 18,
+    lineHeight: 23,
+    fontWeight: '700',
     color: Colors.light.text,
   },
   viewMoreButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    minHeight: 36,
+    gap: 2,
+    minHeight: 34,
     paddingVertical: 4,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   viewMoreText: {
     fontSize: 14,
     lineHeight: 19,
     fontWeight: '500',
-    color: Colors.light.primary,
+    color: Colors.light.text,
   },
   carouselContent: {
     paddingHorizontal: Spacing.three,
+    paddingVertical: 2,
     gap: 12,
   },
   carouselItem: {
-    width: 80,
+    width: 72,
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
   },
   iconBox: {
-    width: 56,
-    height: 56,
+    width: 64,
+    height: 64,
     borderRadius: 16,
     backgroundColor: Colors.light.surface,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: Colors.light.border,
     alignItems: 'center',
     justifyContent: 'center',
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.light.shadow,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 5,
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: '0 2px 5px rgba(15, 23, 42, 0.04)',
+      },
+    }),
   },
   label: {
-    fontSize: 13.5,
-    lineHeight: 18,
-    fontWeight: '400',
+    fontSize: 12.5,
+    lineHeight: 16.5,
+    fontWeight: '500',
     color: Colors.light.text,
     textAlign: 'center',
   },
@@ -314,16 +306,11 @@ const styles = StyleSheet.create({
     width: 6,
     height: 5,
     borderRadius: 3,
-    backgroundColor: Colors.light.border,
+    backgroundColor: Colors.light.borderStrong,
   },
   dotActive: {
-    width: 18,
+    width: 22,
     backgroundColor: Colors.light.primary,
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: Colors.light.scrim,
-    justifyContent: 'flex-end',
   },
   sheet: {
     width: '100%',
@@ -377,11 +364,11 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   sheetIconBox: {
-    width: 56,
-    height: 56,
+    width: 60,
+    height: 60,
     borderRadius: 16,
     backgroundColor: Colors.light.surface,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: Colors.light.border,
     alignItems: 'center',
     justifyContent: 'center',

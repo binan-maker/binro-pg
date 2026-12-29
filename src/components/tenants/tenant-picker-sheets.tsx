@@ -25,6 +25,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 import { Colors, Spacing } from '@/constants/theme';
 import {
   OTHER_CITY_LABEL,
@@ -161,30 +162,19 @@ function BottomSheetShell({
   const sheetMaxHeight = Math.max(320, Math.round(height * maxHeightRatio));
 
   return (
-    <Modal
+    <SheetOverlayModal
       visible={visible}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
+      onRequestClose={onClose}
       onDismiss={onDismiss}
-      onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={onClose}
-          accessibilityLabel={`Close ${title}`}
-        />
-
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.sheet,
-            {
-              maxHeight: sheetMaxHeight,
-              paddingBottom: Math.max(insets.bottom, Spacing.three) + 4,
-            },
-          ]}>
-          <View style={styles.handle} />
+      backdropAccessibilityLabel={`Close ${title}`}
+      sheetStyle={[
+        styles.sheet,
+        {
+          maxHeight: sheetMaxHeight,
+          paddingBottom: Math.max(insets.bottom, Spacing.three) + 4,
+        },
+      ]}>
+      <View style={styles.handle} />
 
           <View style={styles.sheetHeader}>
             <View style={styles.sheetHeadingWrap}>
@@ -209,9 +199,7 @@ function BottomSheetShell({
 
           {children}
           {footer}
-        </View>
-      </View>
-    </Modal>
+    </SheetOverlayModal>
   );
 }
 
@@ -521,30 +509,19 @@ export function TenantPropertySelectionSheet({
   }, [scheduleHandoff, onClose]);
 
   return (
-    <Modal
+    <SheetOverlayModal
       visible={visible}
-      transparent
-      animationType="slide"
-      statusBarTranslucent
+      onRequestClose={handleClose}
       onDismiss={flushHandoff}
-      onRequestClose={handleClose}>
-      <View style={styles.propBackdrop}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={handleClose}
-          accessibilityLabel="Close property selector"
-        />
-
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.propSheet,
-            {
-              maxHeight: sheetMaxHeight,
-              paddingBottom: Math.max(insets.bottom, 16) + 8,
-            },
-          ]}>
-          <View style={styles.propHandle} />
+      backdropAccessibilityLabel="Close property selector"
+      sheetStyle={[
+        styles.propSheet,
+        {
+          maxHeight: sheetMaxHeight,
+          paddingBottom: Math.max(insets.bottom, 16) + 8,
+        },
+      ]}>
+      <View style={styles.propHandle} />
 
           <View style={styles.propHeader}>
             <Text style={styles.propHeading} accessibilityRole="header">
@@ -625,9 +602,7 @@ export function TenantPropertySelectionSheet({
             <CirclePlus size={19} color={PROPERTY_SHEET_COLORS.addButtonText} strokeWidth={1.7} />
             <Text style={styles.propAddBtnText}>Add New Property</Text>
           </Pressable>
-        </View>
-      </View>
-    </Modal>
+    </SheetOverlayModal>
   );
 }
 
@@ -1362,11 +1337,6 @@ export function ConfirmDeleteDueModal({
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: Colors.light.scrim,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     width: '100%',
     backgroundColor: Colors.light.surface,
@@ -1563,11 +1533,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   // Property Sheet (matching Home PropertySelectionSheet style, without All Properties)
-  propBackdrop: {
-    flex: 1,
-    backgroundColor: PROPERTY_SHEET_COLORS.scrim,
-    justifyContent: 'flex-end',
-  },
   propSheet: {
     width: '100%',
     backgroundColor: PROPERTY_SHEET_COLORS.background,

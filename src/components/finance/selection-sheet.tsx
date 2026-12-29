@@ -1,6 +1,5 @@
 import { Info, X } from 'lucide-react-native';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +9,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 import { Colors, Spacing } from '@/constants/theme';
 
 export type SelectionOption = {
@@ -44,27 +44,18 @@ export function SelectionSheet({
   const maxHeight = Math.max(320, Math.round(height * 0.66));
 
   return (
-    <Modal
+    <SheetOverlayModal
       visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={onClose}
-          accessibilityLabel={`Close ${title}`}
-        />
-
-        <View
-          style={[
-            styles.sheet,
-            {
-              maxHeight,
-              paddingBottom: Math.max(insets.bottom, Spacing.three),
-            },
-          ]}>
-          <View style={styles.handle} />
+      onRequestClose={onClose}
+      backdropAccessibilityLabel={`Close ${title}`}
+      sheetStyle={[
+        styles.sheet,
+        {
+          maxHeight,
+          paddingBottom: Math.max(insets.bottom, Spacing.three),
+        },
+      ]}>
+      <View style={styles.handle} />
 
           <View style={styles.header}>
             <Text style={styles.heading} numberOfLines={1}>
@@ -132,18 +123,11 @@ export function SelectionSheet({
               </Pressable>
             </View>
           )}
-        </View>
-      </View>
-    </Modal>
+    </SheetOverlayModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: Colors.light.scrim,
-    justifyContent: 'flex-end',
-  },
   sheet: {
     width: '100%',
     backgroundColor: Colors.light.surface,

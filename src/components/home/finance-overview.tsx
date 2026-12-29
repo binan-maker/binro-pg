@@ -1,20 +1,10 @@
 import {
-  BanknoteArrowDown,
-  BanknoteArrowUp,
-  CalendarArrowDown,
-  CalendarArrowUp,
-  CalendarClock,
   Check,
   ChevronDown,
   ChevronUp,
-  ClockArrowDown,
-  ClockArrowUp,
-  History,
-  ReceiptIndianRupee,
-  Wallet,
-  type LucideIcon,
 } from 'lucide-react-native';
 import { useRef, useState, type ComponentRef } from 'react';
+import Svg, { Line, Path, Rect } from 'react-native-svg';
 import {
   Modal,
   Platform,
@@ -30,13 +20,141 @@ import { Colors, Spacing } from '@/constants/theme';
 import type { FinanceFilter, FinanceMetrics, FinanceSection } from '@/types/home';
 import { filterFinanceCardsByCategory, formatINR } from '@/utils/finance';
 
+type MetricIconComponent = (props: {
+  size?: number;
+  color?: string;
+  strokeWidth?: number;
+}) => React.JSX.Element;
+
+const FINANCE_SUMMARY_ICON_SIZE = 28;
+
+function DueCalendarRupeeIcon({
+  size = FINANCE_SUMMARY_ICON_SIZE,
+  color = Colors.light.primary,
+}: {
+  size?: number;
+  color?: string;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x="3"
+        y="4.5"
+        width="18"
+        height="17"
+        rx="2.5"
+        stroke={color}
+        strokeWidth={1.75}
+      />
+      <Line
+        x1="8"
+        y1="2.2"
+        x2="8"
+        y2="6.2"
+        stroke={color}
+        strokeWidth={1.75}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="16"
+        y1="2.2"
+        x2="16"
+        y2="6.2"
+        stroke={color}
+        strokeWidth={1.75}
+        strokeLinecap="round"
+      />
+      <Line x1="3" y1="9.2" x2="21" y2="9.2" stroke={color} strokeWidth={1.75} />
+      <Line
+        x1="9"
+        y1="12.1"
+        x2="15"
+        y2="12.1"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="9"
+        y1="14.2"
+        x2="15"
+        y2="14.2"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M10.5 12.1c2.2 0 3.2.85 3.2 2.1 0 1.4-1.15 2.25-3.2 2.25H9.3l4 3.05"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function CollectionNotesRupeeIcon({
+  size = FINANCE_SUMMARY_ICON_SIZE,
+  color = Colors.light.successText,
+}: {
+  size?: number;
+  color?: string;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M6 8V6.2c0-1 .8-1.7 1.7-1.7h12.1c.9 0 1.7.8 1.7 1.7v8.1c0 .9-.8 1.7-1.7 1.7H18"
+        stroke={color}
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Rect
+        x="2.5"
+        y="8"
+        width="15.5"
+        height="11.5"
+        rx="2"
+        stroke={color}
+        strokeWidth={1.75}
+      />
+      <Line
+        x1="7.75"
+        y1="10.9"
+        x2="12.75"
+        y2="10.9"
+        stroke={color}
+        strokeWidth={1.55}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="7.75"
+        y1="12.8"
+        x2="12.75"
+        y2="12.8"
+        stroke={color}
+        strokeWidth={1.55}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M9.1 10.9c1.85 0 2.65.72 2.65 1.9 0 1.25-.95 1.95-2.65 1.95H8.05l3.35 2.55"
+        stroke={color}
+        strokeWidth={1.55}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 type FinanceMetricCardConfig = {
   key: keyof FinanceMetrics;
   label: string;
   labelLine1: string;
   labelLine2: string;
   section: FinanceSection;
-  icon: LucideIcon;
+  icon: MetricIconComponent;
 };
 
 const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
@@ -47,7 +165,7 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
     labelLine1: 'This Month',
     labelLine2: 'Due',
     section: 'due',
-    icon: CalendarClock,
+    icon: DueCalendarRupeeIcon,
   },
   {
     key: 'previousMonthDue',
@@ -55,7 +173,7 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
     labelLine1: 'Previous Month',
     labelLine2: 'Due',
     section: 'due',
-    icon: History,
+    icon: DueCalendarRupeeIcon,
   },
   {
     key: 'totalDue',
@@ -63,7 +181,7 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
     labelLine1: 'Total',
     labelLine2: 'Due',
     section: 'due',
-    icon: ReceiptIndianRupee,
+    icon: DueCalendarRupeeIcon,
   },
   // Collection (4-7)
   {
@@ -72,7 +190,7 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
     labelLine1: "Today's",
     labelLine2: 'Collection',
     section: 'collection',
-    icon: BanknoteArrowDown,
+    icon: CollectionNotesRupeeIcon,
   },
   {
     key: 'thisMonthCollection',
@@ -80,7 +198,7 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
     labelLine1: 'This Month',
     labelLine2: 'Collection',
     section: 'collection',
-    icon: CalendarArrowDown,
+    icon: CollectionNotesRupeeIcon,
   },
   {
     key: 'previousMonthCollection',
@@ -88,7 +206,7 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
     labelLine1: 'Previous Month',
     labelLine2: 'Collection',
     section: 'collection',
-    icon: ClockArrowDown,
+    icon: CollectionNotesRupeeIcon,
   },
   {
     key: 'totalCollection',
@@ -96,32 +214,7 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
     labelLine1: 'Total',
     labelLine2: 'Collection',
     section: 'collection',
-    icon: Wallet,
-  },
-  // Expenses (8-10)
-  {
-    key: 'thisMonthExpenses',
-    label: 'This Month Expenses',
-    labelLine1: 'This Month',
-    labelLine2: 'Expenses',
-    section: 'expenses',
-    icon: CalendarArrowUp,
-  },
-  {
-    key: 'previousMonthExpenses',
-    label: 'Previous Month Expenses',
-    labelLine1: 'Previous Month',
-    labelLine2: 'Expenses',
-    section: 'expenses',
-    icon: ClockArrowUp,
-  },
-  {
-    key: 'totalExpenses',
-    label: 'Total Expenses',
-    labelLine1: 'Total',
-    labelLine2: 'Expenses',
-    section: 'expenses',
-    icon: BanknoteArrowUp,
+    icon: CollectionNotesRupeeIcon,
   },
 ];
 
@@ -129,7 +222,6 @@ const FILTER_OPTIONS: readonly { id: FinanceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'due', label: 'Due' },
   { id: 'collection', label: 'Collection' },
-  { id: 'expenses', label: 'Expenses' },
 ];
 
 type DropdownAnchor = {
@@ -156,8 +248,8 @@ export function FinanceOverview({
   const [anchor, setAnchor] = useState<DropdownAnchor>({ top: 180, right: Spacing.three });
 
   const cardWidth = Math.min(
-    198,
-    Math.max(174, Math.round((windowWidth - Spacing.three * 2 - 10) * 0.49))
+    182,
+    Math.max(150, Math.round((windowWidth - Spacing.three * 2 - 10) * 0.455))
   );
   const dropdownWidth = Math.min(176, Math.max(140, windowWidth - Spacing.three * 2));
 
@@ -237,8 +329,11 @@ export function FinanceOverview({
                     </Text>
                   </View>
 
-                  <View style={[styles.iconContainer, { backgroundColor: tone.muted }]}>
-                    <IconComponent size={17} color={tone.accent} strokeWidth={1.8} />
+                  <View style={styles.plainIconSlot}>
+                    <IconComponent
+                      size={FINANCE_SUMMARY_ICON_SIZE}
+                      color={tone.accent}
+                    />
                   </View>
                 </View>
 
@@ -320,19 +415,14 @@ export function FinanceOverview({
 
 function getSectionTone(section: FinanceSection) {
   if (section === 'due') {
-    return { accent: Colors.light.due, text: Colors.light.due, muted: Colors.light.dueMuted };
-  }
-  if (section === 'expenses') {
     return {
-      accent: Colors.light.expense,
-      text: Colors.light.expenseText,
-      muted: Colors.light.expenseMuted,
+      accent: Colors.light.primary,
+      text: Colors.light.primary,
     };
   }
   return {
-    accent: Colors.light.primary,
-    text: Colors.light.primary,
-    muted: Colors.light.primaryMuted,
+    accent: Colors.light.successText,
+    text: Colors.light.successText,
   };
 }
 
@@ -348,9 +438,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   heading: {
-    fontSize: 18.5,
-    lineHeight: 24,
-    fontWeight: '600',
+    fontSize: 18,
+    lineHeight: 23,
+    fontWeight: '700',
     color: Colors.light.text,
   },
   filterTrigger: {
@@ -358,17 +448,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    minHeight: 36,
+    paddingVertical: 5,
+    minHeight: 32,
     borderRadius: 10,
     backgroundColor: Colors.light.primaryMuted,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.light.primaryBorder,
   },
   filterTriggerText: {
-    fontSize: 14,
-    lineHeight: 19,
-    fontWeight: '500',
+    fontSize: 13.5,
+    lineHeight: 18,
+    fontWeight: '600',
     color: Colors.light.primary,
   },
   strip: {
@@ -376,17 +466,32 @@ const styles = StyleSheet.create({
   },
   stripContent: {
     paddingHorizontal: Spacing.three,
-    gap: 11,
+    paddingVertical: 2,
+    gap: 10,
   },
   card: {
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: 1,
     borderColor: Colors.light.border,
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     paddingVertical: 14,
     justifyContent: 'space-between',
-    gap: 13,
+    gap: 18,
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.light.shadow,
+        shadowOffset: { width: 0, height: 2 },
+        shadowOpacity: 0.04,
+        shadowRadius: 6,
+      },
+      android: {
+        elevation: 1,
+      },
+      web: {
+        boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
+      },
+    }),
   },
   cardPressed: {
     opacity: 0.78,
@@ -396,7 +501,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   labelBlock: {
     flex: 1,
@@ -404,23 +509,22 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   labelLine: {
-    fontSize: 14,
-    lineHeight: 18.5,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '500',
-    color: Colors.light.textSecondary,
+    color: Colors.light.text,
   },
-  iconContainer: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+  plainIconSlot: {
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
   amount: {
     fontSize: 21,
-    lineHeight: 26,
-    fontWeight: '600',
+    lineHeight: 25,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   emptyCard: {

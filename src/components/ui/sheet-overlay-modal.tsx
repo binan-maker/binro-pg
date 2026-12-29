@@ -1,0 +1,222 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Modal,
+  Pressable,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
+
+import { Colors } from '@/constants/theme';
+
+export const SHEET_OPEN_DURATION_MS = 240;
+export const SHEET_CLOSE_DURATION_MS = 180;
+export const SHEET_OPEN_EASING = Easing.out(Easing.cubic);
+export const SHEET_CLOSE_EASING = Easing.in(Easing.cubic);
+
+type UseSheetOverlayTransitionOptions = {
+  visible: boolean;
+  onDismiss?: () => void;
+};
+
+/**
+ * Coordinates mounting, backdrop opacity, and sheet slide progress so the scrim
+ * fades smoothly in place while the sheet translates independently from the bottom.
+ */
+export function useSheetOverlayTransition({
+  visible,
+  onDismiss,
+}: UseSheetOverlayTransitionOptions) {
+  const [mounted, setMounted] = useState(visible);
+  const progress = useSharedValue(0);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onDismissRef = useRef(onDismiss);
+  const wasMountedRef = useRef(visible);
+
+  useEffect(() => {
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    wasMountedRef.current = mounted;
+  }, [mounted]);
+
+  useEffect(() => {
+    if (visible) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setMounted(true);
+      progress.value = withTiming(1, {
+        duration: SHEET_OPEN_DURATION_MS,
+        easing: SHEET_OPEN_EASING,
+      });
+      return;
+    }
+
+    if (!wasMountedRef.current) {
+      progress.value = 0;
+      return;
+    }
+
+    if (closeTimerRef.current) {
+      return;
+    }
+
+    progress.value = withTiming(0, {
+      duration: SHEET_CLOSE_DURATION_MS,
+      easing: SHEET_CLOSE_EASING,
+    });
+
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setMounted(false);
+      onDismissRef.current?.();
+    }, SHEET_CLOSE_DURATION_MS);
+  }, [visible, progress]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  return { mounted, progress };
+}
+
+type SheetOverlayBackdropProps = {
+  progress: SharedValue<number>;
+  onPress: () => void;
+  accessibilityLabel: string;
+};
+
+/**
+ * Stationary semi-transparent scrim that fades independently of sheet movement.
+ */
+export function SheetOverlayBackdrop({
+  progress,
+  onPress,
+  accessibilityLabel,
+}: SheetOverlayBackdropProps) {
+  const backdropAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: progress.value,
+  }));
+
+  return (
+    <Animated.View style={[styles.backdrop, backdropAnimatedStyle]}>
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={onPress}
+        accessibilityLabel={accessibilityLabel}
+      />
+    </Animated.View>
+  );
+}
+
+type SheetOverlayModalProps = {
+  visible: boolean;
+  onRequestClose: () => void;
+  onBackdropPress?: () => void;
+  onDismiss?: () => void;
+  backdropAccessibilityLabel: string;
+  sheetStyle: StyleProp<ViewStyle>;
+  rootStyle?: StyleProp<ViewStyle>;
+  statusBarTranslucent?: boolean;
+  children: ReactNode;
+};
+
+/**
+ * Shared bottom-sheet modal shell using a stationary fade scrim and an
+ * independently sliding sheet container with no competing native Modal animation.
+ */
+export function SheetOverlayModal({
+  visible,
+  onRequestClose,
+  onBackdropPress,
+  onDismiss,
+  backdropAccessibilityLabel,
+  sheetStyle,
+  rootStyle,
+  statusBarTranslucent = true,
+  children,
+}: SheetOverlayModalProps) {
+  const { height: windowHeight } = useWindowDimensions();
+  const { mounted, progress } = useSheetOverlayTransition({
+    visible,
+    onDismiss,
+  });
+  const slideDistance = useSharedValue(Math.max(320, Math.round(windowHeight * 0.6)));
+
+  const handleSheetLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const measuredHeight = event.nativeEvent.layout.height;
+      if (measuredHeight > 0) {
+        slideDistance.value = measuredHeight + 24;
+      }
+    },
+    [slideDistance]
+  );
+
+  const sheetAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: (1 - progress.value) * slideDistance.value }],
+  }));
+
+  if (!mounted) {
+    return null;
+  }
+
+  return (
+    <Modal
+      visible={mounted}
+      transparent
+      animationType="none"
+      statusBarTranslucent={statusBarTranslucent}
+      onRequestClose={onRequestClose}>
+      <View
+        style={[styles.root, rootStyle]}
+        pointerEvents={visible ? 'auto' : 'none'}>
+        <SheetOverlayBackdrop
+          progress={progress}
+          onPress={onBackdropPress ?? onRequestClose}
+          accessibilityLabel={backdropAccessibilityLabel}
+        />
+
+        <Animated.View
+          accessibilityViewIsModal
+          onLayout={handleSheetLayout}
+          style={[sheetStyle, sheetAnimatedStyle]}>
+          {children}
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  backdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: Colors.light.scrim,
+  },
+});

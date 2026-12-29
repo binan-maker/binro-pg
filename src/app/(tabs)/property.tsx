@@ -110,7 +110,7 @@ export default function PropertyScreen() {
 
   const hasProperties = properties.length > 0;
   const hasRoomsForSelection = summary.totalRoomsCount > 0;
-  const fabBottomOffset = Math.max(Spacing.three, insets.bottom > 0 ? Spacing.two : Spacing.three);
+  const fabBottomOffset = Math.max(insets.bottom, 10) + 86;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>

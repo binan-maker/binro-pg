@@ -34,7 +34,7 @@ export function HomeHeader({
           accessibilityRole="button"
           accessibilityLabel="Open Settings"
           style={({ pressed }) => [styles.avatarButton, pressed && styles.pressed]}>
-          <User size={19} color={Colors.light.primary} strokeWidth={1.8} />
+          <User size={21} color={Colors.light.primary} strokeWidth={1.9} />
         </Pressable>
 
         <View style={styles.metaColumn}>
@@ -64,7 +64,7 @@ export function HomeHeader({
           accessibilityRole="button"
           accessibilityLabel="Contact BinRo PG Support on WhatsApp"
           style={({ pressed }) => [styles.supportButton, pressed && styles.pressed]}>
-          <WhatsAppLogo size={16} />
+          <WhatsAppLogo size={18} />
           <Text style={styles.supportText} numberOfLines={1}>
             Support
           </Text>
@@ -76,7 +76,7 @@ export function HomeHeader({
           accessibilityRole="button"
           accessibilityLabel="Notifications"
           style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
-          <Bell size={18} color={Colors.light.primary} strokeWidth={1.75} />
+          <Bell size={19} color={Colors.light.primary} strokeWidth={1.85} />
         </Pressable>
       </View>
     </View>
@@ -88,22 +88,22 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingTop: Spacing.two,
+    gap: 10,
+    paddingTop: Spacing.two + 2,
   },
   leftArea: {
     flex: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: 11,
   },
   avatarButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: Colors.light.surface,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: Colors.light.primaryBorder,
     alignItems: 'center',
     justifyContent: 'center',
@@ -113,50 +113,50 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     justifyContent: 'center',
-    gap: 2,
+    gap: 1,
   },
   greetingHit: {
     alignSelf: 'flex-start',
     maxWidth: '100%',
   },
   welcomeText: {
-    fontSize: 16.5,
-    lineHeight: 22,
-    fontWeight: '400',
-    color: Colors.light.textSecondary,
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '600',
+    color: Colors.light.primary,
   },
   welcomeName: {
-    fontWeight: '600',
-    color: Colors.light.text,
+    fontWeight: '700',
+    color: Colors.light.primary,
   },
   actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 8,
     flexShrink: 0,
   },
   supportButton: {
-    minHeight: 40,
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 11,
-    borderRadius: 20,
+    paddingHorizontal: 13,
+    borderRadius: 21,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
     borderColor: Colors.light.primaryBorder,
   },
   supportText: {
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 18,
-    fontWeight: '500',
+    fontWeight: '600',
     color: Colors.light.primary,
   },
   iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
     borderColor: Colors.light.primaryBorder,
