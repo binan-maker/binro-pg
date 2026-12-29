@@ -26,11 +26,6 @@ import {
 import { TenantsSummaryRow } from '@/components/tenants/tenants-summary-row';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
-import { MOCK_HOME_DATASET } from '@/data/mock-home-data';
-import {
-  MOCK_ACTIVE_TENANT_STATUSES,
-  MOCK_MOVED_OUT_TENANTS,
-} from '@/data/mock-tenants-data';
 import type {
   TenantStatusListItem,
   TenantsSectionTab,
@@ -43,10 +38,17 @@ import {
 export default function TenantsScreen() {
   const router = useRouter();
   const {
+    isDemoMode,
     properties,
+    rooms,
+    tenants,
+    staff,
+    activeTenantStatuses,
+    movedOutTenants,
     selectedPropertyId,
     selectedPropertyLabel,
     selectProperty,
+    openAddPropertyModal,
     financialRecords,
   } = usePropertySelection();
 
@@ -60,32 +62,32 @@ export default function TenantsScreen() {
     const propertyIds = new Set(properties.map((p) => p.id));
     return {
       properties,
-      rooms: MOCK_HOME_DATASET.rooms.filter((r) => propertyIds.has(r.propertyId)),
-      tenants: MOCK_HOME_DATASET.tenants.filter((t) => propertyIds.has(t.propertyId)),
-      staff: MOCK_HOME_DATASET.staff.filter((s) => propertyIds.has(s.propertyId)),
+      rooms: rooms.filter((r) => propertyIds.has(r.propertyId)),
+      tenants: tenants.filter((t) => propertyIds.has(t.propertyId)),
+      staff: staff.filter((s) => propertyIds.has(s.propertyId)),
       financialRecords: financialRecords.filter((f) => propertyIds.has(f.propertyId)),
     };
-  }, [properties, financialRecords]);
+  }, [properties, rooms, tenants, staff, financialRecords]);
 
   const summary = useMemo(
     () =>
       computeTenantsSummary(
         activeDataset,
-        MOCK_ACTIVE_TENANT_STATUSES,
+        activeTenantStatuses,
         selectedPropertyId
       ),
-    [activeDataset, selectedPropertyId]
+    [activeDataset, activeTenantStatuses, selectedPropertyId]
   );
 
   const statusSections = useMemo(
     () =>
       buildTenantStatusSections(
         activeDataset,
-        MOCK_ACTIVE_TENANT_STATUSES,
-        MOCK_MOVED_OUT_TENANTS,
+        activeTenantStatuses,
+        movedOutTenants,
         selectedPropertyId
       ),
-    [activeDataset, selectedPropertyId]
+    [activeDataset, activeTenantStatuses, movedOutTenants, selectedPropertyId]
   );
 
   const handlePressSearch = () => {
@@ -108,11 +110,7 @@ export default function TenantsScreen() {
   };
 
   const handleAddNewProperty = () => {
-    setNotice({
-      title: 'Add New Property',
-      message:
-        'The Add Property screen route has not been created yet. It will be connected once property creation routes are built.',
-    });
+    openAddPropertyModal();
   };
 
   const hasProperties = properties.length > 0;
@@ -228,9 +226,11 @@ export default function TenantsScreen() {
               </View>
             )}
 
-            <Text style={styles.mockFooterNote}>
-              Mock data preview · Sample records shown for UI testing only.
-            </Text>
+            {isDemoMode ? (
+              <Text style={styles.mockFooterNote}>
+                Mock data preview · Sample records shown for UI testing only.
+              </Text>
+            ) : null}
           </View>
         </ScrollView>
 

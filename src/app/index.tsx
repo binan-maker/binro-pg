@@ -31,8 +31,9 @@ import {
 import { QuickSummary } from '@/components/home/quick-summary';
 import { BINRO_WHATSAPP_SUPPORT_URL } from '@/constants/support';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
-import { MOCK_HOME_DATASET } from '@/data/mock-home-data';
+import { getVerifiedFirstName } from '@/lib/onboarding';
 import type {
   FinanceFilter,
   FinanceSection,
@@ -97,11 +98,22 @@ const MISSING_ROUTE_MESSAGES: Partial<Record<QuickActionId, ActionNotice>> = {
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { user, profile } = useAuth();
+  const verifiedFirstName = useMemo(
+    () => getVerifiedFirstName(profile, user?.id),
+    [profile, user?.id]
+  );
+
   const {
+    isDemoMode,
     properties,
+    rooms,
+    tenants,
+    staff,
     selectedPropertyId,
     selectedPropertyLabel,
     selectProperty,
+    openAddPropertyModal,
     setFinanceSection,
     financialRecords,
   } = usePropertySelection();
@@ -119,14 +131,14 @@ export default function HomeScreen() {
     const propertyIds = new Set(properties.map((p) => p.id));
     return {
       properties,
-      rooms: MOCK_HOME_DATASET.rooms.filter((r) => propertyIds.has(r.propertyId)),
-      tenants: MOCK_HOME_DATASET.tenants.filter((t) => propertyIds.has(t.propertyId)),
-      staff: MOCK_HOME_DATASET.staff.filter((s) => propertyIds.has(s.propertyId)),
+      rooms: rooms.filter((r) => propertyIds.has(r.propertyId)),
+      tenants: tenants.filter((t) => propertyIds.has(t.propertyId)),
+      staff: staff.filter((s) => propertyIds.has(s.propertyId)),
       financialRecords: financialRecords.filter((f) =>
         propertyIds.has(f.propertyId)
       ),
     };
-  }, [properties, financialRecords]);
+  }, [properties, rooms, tenants, staff, financialRecords]);
 
   const financeMetrics = useMemo(
     () => computeFinanceMetrics(activeDataset.financialRecords, selectedPropertyId),
@@ -163,11 +175,7 @@ export default function HomeScreen() {
   };
 
   const handlePressAddProperty = () => {
-    setNotice({
-      title: 'Add New Property',
-      message:
-        'The Add Property screen route has not been created yet. It will be connected once property setup/creation routes are added.',
-    });
+    openAddPropertyModal();
   };
 
   const handleSelectSearchResult = (item: SearchResultItem) => {
@@ -219,6 +227,7 @@ export default function HomeScreen() {
         <View style={styles.topBand}>
           <View style={styles.topBandInner}>
             <HomeHeader
+              firstName={verifiedFirstName}
               propertySelector={
                 <PropertySelector
                   selectedLabel={selectedPropertyLabel}
@@ -305,9 +314,11 @@ export default function HomeScreen() {
 
               <QuickActions onPressAction={handleQuickAction} />
 
-              <Text style={styles.mockFooterNote}>
-                Mock data preview · All displayed figures and records are sample UI data.
-              </Text>
+              {isDemoMode ? (
+                <Text style={styles.mockFooterNote}>
+                  Mock data preview · All displayed figures and records are sample UI data.
+                </Text>
+              ) : null}
             </>
           )}
         </View>

@@ -46,7 +46,6 @@ import {
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
-import { MOCK_HOME_DATASET } from '@/data/mock-home-data';
 import type { FinanceTab, PendingDueTenantItem } from '@/types/home';
 import {
   buildPendingDueTenants,
@@ -66,10 +65,15 @@ export default function FinanceScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ section?: string }>();
   const {
+    isDemoMode,
     properties,
+    rooms,
+    tenants,
+    staff,
     selectedPropertyId,
     selectedPropertyLabel,
     selectProperty,
+    openAddPropertyModal,
     activeFinanceTab,
     setActiveFinanceTab,
     financialRecords,
@@ -97,12 +101,12 @@ export default function FinanceScreen() {
     const propertyIds = new Set(properties.map((p) => p.id));
     return {
       properties,
-      rooms: MOCK_HOME_DATASET.rooms.filter((r) => propertyIds.has(r.propertyId)),
-      tenants: MOCK_HOME_DATASET.tenants.filter((t) => propertyIds.has(t.propertyId)),
-      staff: MOCK_HOME_DATASET.staff.filter((s) => propertyIds.has(s.propertyId)),
+      rooms: rooms.filter((r) => propertyIds.has(r.propertyId)),
+      tenants: tenants.filter((t) => propertyIds.has(t.propertyId)),
+      staff: staff.filter((s) => propertyIds.has(s.propertyId)),
       financialRecords: financialRecords.filter((f) => propertyIds.has(f.propertyId)),
     };
-  }, [properties, financialRecords]);
+  }, [properties, rooms, tenants, staff, financialRecords]);
 
   const metrics = useMemo(
     () => computeFinanceMetrics(activeDataset.financialRecords, selectedPropertyId),
@@ -215,11 +219,7 @@ export default function FinanceScreen() {
   };
 
   const handleAddNewProperty = () => {
-    setNotice({
-      title: 'Add New Property',
-      message:
-        'The Add Property screen route has not been created yet. It will be connected once property creation routes are built.',
-    });
+    openAddPropertyModal();
   };
 
   const hasProperties = properties.length > 0;
@@ -351,9 +351,11 @@ export default function FinanceScreen() {
             </View>
           )}
 
-          <Text style={styles.mockFooterNote}>
-            Mock data preview · Changes apply in memory for UI testing only.
-          </Text>
+          {isDemoMode ? (
+            <Text style={styles.mockFooterNote}>
+              Mock data preview · Changes apply in memory for UI testing only.
+            </Text>
+          ) : null}
         </View>
       </ScrollView>
 

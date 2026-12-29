@@ -2,10 +2,7 @@ import { useRouter } from 'expo-router';
 import { CalendarPlus, ChevronDown, ChevronRight } from 'lucide-react-native';
 import { useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -20,9 +17,12 @@ import {
   type SelectionOption,
 } from '@/components/finance/selection-sheet';
 import { SuccessModal } from '@/components/finance/success-modal';
+import {
+  KeyboardAwareForm,
+  KeyboardAwareScrollView,
+} from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
-import { MOCK_HOME_DATASET } from '@/data/mock-home-data';
 import {
   DUE_CATEGORY_OPTIONS,
   type DueCategory,
@@ -51,7 +51,9 @@ export default function AddNewDueScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const {
+    isDemoMode,
     properties,
+    tenants,
     selectedPropertyId,
     selectedPropertyLabel,
     addMockDue,
@@ -81,8 +83,8 @@ export default function AddNewDueScreen() {
   );
 
   const scopedTenants = useMemo(
-    () => filterByProperty(MOCK_HOME_DATASET.tenants, selectedPropertyId),
-    [selectedPropertyId]
+    () => filterByProperty(tenants, selectedPropertyId),
+    [tenants, selectedPropertyId]
   );
 
   const tenantOptions: readonly SelectionOption[] = useMemo(
@@ -154,9 +156,7 @@ export default function AddNewDueScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAwareForm bottomSafeAreaInset={0}>
         <View style={styles.container}>
           <FinanceFormScreenHeader
             title="Add New Due"
@@ -164,11 +164,9 @@ export default function AddNewDueScreen() {
             onBack={() => router.back()}
           />
 
-          <ScrollView
+          <KeyboardAwareScrollView
             style={styles.scroll}
-            contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}>
+            contentContainerStyle={styles.scrollContent}>
             {/* 1. Due Category * */}
             <View style={styles.field}>
               <Text style={styles.label}>
@@ -301,10 +299,12 @@ export default function AddNewDueScreen() {
               />
             </View>
 
-            <Text style={styles.mockNote}>
-              Demo mode · Submitting saves this due only in temporary mock state.
-            </Text>
-          </ScrollView>
+            {isDemoMode ? (
+              <Text style={styles.mockNote}>
+                Demo mode · Submitting saves this due only in temporary mock state.
+              </Text>
+            ) : null}
+          </KeyboardAwareScrollView>
 
           <View
             style={[
@@ -328,7 +328,7 @@ export default function AddNewDueScreen() {
             </Pressable>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAwareForm>
 
       <SelectionSheet
         visible={categorySheetOpen}
@@ -353,7 +353,11 @@ export default function AddNewDueScreen() {
         }}
         onClose={() => setTenantSheetOpen(false)}
         emptyTitle="No tenants available"
-        emptyMessage="No mock tenants exist under the currently selected property."
+        emptyMessage={
+          isDemoMode
+            ? 'No mock tenants exist under the currently selected property.'
+            : 'No tenants exist under the currently selected property.'
+        }
       />
 
       <SuccessModal

@@ -1,3 +1,4 @@
+import { formatPropertySubtitle } from '@/lib/property-form';
 import { ALL_PROPERTIES_ID, type HomeDataset, type SearchResultItem } from '@/types/home';
 import { filterByProperty } from '@/utils/finance';
 
@@ -48,13 +49,23 @@ export function searchHomeRecords(
   }
 
   for (const property of scopedProperties) {
-    const haystack = `${property.name} ${property.type} ${property.city} ${property.area}`.toLowerCase();
+    const haystack = [
+      property.name,
+      property.type ?? '',
+      property.ownerName ?? '',
+      property.ownerPhone ?? '',
+      property.pincode ?? '',
+      property.city ?? '',
+      property.area ?? '',
+    ]
+      .join(' ')
+      .toLowerCase();
     if (haystack.includes(normalized)) {
       results.push({
         id: property.id,
         kind: 'property',
         title: property.name,
-        subtitle: `${property.type} · ${property.area}, ${property.city}`,
+        subtitle: formatPropertySubtitle(property),
         propertyId: property.id,
       });
     }

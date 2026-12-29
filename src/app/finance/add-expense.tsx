@@ -12,10 +12,7 @@ import {
 } from 'lucide-react-native';
 import { useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -30,6 +27,10 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
+import {
+  KeyboardAwareForm,
+  KeyboardAwareScrollView,
+} from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import type { PaymentThroughOption } from '@/types/home';
@@ -153,9 +154,7 @@ export default function AddNewExpenseScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAwareForm bottomSafeAreaInset={0}>
         <View style={styles.container}>
           <FinanceFormScreenHeader
             title="Add New Expense"
@@ -163,11 +162,9 @@ export default function AddNewExpenseScreen() {
             onBack={() => router.back()}
           />
 
-          <ScrollView
+          <KeyboardAwareScrollView
             style={styles.scroll}
-            contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}>
+            contentContainerStyle={styles.scrollContent}>
             {/* 1. Expense Category * */}
             <View style={styles.field}>
               <Text style={styles.label}>
@@ -386,7 +383,7 @@ export default function AddNewExpenseScreen() {
                 </View>
               )}
             </View>
-          </ScrollView>
+          </KeyboardAwareScrollView>
 
           <View
             style={[
@@ -403,7 +400,7 @@ export default function AddNewExpenseScreen() {
             </Pressable>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAwareForm>
 
       <SelectionSheet
         visible={categorySheetOpen}

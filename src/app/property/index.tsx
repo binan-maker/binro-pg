@@ -26,17 +26,19 @@ import { RoomTabs } from '@/components/property/room-tabs';
 import { RoomsSummaryRow } from '@/components/property/rooms-summary-row';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
-import { MOCK_ROOMS } from '@/data/mock-home-data';
 import type { RoomListItem, RoomTab } from '@/types/property';
 import { buildFilteredRooms, computeRoomsSummary } from '@/utils/rooms';
 
 export default function PropertyScreen() {
   const router = useRouter();
   const {
+    isDemoMode,
     properties,
+    rooms,
     selectedPropertyId,
     selectedPropertyLabel,
     selectProperty,
+    openAddPropertyModal,
   } = usePropertySelection();
 
   const [activeTab, setActiveTab] = useState<RoomTab>('all');
@@ -47,8 +49,8 @@ export default function PropertyScreen() {
 
   const scopedAllRooms = useMemo(() => {
     const propertyIds = new Set(properties.map((p) => p.id));
-    return MOCK_ROOMS.filter((room) => propertyIds.has(room.propertyId));
-  }, [properties]);
+    return rooms.filter((room) => propertyIds.has(room.propertyId));
+  }, [properties, rooms]);
 
   const summary = useMemo(
     () => computeRoomsSummary(scopedAllRooms, selectedPropertyId),
@@ -84,11 +86,7 @@ export default function PropertyScreen() {
   };
 
   const handleAddNewProperty = () => {
-    setNotice({
-      title: 'Add New Property',
-      message:
-        'The Add Property screen route has not been created yet. It will be connected once property creation routes are built.',
-    });
+    openAddPropertyModal();
   };
 
   const hasProperties = properties.length > 0;
@@ -168,9 +166,11 @@ export default function PropertyScreen() {
               </View>
             )}
 
-            <Text style={styles.mockFooterNote}>
-              Mock data preview · Sample rooms shown for UI testing only.
-            </Text>
+            {isDemoMode ? (
+              <Text style={styles.mockFooterNote}>
+                Mock data preview · Sample rooms shown for UI testing only.
+              </Text>
+            ) : null}
           </View>
         </ScrollView>
 

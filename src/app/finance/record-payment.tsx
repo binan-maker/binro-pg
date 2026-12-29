@@ -14,12 +14,12 @@ import { FinanceFormScreenHeader } from '@/components/finance/finance-form-scree
 import { FinanceSearchBar } from '@/components/finance/finance-search-bar';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
-import { MOCK_HOME_DATASET } from '@/data/mock-home-data';
 import { filterByProperty } from '@/utils/finance';
 
 export default function RecordPaymentScreen() {
   const router = useRouter();
-  const { properties, selectedPropertyId, selectedPropertyLabel } = usePropertySelection();
+  const { isDemoMode, properties, tenants, selectedPropertyId, selectedPropertyLabel } =
+    usePropertySelection();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
@@ -30,8 +30,8 @@ export default function RecordPaymentScreen() {
   );
 
   const scopedTenants = useMemo(
-    () => filterByProperty(MOCK_HOME_DATASET.tenants, selectedPropertyId),
-    [selectedPropertyId]
+    () => filterByProperty(tenants, selectedPropertyId),
+    [tenants, selectedPropertyId]
   );
 
   const filteredTenants = useMemo(() => {
@@ -130,8 +130,12 @@ export default function RecordPaymentScreen() {
                 <Text style={styles.emptyTitle}>No tenants found</Text>
                 <Text style={styles.emptyMessage}>
                   {searchQuery.trim()
-                    ? 'No mock tenants match your search under the selected property.'
-                    : 'No mock tenants exist under the selected property.'}
+                    ? isDemoMode
+                      ? 'No mock tenants match your search under the selected property.'
+                      : 'No tenants match your search under the selected property.'
+                    : isDemoMode
+                      ? 'No mock tenants exist under the selected property.'
+                      : 'No tenants exist under the selected property.'}
                 </Text>
               </View>
             )}

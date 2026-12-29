@@ -6,6 +6,7 @@ import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
 import { Colors, Spacing } from '@/constants/theme';
 
 type HomeHeaderProps = {
+  firstName?: string | null;
   propertySelector?: ReactNode;
   onPressProfile: () => void;
   onPressWhatsAppSupport: () => void;
@@ -13,11 +14,18 @@ type HomeHeaderProps = {
 };
 
 export function HomeHeader({
+  firstName,
   propertySelector,
   onPressProfile,
   onPressWhatsAppSupport,
   onPressNotifications,
 }: HomeHeaderProps) {
+  const safeFirstName = firstName?.trim() || null;
+  const greetingText = safeFirstName ? `Welcome, ${safeFirstName} 🙏` : 'Welcome 🙏';
+  const greetingLabel = safeFirstName
+    ? `Welcome, ${safeFirstName}. Open Settings`
+    : 'Welcome. Open Settings';
+
   return (
     <View style={styles.container}>
       <View style={styles.leftArea}>
@@ -33,10 +41,10 @@ export function HomeHeader({
           <Pressable
             onPress={onPressProfile}
             accessibilityRole="button"
-            accessibilityLabel="Welcome. Open Settings"
+            accessibilityLabel={greetingLabel}
             style={({ pressed }) => [styles.greetingHit, pressed && styles.pressed]}>
             <Text style={styles.welcomeText} numberOfLines={1}>
-              Welcome 🙏
+              {greetingText}
             </Text>
           </Pressable>
           {propertySelector}

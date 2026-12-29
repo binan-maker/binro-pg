@@ -1,6 +1,8 @@
 import { Building2, Plus, X } from 'lucide-react-native';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Colors, Spacing } from '@/constants/theme';
+import { formatPropertySubtitle } from '@/lib/property-form';
 import { ALL_PROPERTIES_ID, type MockProperty } from '@/types/home';
 
 type PropertySelectionSheetProps = {
@@ -21,6 +24,8 @@ type PropertySelectionSheetProps = {
   onSelect: (propertyId: string) => void;
   onAddNewProperty: () => void;
 };
+
+const SHEET_DISMISS_DELAY_MS = 220;
 
 export function PropertySelectionSheet({
   visible,
@@ -34,6 +39,57 @@ export function PropertySelectionSheet({
   const insets = useSafeAreaInsets();
   const sheetMaxHeight = Math.max(360, Math.round(height * 0.54));
 
+  const pendingAddPropertyRef = useRef(false);
+  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushPendingAddProperty = useCallback(() => {
+    if (!pendingAddPropertyRef.current) {
+      return;
+    }
+    pendingAddPropertyRef.current = false;
+    if (dismissTimerRef.current) {
+      clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+    onAddNewProperty();
+  }, [onAddNewProperty]);
+
+  useEffect(() => {
+    if (visible) {
+      if (dismissTimerRef.current) {
+        clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (pendingAddPropertyRef.current) {
+      // iOS triggers Modal.onDismiss reliably; Android and web fall back to this timer
+      // so the selection sheet finishes closing before the Add Property modal appears.
+      const delay = Platform.OS === 'ios' ? 400 : SHEET_DISMISS_DELAY_MS;
+      dismissTimerRef.current = setTimeout(() => {
+        flushPendingAddProperty();
+      }, delay);
+    }
+
+    return () => {
+      if (dismissTimerRef.current) {
+        clearTimeout(dismissTimerRef.current);
+        dismissTimerRef.current = null;
+      }
+    };
+  }, [visible, flushPendingAddProperty]);
+
+  const handleClose = useCallback(() => {
+    pendingAddPropertyRef.current = false;
+    onClose();
+  }, [onClose]);
+
+  const handlePressAddNewProperty = useCallback(() => {
+    pendingAddPropertyRef.current = true;
+    onClose();
+  }, [onClose]);
+
   const hasProperties = properties.length > 0;
   const isAllSelected = selectedPropertyId === ALL_PROPERTIES_ID;
 
@@ -42,11 +98,12 @@ export function PropertySelectionSheet({
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}>
+      onDismiss={flushPendingAddProperty}
+      onRequestClose={handleClose}>
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onClose}
+          onPress={handleClose}
           accessibilityLabel="Close property selector"
         />
 
@@ -63,7 +120,7 @@ export function PropertySelectionSheet({
           <View style={styles.header}>
             <Text style={styles.heading}>Select Property</Text>
             <Pressable
-              onPress={onClose}
+              onPress={handleClose}
               hitSlop={10}
               accessibilityRole="button"
               accessibilityLabel="Close Select Property sheet"
@@ -79,7 +136,7 @@ export function PropertySelectionSheet({
               <Pressable
                 onPress={() => {
                   onSelect(ALL_PROPERTIES_ID);
-                  onClose();
+                  handleClose();
                 }}
                 accessibilityRole="radio"
                 accessibilityState={{ checked: isAllSelected }}
@@ -107,7 +164,7 @@ export function PropertySelectionSheet({
                     key={property.id}
                     onPress={() => {
                       onSelect(property.id);
-                      onClose();
+                      handleClose();
                     }}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: selected }}
@@ -121,7 +178,7 @@ export function PropertySelectionSheet({
                         {property.name}
                       </Text>
                       <Text style={styles.optionSubtitle}>
-                        {property.type} · {property.area}, {property.city}
+                        {formatPropertySubtitle(property)}
                       </Text>
                     </View>
                     <RadioIndicator selected={selected} />
@@ -142,15 +199,12 @@ export function PropertySelectionSheet({
           )}
 
           <Pressable
-            onPress={() => {
-              onClose();
-              onAddNewProperty();
-            }}
+            onPress={handlePressAddNewProperty}
             accessibilityRole="button"
             accessibilityLabel="Add New Property"
             style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}>
             <Plus size={18} color={Colors.light.surface} strokeWidth={2.2} />
-            <Text style={styles.addButtonText}>+ Add New Property</Text>
+            <Text style={styles.addButtonText}>Add New Property</Text>
           </Pressable>
         </View>
       </View>

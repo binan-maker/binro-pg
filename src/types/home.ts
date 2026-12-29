@@ -19,12 +19,26 @@ export const DUE_CATEGORY_OPTIONS = [
 export type DueCategory = (typeof DUE_CATEGORY_OPTIONS)[number];
 export type PaymentThroughOption = 'Online' | 'Cash';
 
+export type PropertyType = 'PG' | 'Flat' | 'House';
+export type LegacyPropertyType = 'Hostel';
+
 export type MockProperty = {
   id: string;
   name: string;
-  type: 'PG' | 'Hostel';
-  city: string;
-  area: string;
+  type?: PropertyType | LegacyPropertyType;
+  ownerName?: string;
+  ownerPhone?: string;
+  pincode?: string;
+  city?: string;
+  area?: string;
+};
+
+export type AddPropertyInput = {
+  name: string;
+  ownerName?: string | null;
+  ownerPhone?: string | null;
+  type?: PropertyType | null;
+  pincode: string;
 };
 
 export type MockRoom = {
