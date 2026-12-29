@@ -19,7 +19,11 @@ export function PropertySelector({
       onPress={onPress}
       hitSlop={{ top: 4, bottom: 8, left: 0, right: 8 }}
       accessibilityRole="button"
-      accessibilityLabel={`Property: ${selectedLabel}. Tap to change property.`}
+      accessibilityLabel={
+        hasProperties
+          ? `Property: ${selectedLabel}. Tap to change property.`
+          : 'Add Property. Tap to add your first property.'
+      }
       style={({ pressed }) => [styles.container, pressed && styles.pressed]}>
       <Text
         numberOfLines={1}

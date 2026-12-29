@@ -28,7 +28,7 @@ export default function AuthCallbackScreen() {
     const currentUrl = window.location.href;
 
     void completeOAuthCallback(currentUrl).finally(() => {
-      router.replace('/');
+      router.replace('/(tabs)');
     });
   }, [completeOAuthCallback, router]);
 

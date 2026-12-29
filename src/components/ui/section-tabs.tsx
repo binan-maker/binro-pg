@@ -38,9 +38,9 @@ export function SectionTabs<T extends string>({
             accessibilityState={{ selected: active }}
             accessibilityLabel={`${tab.label} ${accessibilityLabelSuffix}`}
             style={({ pressed }) => [styles.tab, pressed && styles.pressed]}>
-            <View style={[styles.iconWrap, active && styles.iconWrapActive]}>
+            <View style={styles.iconWrap}>
               <IconComponent
-                size={20}
+                size={23}
                 color={active ? Colors.light.primary : Colors.light.textSecondary}
                 strokeWidth={active ? 2.2 : 1.8}
               />
@@ -70,26 +70,20 @@ const styles = StyleSheet.create({
     minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingTop: Spacing.one,
+    gap: 6,
+    paddingTop: Spacing.two,
     paddingHorizontal: 2,
   },
   iconWrap: {
-    width: 34,
-    height: 30,
-    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconWrapActive: {
-    backgroundColor: Colors.light.primarySoftAlpha,
-  },
   label: {
-    fontSize: 12.5,
-    lineHeight: 16.5,
+    fontSize: 13.5,
+    lineHeight: 18,
     fontWeight: '500',
     color: Colors.light.textSecondary,
-    paddingBottom: 6,
+    paddingBottom: 7,
   },
   labelActive: {
     color: Colors.light.primary,

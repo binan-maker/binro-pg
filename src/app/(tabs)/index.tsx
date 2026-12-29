@@ -17,7 +17,6 @@ import { FinanceOverview } from '@/components/home/finance-overview';
 import { GlobalSearchBar } from '@/components/home/global-search-bar';
 import { HomeHeader } from '@/components/home/home-header';
 import {
-  FirstPropertyEmptyState,
   HomeErrorState,
   HomeLoadingState,
 } from '@/components/home/home-state-views';
@@ -125,7 +124,6 @@ export default function HomeScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const hasProperties = properties.length > 0;
-  const showEmptyState = !isLoading && !errorMessage && !hasProperties;
 
   const activeDataset = useMemo(() => {
     const propertyIds = new Set(properties.map((p) => p.id));
@@ -158,7 +156,7 @@ export default function HomeScreen() {
   const navigateToFinanceSection = (section: FinanceSection) => {
     setFinanceSection(section);
     router.navigate({
-      pathname: '/finance',
+      pathname: '/(tabs)/finance',
       params: { section },
     });
   };
@@ -232,10 +230,7 @@ export default function HomeScreen() {
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <ScrollView
         style={styles.scrollView}
-        contentContainerStyle={[
-          styles.scrollContent,
-          showEmptyState && styles.scrollContentCentered,
-        ]}
+        contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <View style={styles.topBand}>
@@ -243,13 +238,17 @@ export default function HomeScreen() {
             <HomeHeader
               firstName={verifiedFirstName}
               propertySelector={
-                hasProperties ? (
-                  <PropertySelector
-                    selectedLabel={selectedPropertyLabel}
-                    hasProperties={hasProperties}
-                    onPress={() => setIsPropertySheetVisible(true)}
-                  />
-                ) : undefined
+                <PropertySelector
+                  selectedLabel={
+                    hasProperties ? selectedPropertyLabel : 'Add Property'
+                  }
+                  hasProperties={hasProperties}
+                  onPress={
+                    hasProperties
+                      ? () => setIsPropertySheetVisible(true)
+                      : handlePressAddProperty
+                  }
+                />
               }
               onPressProfile={() => router.navigate('/settings')}
               onPressWhatsAppSupport={handlePressWhatsAppSupport}
@@ -262,19 +261,16 @@ export default function HomeScreen() {
               }
             />
 
-            {hasProperties ? (
-              <GlobalSearchBar
-                query={searchQuery}
-                onChangeQuery={setSearchQuery}
-                results={searchResults}
-                onSelectResult={handleSelectSearchResult}
-              />
-            ) : null}
+            <GlobalSearchBar
+              query={searchQuery}
+              onChangeQuery={setSearchQuery}
+              results={searchResults}
+              onSelectResult={handleSelectSearchResult}
+            />
           </View>
         </View>
 
-        <View
-          style={[styles.bodyInner, showEmptyState && styles.bodyInnerCentered]}>
+        <View style={styles.bodyInner}>
           {isLoading ? (
             <View style={styles.paddedBlock}>
               <HomeLoadingState />
@@ -286,8 +282,6 @@ export default function HomeScreen() {
                 onRetry={() => setErrorMessage(null)}
               />
             </View>
-          ) : !hasProperties ? (
-            <FirstPropertyEmptyState onAddProperty={handlePressAddProperty} />
           ) : (
             <>
               <FinanceOverview
@@ -299,8 +293,8 @@ export default function HomeScreen() {
 
               <QuickSummary
                 summary={quickSummary}
-                onPressTenants={() => router.navigate('/tenants')}
-                onPressBeds={() => router.navigate('/property')}
+                onPressTenants={() => router.navigate('/(tabs)/tenants')}
+                onPressBeds={() => router.navigate('/(tabs)/property')}
                 onPressStaff={() =>
                   setNotice({
                     title: 'Staff Management',
@@ -351,10 +345,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: Spacing.five,
   },
-  scrollContentCentered: {
-    flexGrow: 1,
-    paddingBottom: Spacing.four,
-  },
   topBand: {
     width: '100%',
     backgroundColor: Colors.light.primaryMuted,
@@ -377,11 +367,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingTop: 14,
     gap: 18,
-  },
-  bodyInnerCentered: {
-    flex: 1,
-    justifyContent: 'center',
-    paddingTop: 0,
   },
   paddedBlock: {
     paddingHorizontal: Spacing.three,

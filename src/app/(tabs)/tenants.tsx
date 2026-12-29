@@ -28,7 +28,6 @@ import {
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
-import { TenantStatusSection } from '@/components/tenants/tenant-status-section';
 import { TenantsSectionTabs } from '@/components/tenants/tenants-section-tabs';
 import {
   TenantsErrorState,
@@ -41,15 +40,10 @@ import { MOCK_TENANTS } from '@/data/mock-home-data';
 import { formatInrAmount } from '@/lib/room-form';
 import { formatTenantPhone } from '@/lib/tenant-form';
 import { ALL_PROPERTIES_ID } from '@/types/home';
-import type {
-  TenantStatusListItem,
-  TenantsSectionTab,
-} from '@/types/tenants';
+import type { TenantsSectionTab } from '@/types/tenants';
 import { filterByProperty } from '@/utils/finance';
 import {
-  buildTenantStatusSections,
   computeTenantsSummary,
-  filterTenantsBySearch,
   matchesTenantSearch,
 } from '@/utils/tenants';
 
@@ -79,7 +73,6 @@ export default function TenantsScreen() {
     tenants,
     staff,
     activeTenantStatuses,
-    movedOutTenants,
     selectedPropertyId,
     selectedPropertyLabel,
     selectProperty,
@@ -115,17 +108,6 @@ export default function TenantsScreen() {
         selectedPropertyId
       ),
     [activeDataset, activeTenantStatuses, selectedPropertyId]
-  );
-
-  const statusSections = useMemo(
-    () =>
-      buildTenantStatusSections(
-        activeDataset,
-        activeTenantStatuses,
-        movedOutTenants,
-        selectedPropertyId
-      ),
-    [activeDataset, activeTenantStatuses, movedOutTenants, selectedPropertyId]
   );
 
   const activeTenantsList = useMemo(() => {
@@ -172,20 +154,7 @@ export default function TenantsScreen() {
     [activeTenantsList, isSearching, searchQuery]
   );
 
-  const filteredMovedOutTenants = useMemo(
-    () => filterTenantsBySearch(statusSections.movedOut, searchQuery),
-    [statusSections.movedOut, searchQuery]
-  );
-
-  const filteredReadyToMoveOutTenants = useMemo(
-    () => filterTenantsBySearch(statusSections.readyToMoveOut, searchQuery),
-    [statusSections.readyToMoveOut, searchQuery]
-  );
-
-  const totalSearchMatches =
-    filteredActiveTenants.length +
-    filteredMovedOutTenants.length +
-    filteredReadyToMoveOutTenants.length;
+  const totalSearchMatches = filteredActiveTenants.length;
 
   const handleCall = async (phone?: string) => {
     const dialNumber = sanitizePhoneForDial(phone);
@@ -252,16 +221,6 @@ export default function TenantsScreen() {
     });
   };
 
-  const handlePressStatusTenant = (item: TenantStatusListItem) => {
-    const statusLabel =
-      item.status === 'ready_to_move_out' ? 'Ready to Move Out' : 'Moved Out';
-    setNotice({
-      title: item.name,
-      message: `Room ${item.roomNumber} · ${item.bedLabel} · ${item.propertyName}\nStatus: ${statusLabel}`,
-      note: 'The Tenant Details screen route has not been specified yet.',
-    });
-  };
-
   const handleAddNewProperty = () => {
     openAddPropertyModal();
   };
@@ -297,11 +256,18 @@ export default function TenantsScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
                   style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
-                  <Building2 size={15} color={Colors.light.primary} strokeWidth={2} />
-                  <Text style={styles.propertyPillText} numberOfLines={1}>
+                  <Text
+                    style={styles.propertyPillText}
+                    numberOfLines={1}
+                    ellipsizeMode="tail">
                     {selectedPropertyLabel}
                   </Text>
-                  <ChevronDown size={15} color={Colors.light.textSecondary} strokeWidth={2.2} />
+                  <ChevronDown
+                    size={15}
+                    color={Colors.light.textSecondary}
+                    strokeWidth={2.2}
+                    style={styles.propertyPillChevron}
+                  />
                 </Pressable>
               </View>
 
@@ -487,31 +453,6 @@ export default function TenantsScreen() {
                         </Text>
                       </View>
                     ) : null}
-
-                    {!isSearching || filteredMovedOutTenants.length > 0 ? (
-                      <TenantStatusSection
-                        title="Tenants Moved Out"
-                        badgeLabel="Moved Out"
-                        tone="moved_out"
-                        hideHeader
-                        items={filteredMovedOutTenants}
-                        emptyTitle="No moved-out tenants"
-                        emptyMessage={`There are no moved-out tenant records for ${selectedPropertyLabel}.`}
-                        onPressItem={handlePressStatusTenant}
-                      />
-                    ) : null}
-
-                    {!isSearching || filteredReadyToMoveOutTenants.length > 0 ? (
-                      <TenantStatusSection
-                        title="Tenants Ready to Move Out"
-                        badgeLabel="Ready to Move Out"
-                        tone="ready_to_move_out"
-                        items={filteredReadyToMoveOutTenants}
-                        emptyTitle="No tenants ready to move out"
-                        emptyMessage={`There are no tenants currently marked ready to move out for ${selectedPropertyLabel}.`}
-                        onPressItem={handlePressStatusTenant}
-                      />
-                    ) : null}
                   </>
                 )}
               </View>
@@ -604,11 +545,14 @@ const styles = StyleSheet.create({
   propertyPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    maxWidth: '58%',
-    minHeight: 38,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    justifyContent: 'flex-end',
+    flexShrink: 1,
+    minWidth: 0,
+    gap: 8,
+    maxWidth: '60%',
+    minHeight: 40,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
@@ -616,10 +560,14 @@ const styles = StyleSheet.create({
   },
   propertyPillText: {
     flexShrink: 1,
+    minWidth: 0,
     fontSize: 13.5,
     lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
+  },
+  propertyPillChevron: {
+    flexShrink: 0,
   },
   bodyInner: {
     width: '100%',

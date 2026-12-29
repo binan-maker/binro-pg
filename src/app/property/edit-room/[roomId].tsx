@@ -28,7 +28,7 @@ export default function EditRoomScreen() {
             This room may have been deleted or is no longer available.
           </Text>
           <Pressable
-            onPress={() => router.replace('/property')}
+            onPress={() => router.replace('/(tabs)/property')}
             accessibilityRole="button"
             style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
             <Text style={styles.backButtonText}>Back to Property</Text>

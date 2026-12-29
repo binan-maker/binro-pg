@@ -17,7 +17,7 @@ export default function GoogleAuthCallbackScreen() {
 
   useEffect(() => {
     if (isInitialized && !isAuthenticating) {
-      router.replace('/');
+      router.replace('/(tabs)');
     }
   }, [isInitialized, isAuthenticating, router]);
 

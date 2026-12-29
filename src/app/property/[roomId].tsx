@@ -144,7 +144,7 @@ export default function RoomDetailsScreen() {
             This room may have been deleted or is no longer available.
           </Text>
           <Pressable
-            onPress={() => router.replace('/property')}
+            onPress={() => router.replace('/(tabs)/property')}
             accessibilityRole="button"
             style={({ pressed }) => [styles.primaryBtn, styles.missingBtn, pressed && styles.pressed]}>
             <Text style={styles.primaryBtnText}>Back to Property</Text>
@@ -258,7 +258,7 @@ export default function RoomDetailsScreen() {
       return;
     }
     setDeleteDialogOpen(false);
-    router.replace('/property');
+    router.replace('/(tabs)/property');
   };
 
   const handlePressAddTenant = () => {

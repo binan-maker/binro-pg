@@ -57,7 +57,7 @@ function RootNavigator() {
     if (gateState === 'redirect_onboarding') {
       router.replace(ONBOARDING_ROUTE_PATH);
     } else if (gateState === 'redirect_home' || gateState === 'redirect_login') {
-      router.replace('/');
+      router.replace('/(tabs)');
     }
   }, [gateState, router]);
 

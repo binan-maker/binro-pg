@@ -94,7 +94,6 @@ export default function FinanceScreen() {
 
   const handleChangeTab = (tab: FinanceTab) => {
     setActiveFinanceTab(tab);
-    router.setParams({ section: tab });
   };
 
   const activeDataset = useMemo(() => {
@@ -241,11 +240,18 @@ export default function FinanceScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
                 style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
-                <Building2 size={15} color={Colors.light.primary} strokeWidth={2} />
-                <Text style={styles.propertyPillText} numberOfLines={1}>
+                <Text
+                  style={styles.propertyPillText}
+                  numberOfLines={1}
+                  ellipsizeMode="tail">
                   {selectedPropertyLabel}
                 </Text>
-                <ChevronDown size={15} color={Colors.light.textSecondary} strokeWidth={2.2} />
+                <ChevronDown
+                  size={15}
+                  color={Colors.light.textSecondary}
+                  strokeWidth={2.2}
+                  style={styles.propertyPillChevron}
+                />
               </Pressable>
             </View>
 
@@ -409,11 +415,14 @@ const styles = StyleSheet.create({
   propertyPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    maxWidth: '58%',
-    minHeight: 38,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    justifyContent: 'flex-end',
+    flexShrink: 1,
+    minWidth: 0,
+    gap: 8,
+    maxWidth: '60%',
+    minHeight: 40,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
     borderRadius: 999,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
@@ -421,10 +430,14 @@ const styles = StyleSheet.create({
   },
   propertyPillText: {
     flexShrink: 1,
+    minWidth: 0,
     fontSize: 13.5,
     lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
+  },
+  propertyPillChevron: {
+    flexShrink: 0,
   },
   bodyInner: {
     width: '100%',

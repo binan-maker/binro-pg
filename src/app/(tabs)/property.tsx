@@ -147,6 +147,7 @@ export default function PropertyScreen() {
                   size={15}
                   color={Colors.light.textSecondary}
                   strokeWidth={2.2}
+                  style={styles.propertyPillChevron}
                 />
               </Pressable>
             </View>
@@ -268,22 +269,26 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     flexShrink: 1,
     minWidth: 0,
-    maxWidth: '62%',
-    gap: 6,
-    minHeight: 38,
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 19,
+    maxWidth: '60%',
+    gap: 8,
+    minHeight: 40,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
     borderColor: Colors.light.border,
   },
   propertyPillText: {
     flexShrink: 1,
+    minWidth: 0,
     fontSize: 13.5,
     lineHeight: 18,
     fontWeight: '600',
     color: Colors.light.text,
+  },
+  propertyPillChevron: {
+    flexShrink: 0,
   },
   propertyPillTextEmpty: {
     color: Colors.light.textSecondary,

@@ -151,7 +151,7 @@ export default function AddNewDueScreen() {
     setActiveFinanceTab('due');
     submittingRef.current = false;
     setIsSubmitting(false);
-    router.replace({ pathname: '/finance', params: { section: 'due' } });
+    router.replace({ pathname: '/(tabs)/finance', params: { section: 'due' } });
   };
 
   return (
