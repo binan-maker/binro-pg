@@ -7,12 +7,14 @@ type PropertySelectorProps = {
   selectedLabel: string;
   hasProperties: boolean;
   onPress: () => void;
+  onDarkHeader?: boolean;
 };
 
 export function PropertySelector({
   selectedLabel,
   hasProperties,
   onPress,
+  onDarkHeader = false,
 }: PropertySelectorProps) {
   return (
     <Pressable
@@ -27,12 +29,22 @@ export function PropertySelector({
       style={({ pressed }) => [styles.container, pressed && styles.pressed]}>
       <Text
         numberOfLines={1}
-        style={[styles.value, !hasProperties && styles.emptyValue]}>
+        style={[
+          styles.value,
+          !hasProperties && styles.emptyValue,
+          onDarkHeader && (hasProperties ? styles.valueLight : styles.emptyValueLight),
+        ]}>
         {selectedLabel}
       </Text>
       <ChevronDown
         size={15}
-        color={hasProperties ? Colors.light.text : Colors.light.textSecondary}
+        color={
+          onDarkHeader
+            ? hasProperties
+              ? 'rgba(255, 255, 255, 0.92)'
+              : 'rgba(255, 255, 255, 0.8)'
+            : '#000000'
+        }
         strokeWidth={2.2}
       />
     </Pressable>
@@ -55,10 +67,16 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     lineHeight: 19,
     fontWeight: '500',
-    color: Colors.light.text,
+    color: '#000000',
   },
   emptyValue: {
     color: Colors.light.textSecondary,
+  },
+  valueLight: {
+    color: '#FFFFFF',
+  },
+  emptyValueLight: {
+    color: 'rgba(255, 255, 255, 0.86)',
   },
   pressed: {
     opacity: 0.68,

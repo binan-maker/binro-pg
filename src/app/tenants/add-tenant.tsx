@@ -9,8 +9,10 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react-native';
-import { useCallback, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
+  Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +20,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type TextInputProps,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -25,6 +28,7 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
+import { HEADER_SUBTLE_BLUE_BG } from '@/components/home/home-header';
 import {
   BillingCycleSheet,
   ConfirmDeleteDueModal,
@@ -40,6 +44,7 @@ import {
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
+  useKeyboardAwareForm,
 } from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
@@ -48,8 +53,16 @@ import { getIndianStateByCode } from '@/lib/locations';
 import { formatPaiseAsRupeesString } from '@/lib/room-form';
 import {
   AGREEMENT_PERIOD_PRESETS,
+  createEmptyTenantForm,
   DEFAULT_PHONE_COUNTRY_CODE,
   EXTRA_DUE_CATEGORY_OPTIONS,
+  filterMoneyInput,
+  formatBillingCycleLabel,
+  getAvailableRoomsForProperty,
+  getBillingCyclePreview,
+  getExtraDueDisplayLabel,
+  getRoomAvailableBeds,
+  hasExtraDueContent,
   LOCK_IN_PERIOD_PRESETS,
   MAX_AREA_LENGTH,
   MAX_CUSTOM_PROFESSION_LENGTH,
@@ -61,19 +74,11 @@ import {
   NOTICE_PERIOD_PRESETS,
   PHONE_DIGIT_LENGTH,
   PINCODE_DIGIT_LENGTH,
+  sanitizeDigits,
   TENANT_GENDER_OPTIONS,
   TENANT_PROFESSION_OPTIONS,
   TENANT_RENTAL_TYPE_OPTIONS,
   TENANT_STEPS,
-  createEmptyTenantForm,
-  filterMoneyInput,
-  formatBillingCycleLabel,
-  getAvailableRoomsForProperty,
-  getBillingCyclePreview,
-  getExtraDueDisplayLabel,
-  getRoomAvailableBeds,
-  hasExtraDueContent,
-  sanitizeDigits,
   validateTenantStep1,
   validateTenantStep2,
   validateTenantStep3,
@@ -95,6 +100,35 @@ import { formatShortDate } from '@/utils/finance';
 
 const MOCK_ROOM_IDS = new Set(MOCK_ROOMS.map((room) => room.id));
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
+
+const STEP_CIRCLE_SIZE = 28;
+const STEP_CONNECTOR_HEIGHT = 2;
+const STEP_CONNECTOR_GAP = 4;
+const STEP_INDICATOR_LABELS: Record<number, string> = {
+  1: 'Basic Info',
+  2: 'Room',
+  3: 'Rent & Money',
+};
+
+function TrackedTextInput({ onFocus, onBlur, ...props }: TextInputProps) {
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const { scrollInputIntoView, clearFocusedInput } = useKeyboardAwareForm();
+
+  return (
+    <TextInput
+      ref={inputRef}
+      {...props}
+      onFocus={(event) => {
+        scrollInputIntoView(inputRef);
+        onFocus?.(event);
+      }}
+      onBlur={(event) => {
+        clearFocusedInput(inputRef);
+        onBlur?.(event);
+      }}
+    />
+  );
+}
 
 type DurationTarget = 'lockIn' | 'notice' | 'agreement' | null;
 
@@ -127,7 +161,10 @@ function SelectBox({
 }) {
   return (
     <Pressable
-      onPress={onPress}
+      onPress={() => {
+        Keyboard.dismiss();
+        onPress();
+      }}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? placeholder}
@@ -236,6 +273,30 @@ export default function AddTenantScreen() {
   const [errors, setErrors] = useState<TenantFormErrors>({});
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+
+  const footerBottomPadding = Math.max(insets.bottom, Spacing.three);
+  const defaultFooterHeight = 12 + 50 + footerBottomPadding;
+  const [footerHeight, setFooterHeight] = useState(defaultFooterHeight);
+  const scrollBottomPadding = isKeyboardVisible
+    ? Spacing.four
+    : Math.max(footerHeight, defaultFooterHeight) + Spacing.three;
+
+  useEffect(() => {
+    Keyboard.dismiss();
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   const savingRef = useRef(false);
   const dueRowCounterRef = useRef(0);
@@ -429,6 +490,7 @@ export default function AddTenantScreen() {
   );
 
   const handleNext = () => {
+    Keyboard.dismiss();
     if (step === 1) {
       const check = validateTenantStep1(form);
       if (!check.valid) {
@@ -460,6 +522,7 @@ export default function AddTenantScreen() {
   };
 
   const handleBack = () => {
+    Keyboard.dismiss();
     if (step === 1) {
       router.back();
       return;
@@ -469,6 +532,7 @@ export default function AddTenantScreen() {
   };
 
   const handleSubmit = () => {
+    Keyboard.dismiss();
     if (savingRef.current) return;
 
     const s3Check = validateTenantStep3(form);
@@ -567,12 +631,16 @@ export default function AddTenantScreen() {
               const isCurrent = step === item.id;
               const isCompleted = step > item.id;
               const canJumpBack = item.id < step;
+              const stepHeading = STEP_INDICATOR_LABELS[item.id] ?? item.label;
+              const hasLeftLine = idx > 0;
+              const hasRightLine = idx < TENANT_STEPS.length - 1;
               return (
                 <View key={item.id} style={styles.stepItemWrap}>
                   <Pressable
                     disabled={!canJumpBack}
                     onPress={() => {
                       if (canJumpBack) {
+                        Keyboard.dismiss();
                         setStep(item.id);
                         scrollToTop();
                       }
@@ -580,23 +648,46 @@ export default function AddTenantScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ selected: isCurrent, disabled: !canJumpBack }}
                     style={styles.stepButton}>
-                    <View
-                      style={[
-                        styles.stepCircle,
-                        isCurrent && styles.stepCircleCurrent,
-                        isCompleted && styles.stepCircleCompleted,
-                      ]}>
-                      {isCompleted ? (
-                        <Check size={13} color={Colors.light.surface} strokeWidth={2.8} />
-                      ) : (
-                        <Text
+                    <View style={styles.stepCircleRow}>
+                      {hasLeftLine ? (
+                        <View
+                          pointerEvents="none"
                           style={[
-                            styles.stepNumber,
-                            (isCurrent || isCompleted) && styles.stepNumberActive,
-                          ]}>
-                          {item.id}
-                        </Text>
-                      )}
+                            styles.stepConnectorSegment,
+                            styles.stepConnectorLeft,
+                            step >= item.id && styles.stepConnectorActive,
+                          ]}
+                        />
+                      ) : null}
+                      {hasRightLine ? (
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.stepConnectorSegment,
+                            styles.stepConnectorRight,
+                            step > item.id && styles.stepConnectorActive,
+                          ]}
+                        />
+                      ) : null}
+                      <View
+                        style={[
+                          styles.stepCircle,
+                          isCurrent && styles.stepCircleCurrent,
+                          isCompleted && styles.stepCircleCompleted,
+                          !isCurrent && styles.stepInactive,
+                        ]}>
+                        {isCompleted ? (
+                          <Check size={14} color={Colors.light.primary} strokeWidth={2.6} />
+                        ) : (
+                          <Text
+                            style={[
+                              styles.stepNumber,
+                              isCurrent && styles.stepNumberActive,
+                            ]}>
+                            {item.id}
+                          </Text>
+                        )}
+                      </View>
                     </View>
                     <Text
                       numberOfLines={1}
@@ -604,18 +695,11 @@ export default function AddTenantScreen() {
                         styles.stepLabel,
                         isCurrent && styles.stepLabelCurrent,
                         isCompleted && styles.stepLabelCompleted,
+                        !isCurrent && styles.stepInactive,
                       ]}>
-                      {item.label}
+                      {stepHeading}
                     </Text>
                   </Pressable>
-                  {idx < TENANT_STEPS.length - 1 ? (
-                    <View
-                      style={[
-                        styles.stepConnector,
-                        step > item.id && styles.stepConnectorActive,
-                      ]}
-                    />
-                  ) : null}
                 </View>
               );
             })}
@@ -624,20 +708,25 @@ export default function AddTenantScreen() {
 
         <KeyboardAwareScrollView
           scrollViewRef={scrollViewRef}
+          keyboardDismissMode="on-drag"
           style={styles.scrollView}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: 28 },
+            { paddingBottom: scrollBottomPadding },
           ]}>
           <View style={styles.formInner}>
             {step === 1 ? (
               <View style={styles.stepFields}>
+                <View style={styles.stepIntro}>
+                  <Text style={styles.stepSubHeading}>Basic Information</Text>
+                </View>
+
                 {/* 1. Full Name */}
                 <View style={styles.field}>
                   <Text style={styles.label}>
                     Full Name <Text style={styles.required}>*</Text>
                   </Text>
-                  <TextInput
+                  <TrackedTextInput
                     value={form.fullName}
                     onChangeText={(text) => {
                       setForm((prev) => ({ ...prev, fullName: text }));
@@ -652,32 +741,35 @@ export default function AddTenantScreen() {
                   <FieldError message={errors.fullName} />
                 </View>
 
-                {/* 2. Gender */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Gender <Text style={styles.required}>*</Text>
-                  </Text>
-                  <SelectBox
-                    value={form.gender}
-                    placeholder="Select gender"
-                    error={errors.gender}
-                    onPress={() => setGenderSheetOpen(true)}
-                  />
-                  <FieldError message={errors.gender} />
-                </View>
+                {/* 2 & 3. Gender and Profession */}
+                <View style={styles.twoColRow}>
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Gender <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={form.gender}
+                      placeholder="Select"
+                      accessibilityLabel="Select gender"
+                      error={errors.gender}
+                      onPress={() => setGenderSheetOpen(true)}
+                    />
+                    <FieldError message={errors.gender} />
+                  </View>
 
-                {/* 3. Profession */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Profession <Text style={styles.required}>*</Text>
-                  </Text>
-                  <SelectBox
-                    value={form.profession}
-                    placeholder="Select profession"
-                    error={errors.profession}
-                    onPress={() => setProfessionSheetOpen(true)}
-                  />
-                  <FieldError message={errors.profession} />
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Profession <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={form.profession}
+                      placeholder="Select"
+                      accessibilityLabel="Select profession"
+                      error={errors.profession}
+                      onPress={() => setProfessionSheetOpen(true)}
+                    />
+                    <FieldError message={errors.profession} />
+                  </View>
                 </View>
 
                 {form.profession === 'Other' ? (
@@ -690,7 +782,7 @@ export default function AddTenantScreen() {
                         {form.customProfession.length}/{MAX_CUSTOM_PROFESSION_LENGTH}
                       </Text>
                     </View>
-                    <TextInput
+                    <TrackedTextInput
                       value={form.customProfession}
                       onChangeText={(text) => {
                         setForm((prev) => ({
@@ -726,7 +818,7 @@ export default function AddTenantScreen() {
                         {form.phoneCountryCode || DEFAULT_PHONE_COUNTRY_CODE}
                       </Text>
                     </View>
-                    <TextInput
+                    <TrackedTextInput
                       value={form.phoneNumber}
                       onChangeText={(text) => {
                         const digits = sanitizeDigits(text, PHONE_DIGIT_LENGTH);
@@ -746,7 +838,7 @@ export default function AddTenantScreen() {
                 {/* 5. Email */}
                 <View style={styles.field}>
                   <Text style={styles.label}>Email</Text>
-                  <TextInput
+                  <TrackedTextInput
                     value={form.email}
                     onChangeText={(text) => {
                       setForm((prev) => ({ ...prev, email: text }));
@@ -770,7 +862,7 @@ export default function AddTenantScreen() {
                       {form.permanentAddress.length}/{MAX_PERMANENT_ADDRESS_LENGTH}
                     </Text>
                   </View>
-                  <TextInput
+                  <TrackedTextInput
                     value={form.permanentAddress}
                     onChangeText={(text) => {
                       setForm((prev) => ({
@@ -793,94 +885,107 @@ export default function AddTenantScreen() {
                   <FieldError message={errors.permanentAddress} />
                 </View>
 
-                {/* 7. PIN Code */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>PIN Code</Text>
-                  <TextInput
-                    value={form.pincode}
-                    onChangeText={(text) => {
-                      const digits = sanitizeDigits(text, PINCODE_DIGIT_LENGTH);
-                      setForm((prev) => ({ ...prev, pincode: digits }));
-                      clearFieldError('pincode');
-                    }}
-                    placeholder="6-digit PIN code (optional)"
-                    placeholderTextColor={Colors.light.textMuted}
-                    keyboardType="number-pad"
-                    maxLength={PINCODE_DIGIT_LENGTH}
-                    style={[styles.input, Boolean(errors.pincode) && styles.inputError]}
-                  />
-                  <FieldError message={errors.pincode} />
-                </View>
-
-                {/* 8. State */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>State</Text>
-                  <SelectBox
-                    value={selectedState?.name ?? ''}
-                    placeholder="Select state (optional)"
-                    error={errors.stateCode}
-                    onPress={() => setStateSheetOpen(true)}
-                  />
-                  <FieldError message={errors.stateCode} />
-                </View>
-
-                {/* 9. City */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>City</Text>
-                  {form.isCustomCity ? (
-                    <View style={styles.customCityWrap}>
-                      <TextInput
-                        value={form.city}
-                        onChangeText={(text) => {
-                          setForm((prev) => ({ ...prev, city: text }));
-                          clearFieldError('city');
-                        }}
-                        placeholder="Enter city or town"
-                        placeholderTextColor={Colors.light.textMuted}
-                        style={[
-                          styles.input,
-                          styles.customCityInput,
-                          Boolean(errors.city) && styles.inputError,
-                        ]}
-                      />
-                      <Pressable
-                        onPress={() => {
-                          setForm((prev) => ({ ...prev, city: '', isCustomCity: false }));
-                          setCitySheetOpen(true);
-                        }}
-                        style={({ pressed }) => [styles.changeCityBtn, pressed && styles.pressed]}>
-                        <Text style={styles.changeCityText}>List</Text>
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <SelectBox
-                      value={form.city}
-                      placeholder={
-                        selectedState ? 'Select city (optional)' : 'Select a state first'
-                      }
-                      disabled={!selectedState}
-                      error={errors.city}
-                      onPress={() => setCitySheetOpen(true)}
+                {/* 7 & 8. PIN Code and State */}
+                <View style={styles.twoColRow}>
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      PIN Code
+                    </Text>
+                    <TrackedTextInput
+                      value={form.pincode}
+                      onChangeText={(text) => {
+                        const digits = sanitizeDigits(text, PINCODE_DIGIT_LENGTH);
+                        setForm((prev) => ({ ...prev, pincode: digits }));
+                        clearFieldError('pincode');
+                      }}
+                      placeholder="6-digit PIN"
+                      placeholderTextColor={Colors.light.textMuted}
+                      keyboardType="number-pad"
+                      maxLength={PINCODE_DIGIT_LENGTH}
+                      style={[styles.input, Boolean(errors.pincode) && styles.inputError]}
                     />
-                  )}
-                  <FieldError message={errors.city} />
+                    <FieldError message={errors.pincode} />
+                  </View>
+
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      State
+                    </Text>
+                    <SelectBox
+                      value={selectedState?.name ?? ''}
+                      placeholder="Select state"
+                      accessibilityLabel="Select state (optional)"
+                      error={errors.stateCode}
+                      onPress={() => setStateSheetOpen(true)}
+                    />
+                    <FieldError message={errors.stateCode} />
+                  </View>
                 </View>
 
-                {/* 10. Area / Locality */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>Area / Locality</Text>
-                  <TextInput
-                    value={form.area}
-                    onChangeText={(text) => {
-                      setForm((prev) => ({ ...prev, area: text.slice(0, MAX_AREA_LENGTH) }));
-                      clearFieldError('area');
-                    }}
-                    placeholder="Locality or neighbourhood (optional)"
-                    placeholderTextColor={Colors.light.textMuted}
-                    maxLength={MAX_AREA_LENGTH}
-                    style={[styles.input, Boolean(errors.area) && styles.inputError]}
-                  />
-                  <FieldError message={errors.area} />
+                {/* 9 & 10. City and Area / Locality */}
+                <View style={styles.twoColRow}>
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      City
+                    </Text>
+                    {form.isCustomCity ? (
+                      <View style={styles.customCityWrap}>
+                        <TrackedTextInput
+                          value={form.city}
+                          onChangeText={(text) => {
+                            setForm((prev) => ({ ...prev, city: text }));
+                            clearFieldError('city');
+                          }}
+                          placeholder="Enter city"
+                          placeholderTextColor={Colors.light.textMuted}
+                          style={[
+                            styles.input,
+                            styles.customCityInput,
+                            Boolean(errors.city) && styles.inputError,
+                          ]}
+                        />
+                        <Pressable
+                          onPress={() => {
+                            Keyboard.dismiss();
+                            setForm((prev) => ({ ...prev, city: '', isCustomCity: false }));
+                            setCitySheetOpen(true);
+                          }}
+                          style={({ pressed }) => [styles.changeCityBtn, pressed && styles.pressed]}>
+                          <Text style={styles.changeCityText}>List</Text>
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <SelectBox
+                        value={form.city}
+                        placeholder={selectedState ? 'Select city' : 'State first'}
+                        accessibilityLabel={
+                          selectedState ? 'Select city (optional)' : 'Select a state first'
+                        }
+                        disabled={!selectedState}
+                        error={errors.city}
+                        onPress={() => setCitySheetOpen(true)}
+                      />
+                    )}
+                    <FieldError message={errors.city} />
+                  </View>
+
+                  <View style={[styles.field, styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Area / Locality
+                    </Text>
+                    <TrackedTextInput
+                      value={form.area}
+                      onChangeText={(text) => {
+                        setForm((prev) => ({ ...prev, area: text.slice(0, MAX_AREA_LENGTH) }));
+                        clearFieldError('area');
+                      }}
+                      placeholder="Locality"
+                      placeholderTextColor={Colors.light.textMuted}
+                      maxLength={MAX_AREA_LENGTH}
+                      style={[styles.input, Boolean(errors.area) && styles.inputError]}
+                    />
+                    <FieldError message={errors.area} />
+                  </View>
                 </View>
               </View>
             ) : null}
@@ -1251,12 +1356,24 @@ export default function AddTenantScreen() {
             ) : null}
           </View>
         </KeyboardAwareScrollView>
+      </KeyboardAwareForm>
 
-        {/* Pinned Footer */}
+      {/* Single sticky bottom footer (hidden while keyboard is open so it never floats above it) */}
+      {!isKeyboardVisible ? (
         <View
+          onLayout={(event) => {
+            const measured = Math.ceil(event.nativeEvent.layout.height);
+            if (measured > 0) {
+              setFooterHeight((prev) => (prev === measured ? prev : measured));
+            }
+          }}
           style={[
-            styles.footer,
-            { paddingBottom: Math.max(insets.bottom, Spacing.three) },
+            styles.stickyFooter,
+            {
+              paddingBottom: footerBottomPadding,
+              paddingLeft: Math.max(insets.left, Spacing.three),
+              paddingRight: Math.max(insets.right, Spacing.three),
+            },
           ]}>
           <View style={styles.footerInner}>
             {step > 1 ? (
@@ -1293,7 +1410,7 @@ export default function AddTenantScreen() {
             )}
           </View>
         </View>
-      </KeyboardAwareForm>
+      ) : null}
 
       {/* Step 1 Pickers */}
       <TenantOptionSheet
@@ -1528,52 +1645,65 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: MaxContentWidth,
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    justifyContent: 'center',
+    alignSelf: 'center',
   },
   stepItemWrap: {
     flex: 1,
-    flexDirection: 'row',
+    minWidth: 0,
     alignItems: 'center',
   },
   stepButton: {
-    flexDirection: 'row',
+    width: '100%',
+    flexDirection: 'column',
     alignItems: 'center',
     gap: 6,
-    flexShrink: 1,
+  },
+  stepCircleRow: {
+    width: '100%',
+    height: STEP_CIRCLE_SIZE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
   },
   stepCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.background,
+    width: STEP_CIRCLE_SIZE,
+    height: STEP_CIRCLE_SIZE,
+    borderRadius: STEP_CIRCLE_SIZE / 2,
+    borderWidth: 1,
+    borderColor: Colors.light.primaryBorder,
+    backgroundColor: HEADER_SUBTLE_BLUE_BG,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
   stepCircleCurrent: {
+    borderWidth: 1.5,
     borderColor: Colors.light.primary,
-    backgroundColor: Colors.light.primary,
+    backgroundColor: HEADER_SUBTLE_BLUE_BG,
   },
   stepCircleCompleted: {
+    borderWidth: 1.5,
     borderColor: Colors.light.primary,
-    backgroundColor: Colors.light.primary,
+    backgroundColor: HEADER_SUBTLE_BLUE_BG,
   },
   stepNumber: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: Colors.light.textSecondary,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   stepNumberActive: {
-    color: Colors.light.surface,
+    color: Colors.light.primary,
   },
   stepLabel: {
     fontSize: 12,
+    lineHeight: 16,
     fontWeight: '500',
     color: Colors.light.textSecondary,
-    flexShrink: 1,
+    textAlign: 'center',
   },
   stepLabelCurrent: {
     color: Colors.light.primary,
@@ -1581,24 +1711,36 @@ const styles = StyleSheet.create({
   },
   stepLabelCompleted: {
     color: Colors.light.text,
-    fontWeight: '600',
+    fontWeight: '500',
   },
-  stepConnector: {
-    flex: 1,
-    height: 2,
-    borderRadius: 1,
+  stepConnectorSegment: {
+    position: 'absolute',
+    top: (STEP_CIRCLE_SIZE - STEP_CONNECTOR_HEIGHT) / 2,
+    height: STEP_CONNECTOR_HEIGHT,
     backgroundColor: Colors.light.border,
-    marginHorizontal: 6,
-    minWidth: 8,
+  },
+  stepConnectorLeft: {
+    left: 0,
+    right: '50%',
+    marginRight: STEP_CIRCLE_SIZE / 2 + STEP_CONNECTOR_GAP,
+  },
+  stepConnectorRight: {
+    left: '50%',
+    right: 0,
+    marginLeft: STEP_CIRCLE_SIZE / 2 + STEP_CONNECTOR_GAP,
   },
   stepConnectorActive: {
     backgroundColor: Colors.light.primary,
   },
+  stepInactive: {
+    opacity: 0.4,
+  },
   scrollView: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: Colors.light.surface,
   },
   scrollContent: {
+    flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.three,
@@ -1609,6 +1751,24 @@ const styles = StyleSheet.create({
   },
   stepFields: {
     gap: 16,
+  },
+  stepIntro: {
+    marginBottom: 2,
+  },
+  stepSubHeading: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '500',
+    color: Colors.light.text,
+  },
+  twoColRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  halfField: {
+    flex: 1,
+    minWidth: 0,
   },
   field: {
     gap: 6,
@@ -1699,14 +1859,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     justifyContent: 'center',
-    backgroundColor: Colors.light.primaryMuted,
+    backgroundColor: '#F3EAE4',
     borderRightWidth: 1,
-    borderRightColor: Colors.light.border,
+    borderRightColor: '#E0D1C7',
   },
   countryCodeText: {
     fontSize: 15,
     fontWeight: '600',
-    color: Colors.light.primary,
+    color: '#6D4C41',
     fontVariant: ['tabular-nums'],
   },
   phoneInput: {
@@ -1723,10 +1883,11 @@ const styles = StyleSheet.create({
   },
   customCityInput: {
     flex: 1,
+    minWidth: 0,
   },
   changeCityBtn: {
     minHeight: 50,
-    paddingHorizontal: 16,
+    paddingHorizontal: 10,
     paddingVertical: 10,
     borderRadius: 14,
     borderWidth: 1,
@@ -1876,11 +2037,14 @@ const styles = StyleSheet.create({
     lineHeight: 17,
     color: Colors.light.expenseText,
   },
-  footer: {
+  stickyFooter: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     backgroundColor: Colors.light.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: Colors.light.border,
-    paddingHorizontal: Spacing.three,
     paddingTop: 12,
     alignItems: 'center',
   },

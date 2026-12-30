@@ -29,11 +29,11 @@ export function GlobalSearchBar({
   return (
     <View style={styles.wrapper}>
       <View style={styles.inputContainer}>
-        <Search size={21} color={Colors.light.textMuted} strokeWidth={1.9} />
+        <Search size={21} color={Colors.light.text} strokeWidth={1.9} />
         <TextInput
           value={query}
           onChangeText={onChangeQuery}
-          placeholder="Search Raghav or room 101..."
+          placeholder='Search "Binan" or "Room 101"'
           placeholderTextColor={Colors.light.textMuted}
           returnKeyType="search"
           autoCorrect={false}
@@ -121,7 +121,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.light.outline,
+    borderColor: 'rgba(37, 99, 235, 0.38)',
     paddingHorizontal: 14,
     ...Platform.select({
       ios: {

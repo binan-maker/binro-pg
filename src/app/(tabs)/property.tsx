@@ -2,8 +2,6 @@ import { useRouter } from 'expo-router';
 import { Building2, ChevronDown, CirclePlus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -11,6 +9,8 @@ import {
   StyleSheet,
   Text,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 

@@ -8,6 +8,8 @@ import {
   type MockFinancialRecord,
   type PendingDueTenantItem,
   type QuickSummaryData,
+  type QuickViewData,
+  type QuickViewUnpaidTenant,
 } from '@/types/home';
 
 /**
@@ -133,6 +135,129 @@ export function computeQuickSummary(
     staffCount: staff.length,
     duesCount: duesRecords.length,
     duesAmount,
+  };
+}
+
+/**
+ * Computes real Paid, Unpaid, and On-time tenant counts for the selected property
+ * and current billing period ('today' / 'this_month').
+ * On-time counts only paid tenants whose dated current-period payment records
+ * were received on or before their due dates (recordedAt <= dueTo).
+ */
+export function computeQuickViewSummary(
+  dataset: HomeDataset,
+  selectedPropertyId: string
+): QuickViewData {
+  const tenants = filterByProperty(dataset.tenants, selectedPropertyId);
+  const scopedRecords = filterByProperty(dataset.financialRecords, selectedPropertyId);
+
+  const tenantMap = new Map(tenants.map((t) => [t.id, t]));
+  const propertyMap = new Map(dataset.properties.map((p) => [p.id, p]));
+  const dueById = new Map<string, MockFinancialRecord>();
+
+  for (const record of scopedRecords) {
+    if (record.type === 'due') {
+      dueById.set(record.id, record);
+    }
+  }
+
+  const isCurrentPeriod = (record: MockFinancialRecord) =>
+    record.period === 'today' || record.period === 'this_month';
+
+  const unpaidMap = new Map<string, QuickViewUnpaidTenant>();
+  const settledDueTenantIds = new Set<string>();
+  const collectedTenantIds = new Set<string>();
+  const collectionsByTenant = new Map<string, MockFinancialRecord[]>();
+
+  for (const record of scopedRecords) {
+    if (!isCurrentPeriod(record) || !record.tenantId) continue;
+    const tenant = tenantMap.get(record.tenantId);
+    if (!tenant) continue;
+
+    if (record.type === 'due') {
+      if (record.amount > 0 && record.paymentStatus !== 'paid') {
+        const propertyName = propertyMap.get(tenant.propertyId)?.name ?? 'Property';
+        const existing = unpaidMap.get(tenant.id);
+        if (existing) {
+          existing.totalAmount += record.amount;
+          if (record.category && !existing.categories.includes(record.category)) {
+            existing.categories.push(record.category);
+          }
+          if (
+            record.dueTo &&
+            (!existing.earliestDueTo || record.dueTo < existing.earliestDueTo)
+          ) {
+            existing.earliestDueTo = record.dueTo;
+          }
+        } else {
+          unpaidMap.set(tenant.id, {
+            tenantId: tenant.id,
+            tenantName: tenant.name,
+            roomNumber: tenant.roomNumber,
+            bedLabel: tenant.bedLabel,
+            phone: tenant.phone || tenant.phoneNumber || undefined,
+            propertyId: tenant.propertyId,
+            propertyName,
+            totalAmount: record.amount,
+            categories: record.category ? [record.category] : [],
+            earliestDueTo: record.dueTo,
+          });
+        }
+      } else if (record.paymentStatus === 'paid' || record.amount <= 0) {
+        settledDueTenantIds.add(tenant.id);
+      }
+    } else if (record.type === 'collection' && record.amount > 0) {
+      collectedTenantIds.add(tenant.id);
+      const list = collectionsByTenant.get(tenant.id) ?? [];
+      list.push(record);
+      collectionsByTenant.set(tenant.id, list);
+    }
+  }
+
+  let paidCount = 0;
+  let onTimeCount = 0;
+
+  for (const tenantId of tenantMap.keys()) {
+    if (unpaidMap.has(tenantId)) continue;
+    if (!collectedTenantIds.has(tenantId) && !settledDueTenantIds.has(tenantId)) continue;
+
+    paidCount += 1;
+
+    const tenantCollections = collectionsByTenant.get(tenantId) ?? [];
+    const datedLogs: { recordedAt: string; dueTo: string }[] = [];
+
+    for (const payment of tenantCollections) {
+      const dueDate =
+        payment.dueTo && isValidDateString(payment.dueTo)
+          ? payment.dueTo
+          : payment.relatedDueId
+            ? dueById.get(payment.relatedDueId)?.dueTo
+            : undefined;
+
+      if (
+        payment.recordedAt &&
+        dueDate &&
+        isValidDateString(payment.recordedAt) &&
+        isValidDateString(dueDate)
+      ) {
+        datedLogs.push({ recordedAt: payment.recordedAt, dueTo: dueDate });
+      }
+    }
+
+    if (datedLogs.length > 0 && datedLogs.every((log) => log.recordedAt <= log.dueTo)) {
+      onTimeCount += 1;
+    }
+  }
+
+  const unpaidTenants = Array.from(unpaidMap.values()).sort(
+    (a, b) => b.totalAmount - a.totalAmount
+  );
+
+  return {
+    paidCount,
+    unpaidCount: unpaidTenants.length,
+    onTimeCount,
+    unpaidTenants,
   };
 }
 

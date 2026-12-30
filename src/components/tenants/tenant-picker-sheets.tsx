@@ -12,6 +12,7 @@ import {
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -35,10 +36,10 @@ import {
 } from '@/lib/locations';
 import {
   BILLING_CYCLE_DAY_OPTIONS,
-  MAX_CUSTOM_DURATION_VALUE,
-  TENANT_DURATION_UNITS,
   createCustomDuration,
   getBillingCyclePreview,
+  MAX_CUSTOM_DURATION_VALUE,
+  TENANT_DURATION_UNITS,
   type SelectableRoomOption,
 } from '@/lib/tenant-form';
 import type {
@@ -295,6 +296,7 @@ export function TenantStateSheet({
   const results = useMemo(() => searchIndianStates(query), [query]);
 
   const handleClose = useCallback(() => {
+    Keyboard.dismiss();
     setQuery('');
     onClose();
   }, [onClose]);
@@ -391,6 +393,7 @@ export function TenantCitySheet({
   );
 
   const handleClose = useCallback(() => {
+    Keyboard.dismiss();
     setQuery('');
     onClose();
   }, [onClose]);
@@ -637,6 +640,7 @@ export function TenantRoomSelectionSheet({
   }, [query, roomOptions]);
 
   const handleClose = useCallback(() => {
+    Keyboard.dismiss();
     setQuery('');
     onClose();
   }, [onClose]);
@@ -908,6 +912,7 @@ function CustomDurationModalBody({
       setError(result.error);
       return;
     }
+    Keyboard.dismiss();
     onSave(result.duration);
     onCancel();
   };
@@ -945,7 +950,6 @@ function CustomDurationModalBody({
             placeholderTextColor={Colors.light.textSecondary}
             keyboardType="number-pad"
             maxLength={3}
-            autoFocus
             style={[styles.dialogInput, Boolean(error) && styles.dialogInputError]}
           />
 

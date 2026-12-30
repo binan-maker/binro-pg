@@ -30,6 +30,7 @@ const FINANCE_SUMMARY_ICON_SIZE = 28;
 const FINANCE_ICON_OUTER_STROKE = 1.25;
 const FINANCE_ICON_INNER_STROKE = 1.2;
 const THIS_MONTH_DUE_ICON_COLOR = '#D14348';
+const COLLECTION_MONEY_GREEN = '#16A36A';
 
 function DueCalendarRupeeIcon({
   size = FINANCE_SUMMARY_ICON_SIZE,
@@ -106,7 +107,7 @@ function DueCalendarRupeeIcon({
 
 function CollectionNotesRupeeIcon({
   size = FINANCE_SUMMARY_ICON_SIZE,
-  color = Colors.light.successText,
+  color = COLLECTION_MONEY_GREEN,
 }: {
   size?: number;
   color?: string;
@@ -179,8 +180,8 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
   },
   {
     key: 'previousMonthDue',
-    label: 'Previous Month Due',
-    labelLine1: 'Previous Month',
+    label: 'Prev Month Due',
+    labelLine1: 'Prev Month',
     labelLine2: 'Due',
     section: 'due',
     icon: DueCalendarRupeeIcon,
@@ -212,8 +213,8 @@ const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
   },
   {
     key: 'previousMonthCollection',
-    label: 'Previous Month Collection',
-    labelLine1: 'Previous Month',
+    label: 'Prev Month Collection',
+    labelLine1: 'Prev Month',
     labelLine2: 'Collection',
     section: 'collection',
     icon: CollectionNotesRupeeIcon,
@@ -258,14 +259,14 @@ export function FinanceOverview({
   const [anchor, setAnchor] = useState<DropdownAnchor>({ top: 180, right: Spacing.three });
 
   const baseCardWidth = Math.min(
-    182,
-    Math.max(150, Math.round((windowWidth - Spacing.three * 2 - 10) * 0.455))
+    172,
+    Math.max(142, Math.round((windowWidth - Spacing.three * 2 - 10) * 0.425))
   );
   const cardWidth = Math.min(
-    188,
-    Math.min(windowWidth - Spacing.three * 2, baseCardWidth + (windowWidth < 360 ? 2 : 4))
+    176,
+    Math.min(windowWidth - Spacing.three * 2, baseCardWidth + (windowWidth < 360 ? 0 : 2))
   );
-  const dropdownWidth = Math.min(176, Math.max(140, windowWidth - Spacing.three * 2));
+  const dropdownWidth = Math.min(148, Math.max(136, windowWidth - Spacing.three * 2));
 
   const activeOption =
     FILTER_OPTIONS.find((option) => option.id === selectedFilter) ?? FILTER_OPTIONS[0];
@@ -323,6 +324,8 @@ export function FinanceOverview({
             const tone = getSectionTone(card.section);
             const iconColor =
               card.section === 'due' ? THIS_MONTH_DUE_ICON_COLOR : tone.accent;
+            const amountColor =
+              card.section === 'collection' ? tone.text : Colors.light.primaryAccent;
 
             return (
               <Pressable
@@ -356,7 +359,7 @@ export function FinanceOverview({
                 </View>
 
                 <Text
-                  style={styles.amount}
+                  style={[styles.amount, { color: amountColor }]}
                   numberOfLines={1}
                   adjustsFontSizeToFit
                   minimumFontScale={0.78}>
@@ -439,8 +442,8 @@ function getSectionTone(section: FinanceSection) {
     };
   }
   return {
-    accent: Colors.light.successText,
-    text: Colors.light.successText,
+    accent: COLLECTION_MONEY_GREEN,
+    text: COLLECTION_MONEY_GREEN,
   };
 }
 
@@ -457,13 +460,14 @@ const styles = StyleSheet.create({
   },
   heading: {
     ...Typography.sectionHeading,
+    fontWeight: '500',
     color: Colors.light.text,
   },
   filterTrigger: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 12,
+    gap: 2,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     minHeight: 28,
     borderRadius: 10,

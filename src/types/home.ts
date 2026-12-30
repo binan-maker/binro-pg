@@ -284,6 +284,26 @@ export type QuickSummaryData = {
   duesAmount: number;
 };
 
+export type QuickViewUnpaidTenant = {
+  tenantId: string;
+  tenantName: string;
+  roomNumber: string;
+  bedLabel: string;
+  phone?: string;
+  propertyId: string;
+  propertyName: string;
+  totalAmount: number;
+  categories: string[];
+  earliestDueTo?: string;
+};
+
+export type QuickViewData = {
+  paidCount: number;
+  unpaidCount: number;
+  onTimeCount: number;
+  unpaidTenants: QuickViewUnpaidTenant[];
+};
+
 export type SearchResultItem = {
   id: string;
   kind: 'tenant' | 'room' | 'property';

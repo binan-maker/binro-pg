@@ -81,9 +81,11 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
 
   const isCompact = width < 360;
   const itemWidth = isCompact ? 76 : 80;
-  const iconBoxSize = isCompact ? 46 : 50;
+  const iconBoxWidth = isCompact ? 56 : 60;
+  const iconBoxHeight = isCompact ? 54 : 58;
+  const itemSideInset = (itemWidth - iconBoxWidth) / 2;
   const iconBoxRadius = isCompact ? 13 : 14;
-  const iconSize = isCompact ? 20 : 21;
+  const iconSize = isCompact ? 22 : 23;
   const labelFontSize = isCompact ? 11.5 : 12;
   const labelLineHeight = isCompact ? 14.5 : 15.5;
 
@@ -108,6 +110,10 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
         style={styles.scrollView}
         contentContainerStyle={[
           styles.scrollContent,
+          {
+            paddingLeft: Math.max(0, Spacing.three - itemSideInset),
+            paddingRight: Math.max(0, Spacing.three - itemSideInset),
+          },
           isCompact ? styles.scrollContentCompact : styles.scrollContentRegular,
         ]}>
         {QUICK_ACTIONS.map((action) => {
@@ -130,12 +136,12 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
                 style={[
                   styles.iconBox,
                   {
-                    width: iconBoxSize,
-                    height: iconBoxSize,
+                    width: iconBoxWidth,
+                    height: iconBoxHeight,
                     borderRadius: iconBoxRadius,
                   },
                 ]}>
-                <IconComponent size={iconSize} color={colors.accent} strokeWidth={1.75} />
+                <IconComponent size={iconSize} color={colors.accent} strokeWidth={1.25} />
               </View>
               <Text
                 style={[
@@ -220,46 +226,47 @@ function getActionTone(tone: QuickActionItem['tone']) {
 
 const styles = StyleSheet.create({
   section: {
-    gap: 10,
+    gap: 6,
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.two,
+    gap: Spacing.one,
     paddingHorizontal: Spacing.three,
   },
   heading: {
     ...Typography.sectionHeading,
+    fontSize: 16.5,
+    fontWeight: '500',
     color: Colors.light.text,
   },
   viewMoreButton: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    minHeight: 34,
-    paddingVertical: 4,
+    paddingVertical: 0,
     paddingHorizontal: 2,
   },
   viewMoreText: {
     fontSize: 14,
     lineHeight: 19,
-    fontWeight: '500',
+    fontWeight: '400',
     color: Colors.light.text,
   },
   scrollView: {
     flexGrow: 0,
   },
   scrollContent: {
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 2,
+    paddingTop: 0,
+    paddingBottom: 2,
     alignItems: 'flex-start',
   },
   scrollContentCompact: {
-    gap: 6,
+    gap: 0,
   },
   scrollContentRegular: {
-    gap: 8,
+    gap: 0,
   },
   scrollItem: {
     alignItems: 'center',
@@ -267,8 +274,8 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   iconBox: {
-    width: 50,
-    height: 50,
+    width: 60,
+    height: 58,
     borderRadius: 14,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
@@ -292,7 +299,7 @@ const styles = StyleSheet.create({
     width: '100%',
     fontSize: 12,
     lineHeight: 15.5,
-    fontWeight: '500',
+    fontWeight: '400',
     color: Colors.light.text,
     textAlign: 'center',
   },

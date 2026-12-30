@@ -2,16 +2,17 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   Linking,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
   ActionNoticeModal,
@@ -24,6 +25,7 @@ import {
   HomeErrorState,
   HomeLoadingState,
 } from '@/components/home/home-state-views';
+import { OccupancyNoticeCard } from '@/components/home/occupancy-notice-card';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
 import { PropertySelector } from '@/components/home/property-selector';
 import {
@@ -31,24 +33,36 @@ import {
   type QuickActionId,
 } from '@/components/home/quick-actions';
 import { QuickSummary } from '@/components/home/quick-summary';
+import { QuickView } from '@/components/home/quick-view';
+import { TenantUpdates } from '@/components/home/tenant-updates';
 import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
-import {
-  STICKY_HEADER_TOP_COLOR,
-  StickyHeaderBottomFade,
-  StickyHeaderSurface,
-} from '@/components/ui/sticky-header-surface';
 import { BINRO_WHATSAPP_SUPPORT_URL } from '@/constants/support';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { getVerifiedFirstName } from '@/lib/onboarding';
+import { getVacantBeds } from '@/lib/room-form';
 import type {
   FinanceFilter,
   FinanceSection,
   SearchResultItem,
 } from '@/types/home';
-import { computeFinanceMetrics, computeQuickSummary } from '@/utils/finance';
+import {
+  computeFinanceMetrics,
+  computeQuickSummary,
+  computeQuickViewSummary,
+  filterByProperty,
+} from '@/utils/finance';
 import { searchHomeRecords } from '@/utils/search';
+import { computeTenantDepositBook } from '@/utils/tenant-details';
+import { buildTenantStatusSections, computeTenantsSummary } from '@/utils/tenants';
+
+// Home Screen top background gradient controls (matches This Month Due rupee colour: Colors.light.primaryAccent).
+// Adjust HOME_GRADIENT_OPACITY up to darken or down to lighten (0 = white, 1 = solid blue).
+const HOME_GRADIENT_START = Colors.light.primaryAccent; // '#3974E8'
+const HOME_GRADIENT_OPACITY = 0.28;
+const HOME_GRADIENT_JOIN_OPACITY = HOME_GRADIENT_OPACITY * 0.35;
+const HOME_BODY_FADE_HEIGHT = 112;
 
 const MISSING_ROUTE_MESSAGES: Partial<Record<QuickActionId, ActionNotice>> = {
   'add-tenant': {
@@ -110,6 +124,8 @@ export default function HomeScreen() {
     openAddPropertyModal,
     setFinanceSection,
     financialRecords,
+    activeTenantStatuses,
+    movedOutTenants,
   } = usePropertySelection();
 
   const [isPropertySheetVisible, setIsPropertySheetVisible] = useState(false);
@@ -149,6 +165,72 @@ export default function HomeScreen() {
     () => computeQuickSummary(activeDataset, selectedPropertyId),
     [activeDataset, selectedPropertyId]
   );
+
+  const quickViewSummary = useMemo(
+    () => computeQuickViewSummary(activeDataset, selectedPropertyId),
+    [activeDataset, selectedPropertyId]
+  );
+
+  const occupancyNoticeSummary = useMemo(() => {
+    const scopedRooms = filterByProperty(activeDataset.rooms, selectedPropertyId);
+    const seenRoomIds = new Set<string>();
+    let vacantBeds = 0;
+    let totalBeds = 0;
+
+    for (const room of scopedRooms) {
+      if (seenRoomIds.has(room.id)) continue;
+      seenRoomIds.add(room.id);
+      vacantBeds += getVacantBeds(room);
+      totalBeds += Number.isFinite(room.totalBeds) ? Math.max(0, Math.round(room.totalBeds)) : 0;
+    }
+
+    const tenantsSummary = computeTenantsSummary(
+      activeDataset,
+      activeTenantStatuses,
+      selectedPropertyId
+    );
+
+    return {
+      vacantBeds,
+      totalBeds,
+      noticeCount: tenantsSummary.noticeCount,
+      totalTenantsCount: tenantsSummary.totalTenantsCount,
+    };
+  }, [activeDataset, activeTenantStatuses, selectedPropertyId]);
+
+  const tenantUpdatesSummary = useMemo(() => {
+    const statusSections = buildTenantStatusSections(
+      activeDataset,
+      activeTenantStatuses,
+      movedOutTenants,
+      selectedPropertyId
+    );
+    const scopedTenants = filterByProperty(activeDataset.tenants, selectedPropertyId);
+    let pendingDepositPaise = 0;
+
+    for (const tenant of scopedTenants) {
+      const book = computeTenantDepositBook(tenant, activeDataset.financialRecords);
+      if (book.stillDuePaise > 0) {
+        pendingDepositPaise += book.stillDuePaise;
+      } else if (book.configuredTotalPaise === 0) {
+        for (const due of book.pendingDues) {
+          if (due.category === 'Security Deposit' && due.amount > 0) {
+            pendingDepositPaise +=
+              typeof due.amountPaise === 'number' && Number.isSafeInteger(due.amountPaise)
+                ? due.amountPaise
+                : Math.round(due.amount * 100);
+          }
+        }
+      }
+    }
+
+    return {
+      // No 'ready_to_move_in' status or Next Booking store exists in the current data model yet.
+      readyToMoveInCount: 0,
+      readyToMoveOutCount: statusSections.readyToMoveOut.length,
+      pendingDepositAmount: pendingDepositPaise / 100,
+    };
+  }, [activeDataset, activeTenantStatuses, movedOutTenants, selectedPropertyId]);
 
   const searchResults = useMemo(
     () => searchHomeRecords(searchQuery, selectedPropertyId, activeDataset),
@@ -226,35 +308,65 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <StickyHeaderSurface gradientId="homeHeaderGrad" paddingBottom={12} gap={14}>
-        <HomeHeader
-          firstName={verifiedFirstName}
-          propertySelector={
-            <PropertySelector
-              selectedLabel={
-                hasProperties ? selectedPropertyLabel : 'Add Property'
-              }
-              hasProperties={hasProperties}
-              onPress={() => setIsPropertySheetVisible(true)}
-            />
-          }
-          onPressProfile={() => router.navigate('/settings')}
-          onPressNotifications={() =>
-            setNotice({
-              title: 'Notifications',
-              message:
-                'The Notifications screen route has not been created yet. It will be connected in an upcoming phase.',
-            })
-          }
+      {insets.top > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.safeAreaTint,
+            {
+              height: insets.top,
+              backgroundColor: HOME_GRADIENT_START,
+              opacity: HOME_GRADIENT_OPACITY,
+            },
+          ]}
         />
+      ) : null}
+      <View style={styles.homeHeaderWrapper}>
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Svg width="100%" height="100%" preserveAspectRatio="none">
+            <Defs>
+              <LinearGradient id="homeTopGradient" x1="0" y1="0" x2="0" y2="1">
+                <Stop offset="0" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY} />
+                <Stop offset="0.25" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY * 0.8} />
+                <Stop offset="0.5" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY * 0.625} />
+                <Stop offset="0.75" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY * 0.475} />
+                <Stop offset="1" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY} />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeTopGradient)" />
+          </Svg>
+        </View>
 
-        <GlobalSearchBar
-          query={searchQuery}
-          onChangeQuery={setSearchQuery}
-          results={searchResults}
-          onSelectResult={handleSelectSearchResult}
-        />
-      </StickyHeaderSurface>
+        <View style={styles.homeHeaderInner}>
+          <HomeHeader
+            firstName={verifiedFirstName}
+            propertySelector={
+              <PropertySelector
+                selectedLabel={
+                  hasProperties ? selectedPropertyLabel : 'Add Property'
+                }
+                hasProperties={hasProperties}
+                onPress={() => setIsPropertySheetVisible(true)}
+              />
+            }
+            onPressProfile={() => router.navigate('/settings')}
+            onPressNotifications={() =>
+              setNotice({
+                title: 'Notifications',
+                message:
+                  'The Notifications screen route has not been created yet. It will be connected in an upcoming phase.',
+              })
+            }
+          />
+
+          <GlobalSearchBar
+            query={searchQuery}
+            onChangeQuery={setSearchQuery}
+            results={searchResults}
+            onSelectResult={handleSelectSearchResult}
+          />
+        </View>
+      </View>
 
       <View style={styles.scrollArea}>
         <ScrollView
@@ -267,6 +379,21 @@ export default function HomeScreen() {
           scrollEventThrottle={32}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
+          <View style={styles.scrollContentBackdrop} pointerEvents="none">
+            <Svg width="100%" height="100%" preserveAspectRatio="none">
+              <Defs>
+                <LinearGradient id="homeBodyTopGradient" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY} />
+                  <Stop offset="0.25" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.68} />
+                  <Stop offset="0.5" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.4} />
+                  <Stop offset="0.75" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.17} />
+                  <Stop offset="1" stopColor={HOME_GRADIENT_START} stopOpacity="0" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeBodyTopGradient)" />
+            </Svg>
+          </View>
+
           <View style={styles.bodyInner}>
             {isLoading ? (
               <View style={styles.paddedBlock}>
@@ -304,6 +431,31 @@ export default function HomeScreen() {
 
                 <QuickActions onPressAction={handleQuickAction} />
 
+                <View style={styles.quickViewStack}>
+                  <QuickView
+                    data={quickViewSummary}
+                    onViewDues={() => navigateToFinanceSection('due')}
+                    onNotice={setNotice}
+                  />
+
+                  <OccupancyNoticeCard
+                    vacantBeds={occupancyNoticeSummary.vacantBeds}
+                    totalBeds={occupancyNoticeSummary.totalBeds}
+                    noticeCount={occupancyNoticeSummary.noticeCount}
+                    totalTenantsCount={occupancyNoticeSummary.totalTenantsCount}
+                    onPressVacantBeds={() => router.navigate('/(tabs)/property')}
+                    onPressNoticePeriod={() => router.navigate('/(tabs)/tenants')}
+                  />
+                </View>
+
+                <TenantUpdates
+                  readyToMoveInCount={tenantUpdatesSummary.readyToMoveInCount}
+                  readyToMoveOutCount={tenantUpdatesSummary.readyToMoveOutCount}
+                  pendingDepositAmount={tenantUpdatesSummary.pendingDepositAmount}
+                  onPressMoveOut={() => router.navigate('/(tabs)/tenants')}
+                  onPressPendingDeposit={() => navigateToFinanceSection('due')}
+                />
+
                 {isDemoMode ? (
                   <Text style={styles.mockFooterNote}>
                     Mock data preview · All displayed figures and records are sample UI data.
@@ -314,7 +466,20 @@ export default function HomeScreen() {
           </View>
         </ScrollView>
 
-        <StickyHeaderBottomFade fadeId="homeHeaderFade" isScrolled={isScrolled} />
+        {isScrolled ? (
+          <View style={styles.scrolledEdgeFade} pointerEvents="none">
+            <Svg width="100%" height="100%" preserveAspectRatio="none">
+              <Defs>
+                <LinearGradient id="homeScrolledEdgeFade" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY} />
+                  <Stop offset="0.5" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.35} />
+                  <Stop offset="1" stopColor={HOME_GRADIENT_START} stopOpacity="0" />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeScrolledEdgeFade)" />
+            </Svg>
+          </View>
+        ) : null}
       </View>
 
       <Pressable
@@ -327,7 +492,7 @@ export default function HomeScreen() {
           { bottom: Math.max(insets.bottom, 10) + 90 },
           pressed && styles.whatsappFabPressed,
         ]}>
-        <WhatsAppLogo size={30} bubbleColor="#FFFFFF" glyphColor="#25D366" />
+        <WhatsAppLogo size={31} variant="official" bubbleColor="#FFFFFF" />
       </Pressable>
 
       <PropertySelectionSheet
@@ -347,16 +512,50 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: STICKY_HEADER_TOP_COLOR,
+    backgroundColor: '#FFFFFF',
+  },
+  safeAreaTint: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+  },
+  homeHeaderWrapper: {
+    width: '100%',
+    alignItems: 'center',
+    paddingHorizontal: Spacing.three,
+    backgroundColor: '#FFFFFF',
+    zIndex: 10,
+  },
+  homeHeaderInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    paddingBottom: 12,
+    gap: 12,
   },
   scrollArea: {
     flex: 1,
     position: 'relative',
-    backgroundColor: Colors.light.background,
+    backgroundColor: '#FFFFFF',
   },
   scrollView: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: '#FFFFFF',
+  },
+  scrollContentBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: HOME_BODY_FADE_HEIGHT,
+  },
+  scrolledEdgeFade: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 18,
+    zIndex: 5,
   },
   scrollContent: {
     paddingBottom: 118,
@@ -370,6 +569,9 @@ const styles = StyleSheet.create({
   },
   paddedBlock: {
     paddingHorizontal: Spacing.three,
+  },
+  quickViewStack: {
+    gap: 12,
   },
   mockFooterNote: {
     fontSize: 11,
