@@ -82,12 +82,6 @@ function FloatingTabButton({
         ]}>
         {label}
       </Text>
-      <View
-        style={[
-          styles.activeIndicator,
-          active && styles.activeIndicatorVisible,
-        ]}
-      />
     </Pressable>
   );
 }
@@ -169,16 +163,6 @@ const styles = StyleSheet.create({
   },
   labelInactive: {
     fontWeight: '500',
-  },
-  activeIndicator: {
-    width: 30,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: 'transparent',
-    marginTop: 2,
-  },
-  activeIndicatorVisible: {
-    backgroundColor: Colors.light.primary,
   },
   pressed: {
     opacity: 0.72,

@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { CalendarPlus, ChevronDown, ChevronRight } from 'lucide-react-native';
 import { useMemo, useRef, useState } from 'react';
 import {
@@ -49,6 +49,9 @@ const CATEGORY_OPTIONS: readonly SelectionOption[] = DUE_CATEGORY_OPTIONS.map((c
 
 export default function AddNewDueScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tenantId?: string; returnTo?: string }>();
+  const initialTenantId = typeof params.tenantId === 'string' ? params.tenantId : null;
+  const returnToTenant = params.returnTo === 'tenant' && Boolean(initialTenantId);
   const insets = useSafeAreaInsets();
   const {
     isDemoMode,
@@ -61,7 +64,7 @@ export default function AddNewDueScreen() {
   } = usePropertySelection();
 
   const [category, setCategory] = useState<DueCategory | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(null);
+  const [tenantId, setTenantId] = useState<string | null>(initialTenantId);
   const [amountText, setAmountText] = useState('');
   const [dueFrom, setDueFrom] = useState(getTodayDateString());
   const [dueTo, setDueTo] = useState(getTodayDateString());
@@ -83,8 +86,8 @@ export default function AddNewDueScreen() {
   );
 
   const scopedTenants = useMemo(
-    () => filterByProperty(tenants, selectedPropertyId),
-    [tenants, selectedPropertyId]
+    () => (initialTenantId ? tenants : filterByProperty(tenants, selectedPropertyId)),
+    [initialTenantId, tenants, selectedPropertyId]
   );
 
   const tenantOptions: readonly SelectionOption[] = useMemo(
@@ -148,9 +151,13 @@ export default function AddNewDueScreen() {
 
   const handleFinishSuccess = () => {
     setSuccessInfo(null);
-    setActiveFinanceTab('due');
     submittingRef.current = false;
     setIsSubmitting(false);
+    if (returnToTenant && initialTenantId) {
+      router.back();
+      return;
+    }
+    setActiveFinanceTab('due');
     router.replace({ pathname: '/(tabs)/finance', params: { section: 'due' } });
   };
 
@@ -368,7 +375,7 @@ export default function AddNewDueScreen() {
             ? `Added ${formatINR(successInfo.amount)} due for ${successInfo.tenantName} to the mock Dues list.`
             : ''
         }
-        buttonLabel="Back to Dues"
+        buttonLabel={returnToTenant ? 'Back to Rentbook' : 'Back to Dues'}
         onConfirm={handleFinishSuccess}
       />
     </SafeAreaView>

@@ -2,14 +2,12 @@ import { Bell, User } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
 import { Colors, Spacing } from '@/constants/theme';
 
 type HomeHeaderProps = {
   firstName?: string | null;
   propertySelector?: ReactNode;
   onPressProfile: () => void;
-  onPressWhatsAppSupport: () => void;
   onPressNotifications: () => void;
 };
 
@@ -17,7 +15,6 @@ export function HomeHeader({
   firstName,
   propertySelector,
   onPressProfile,
-  onPressWhatsAppSupport,
   onPressNotifications,
 }: HomeHeaderProps) {
   const safeFirstName = firstName?.trim() || null;
@@ -34,7 +31,7 @@ export function HomeHeader({
           accessibilityRole="button"
           accessibilityLabel="Open Settings"
           style={({ pressed }) => [styles.avatarButton, pressed && styles.pressed]}>
-          <User size={21} color={Colors.light.primary} strokeWidth={1.9} />
+          <User size={24} color={Colors.light.primary} strokeWidth={2} />
         </Pressable>
 
         <View style={styles.metaColumn}>
@@ -57,28 +54,14 @@ export function HomeHeader({
         </View>
       </View>
 
-      <View style={styles.actionsRow}>
-        <Pressable
-          onPress={onPressWhatsAppSupport}
-          hitSlop={4}
-          accessibilityRole="button"
-          accessibilityLabel="Contact BinRo PG Support on WhatsApp"
-          style={({ pressed }) => [styles.supportButton, pressed && styles.pressed]}>
-          <WhatsAppLogo size={18} />
-          <Text style={styles.supportText} numberOfLines={1}>
-            Support
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={onPressNotifications}
-          hitSlop={4}
-          accessibilityRole="button"
-          accessibilityLabel="Notifications"
-          style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
-          <Bell size={19} color={Colors.light.primary} strokeWidth={1.85} />
-        </Pressable>
-      </View>
+      <Pressable
+        onPress={onPressNotifications}
+        hitSlop={4}
+        accessibilityRole="button"
+        accessibilityLabel="Notifications"
+        style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
+        <Bell size={19} color={Colors.light.primary} strokeWidth={1.85} />
+      </Pressable>
     </View>
   );
 }
@@ -96,12 +79,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 11,
+    gap: 13,
   },
   avatarButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 54,
+    height: 50,
+    borderRadius: 27,
     backgroundColor: Colors.light.surface,
     borderWidth: 1.5,
     borderColor: Colors.light.primaryBorder,
@@ -113,44 +96,20 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     justifyContent: 'center',
-    gap: 1,
+    gap: 2,
   },
   greetingHit: {
     alignSelf: 'flex-start',
     maxWidth: '100%',
   },
   welcomeText: {
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '600',
+    fontSize: 17,
+    lineHeight: 24,
+    fontWeight: '700',
     color: Colors.light.primary,
   },
   welcomeName: {
     fontWeight: '700',
-    color: Colors.light.primary,
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexShrink: 0,
-  },
-  supportButton: {
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 13,
-    borderRadius: 21,
-    backgroundColor: Colors.light.surface,
-    borderWidth: 1,
-    borderColor: Colors.light.primaryBorder,
-  },
-  supportText: {
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '600',
     color: Colors.light.primary,
   },
   iconButton: {

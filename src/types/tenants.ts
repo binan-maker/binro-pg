@@ -42,3 +42,46 @@ export type TenantStatusSectionsData = {
   movedOut: TenantStatusListItem[];
   readyToMoveOut: TenantStatusListItem[];
 };
+
+export type TenantDetailsTab = 'profile' | 'rentbook' | 'documents';
+
+export type TenantRentbookFilter = 'dues' | 'collections' | 'deposit' | 'refunds';
+
+export type TenantRentCycleEditStatus = {
+  locked: boolean;
+  reason?: string;
+  unlockDateLabel?: string;
+};
+
+export type UpdateTenantProfileInput = {
+  name?: string;
+  gender?: MockTenant['gender'];
+  profession?: string;
+  isCustomProfession?: boolean;
+  phoneCountryCode?: string;
+  phoneNumber?: string;
+  email?: string;
+  permanentAddress?: string;
+  pincode?: string;
+  state?: string;
+  stateCode?: string;
+  avatarUri?: string;
+  rentAmount?: number;
+  securityDeposit?: number;
+  rentalType?: MockTenant['rentalType'];
+  joiningDate?: string;
+  lockInPeriod?: MockTenant['lockInPeriod'];
+  noticePeriod?: MockTenant['noticePeriod'];
+  agreementPeriod?: MockTenant['agreementPeriod'];
+  rentBillingCycleType?: MockTenant['rentBillingCycleType'];
+  rentBillingCycleDay?: MockTenant['rentBillingCycleDay'];
+};
+
+export type UpdateMockDueInput = {
+  category: NonNullable<import('@/types/home').MockFinancialRecord['category']>;
+  amount: number;
+  dueFrom: string;
+  dueTo: string;
+  description?: string;
+};
+

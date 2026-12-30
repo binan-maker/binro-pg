@@ -2,13 +2,16 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   Linking,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
   ActionNoticeModal,
@@ -28,6 +31,12 @@ import {
   type QuickActionId,
 } from '@/components/home/quick-actions';
 import { QuickSummary } from '@/components/home/quick-summary';
+import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
+import {
+  STICKY_HEADER_TOP_COLOR,
+  StickyHeaderBottomFade,
+  StickyHeaderSurface,
+} from '@/components/ui/sticky-header-surface';
 import { BINRO_WHATSAPP_SUPPORT_URL } from '@/constants/support';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
@@ -62,31 +71,16 @@ const MISSING_ROUTE_MESSAGES: Partial<Record<QuickActionId, ActionNotice>> = {
     message:
       'The Add Staff screen route has not been created yet. It will be connected once staff management routes are added.',
   },
-  'add-expense': {
-    title: 'Add Expense',
-    message:
-      'The Add Expense screen route has not been created yet. It will be connected once Finance sub-screens are built.',
-  },
   agreements: {
     title: 'Agreements',
     message:
       'The Agreements screen route has not been created yet.',
     note: 'Agreements functionality and workflow remain subject to product-scope confirmation (PLAN.md §3.7).',
   },
-  settlement: {
-    title: 'Settlement',
-    message:
-      'The Settlement screen route has not been created yet. Its layout and workflow are awaiting specification.',
-  },
   'invite-staff': {
     title: 'Invite Staff',
     message:
       'The Staff Invitation screen route has not been created yet. It will be connected once staff management routes are added.',
-  },
-  contacts: {
-    title: 'Contacts',
-    message:
-      'The Contacts screen route has not been created yet. Its layout and workflow are awaiting specification.',
   },
   'property-details': {
     title: 'Property Details',
@@ -124,6 +118,12 @@ export default function HomeScreen() {
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = event.nativeEvent.contentOffset.y > 4;
+    setIsScrolled((prev) => (prev === next ? prev : next));
+  };
 
   const hasProperties = properties.length > 0;
 
@@ -217,10 +217,6 @@ export default function HomeScreen() {
       navigateToFinanceSection('collection');
       return;
     }
-    if (actionId === 'view-expenses') {
-      navigateToFinanceSection('expenses');
-      return;
-    }
 
     const pendingNotice = MISSING_ROUTE_MESSAGES[actionId];
     if (pendingNotice) {
@@ -230,108 +226,109 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: 108 + Math.max(insets.bottom, 10) },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.topBand}>
-          <Svg
-            style={StyleSheet.absoluteFill}
-            width="100%"
-            height="100%"
-            preserveAspectRatio="none"
-            pointerEvents="none">
-            <Defs>
-              <LinearGradient id="homeHeaderGrad" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor="#DCEBFF" stopOpacity="1" />
-                <Stop offset="0.65" stopColor={Colors.light.primaryMuted} stopOpacity="1" />
-                <Stop offset="1" stopColor={Colors.light.background} stopOpacity="1" />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeHeaderGrad)" />
-          </Svg>
-          <View style={styles.topBandInner}>
-            <HomeHeader
-              firstName={verifiedFirstName}
-              propertySelector={
-                <PropertySelector
-                  selectedLabel={
-                    hasProperties ? selectedPropertyLabel : 'Add Property'
-                  }
-                  hasProperties={hasProperties}
-                  onPress={() => setIsPropertySheetVisible(true)}
+      <StickyHeaderSurface gradientId="homeHeaderGrad" paddingBottom={12} gap={14}>
+        <HomeHeader
+          firstName={verifiedFirstName}
+          propertySelector={
+            <PropertySelector
+              selectedLabel={
+                hasProperties ? selectedPropertyLabel : 'Add Property'
+              }
+              hasProperties={hasProperties}
+              onPress={() => setIsPropertySheetVisible(true)}
+            />
+          }
+          onPressProfile={() => router.navigate('/settings')}
+          onPressNotifications={() =>
+            setNotice({
+              title: 'Notifications',
+              message:
+                'The Notifications screen route has not been created yet. It will be connected in an upcoming phase.',
+            })
+          }
+        />
+
+        <GlobalSearchBar
+          query={searchQuery}
+          onChangeQuery={setSearchQuery}
+          results={searchResults}
+          onSelectResult={handleSelectSearchResult}
+        />
+      </StickyHeaderSurface>
+
+      <View style={styles.scrollArea}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: 162 + Math.max(insets.bottom, 10) },
+          ]}
+          onScroll={handleScroll}
+          scrollEventThrottle={32}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.bodyInner}>
+            {isLoading ? (
+              <View style={styles.paddedBlock}>
+                <HomeLoadingState />
+              </View>
+            ) : errorMessage ? (
+              <View style={styles.paddedBlock}>
+                <HomeErrorState
+                  message={errorMessage}
+                  onRetry={() => setErrorMessage(null)}
                 />
-              }
-              onPressProfile={() => router.navigate('/settings')}
-              onPressWhatsAppSupport={handlePressWhatsAppSupport}
-              onPressNotifications={() =>
-                setNotice({
-                  title: 'Notifications',
-                  message:
-                    'The Notifications screen route has not been created yet. It will be connected in an upcoming phase.',
-                })
-              }
-            />
+              </View>
+            ) : (
+              <>
+                <FinanceOverview
+                  metrics={financeMetrics}
+                  selectedFilter={financeFilter}
+                  onChangeFilter={setFinanceFilter}
+                  onPressMetric={(section) => navigateToFinanceSection(section)}
+                />
 
-            <GlobalSearchBar
-              query={searchQuery}
-              onChangeQuery={setSearchQuery}
-              results={searchResults}
-              onSelectResult={handleSelectSearchResult}
-            />
+                <QuickSummary
+                  summary={quickSummary}
+                  onPressTenants={() => router.navigate('/(tabs)/tenants')}
+                  onPressBeds={() => router.navigate('/(tabs)/property')}
+                  onPressStaff={() =>
+                    setNotice({
+                      title: 'Staff Management',
+                      message:
+                        'The Staff Management screen route has not been created yet. It will be connected once staff routes are added.',
+                    })
+                  }
+                  onPressDues={() => navigateToFinanceSection('due')}
+                />
+
+                <QuickActions onPressAction={handleQuickAction} />
+
+                {isDemoMode ? (
+                  <Text style={styles.mockFooterNote}>
+                    Mock data preview · All displayed figures and records are sample UI data.
+                  </Text>
+                ) : null}
+              </>
+            )}
           </View>
-        </View>
+        </ScrollView>
 
-        <View style={styles.bodyInner}>
-          {isLoading ? (
-            <View style={styles.paddedBlock}>
-              <HomeLoadingState />
-            </View>
-          ) : errorMessage ? (
-            <View style={styles.paddedBlock}>
-              <HomeErrorState
-                message={errorMessage}
-                onRetry={() => setErrorMessage(null)}
-              />
-            </View>
-          ) : (
-            <>
-              <FinanceOverview
-                metrics={financeMetrics}
-                selectedFilter={financeFilter}
-                onChangeFilter={setFinanceFilter}
-                onPressMetric={(section) => navigateToFinanceSection(section)}
-              />
+        <StickyHeaderBottomFade fadeId="homeHeaderFade" isScrolled={isScrolled} />
+      </View>
 
-              <QuickSummary
-                summary={quickSummary}
-                onPressTenants={() => router.navigate('/(tabs)/tenants')}
-                onPressBeds={() => router.navigate('/(tabs)/property')}
-                onPressStaff={() =>
-                  setNotice({
-                    title: 'Staff Management',
-                    message:
-                      'The Staff Management screen route has not been created yet. It will be connected once staff routes are added.',
-                  })
-                }
-                onPressDues={() => navigateToFinanceSection('due')}
-              />
-
-              <QuickActions onPressAction={handleQuickAction} />
-
-              {isDemoMode ? (
-                <Text style={styles.mockFooterNote}>
-                  Mock data preview · All displayed figures and records are sample UI data.
-                </Text>
-              ) : null}
-            </>
-          )}
-        </View>
-      </ScrollView>
+      <Pressable
+        onPress={handlePressWhatsAppSupport}
+        accessibilityRole="button"
+        accessibilityLabel="Contact BinRo PG Support on WhatsApp"
+        accessibilityHint="Opens WhatsApp chat with BinRo PG Support"
+        style={({ pressed }) => [
+          styles.whatsappFab,
+          { bottom: Math.max(insets.bottom, 10) + 90 },
+          pressed && styles.whatsappFabPressed,
+        ]}>
+        <WhatsAppLogo size={30} bubbleColor="#FFFFFF" glyphColor="#25D366" />
+      </Pressable>
 
       <PropertySelectionSheet
         visible={isPropertySheetVisible}
@@ -350,7 +347,12 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#DCEBFF',
+    backgroundColor: STICKY_HEADER_TOP_COLOR,
+  },
+  scrollArea: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: Colors.light.background,
   },
   scrollView: {
     flex: 1,
@@ -359,24 +361,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingBottom: 118,
   },
-  topBand: {
-    width: '100%',
-    backgroundColor: Colors.light.primaryMuted,
-    alignItems: 'center',
-    paddingHorizontal: Spacing.three,
-    paddingBottom: 16,
-    overflow: 'hidden',
-  },
-  topBandInner: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    gap: 14,
-  },
   bodyInner: {
     width: '100%',
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
-    paddingTop: 10,
+    paddingTop: 14,
     gap: 20,
   },
   paddedBlock: {
@@ -389,5 +378,34 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.one,
+  },
+  whatsappFab: {
+    position: 'absolute',
+    right: Spacing.three,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#25D366',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 20,
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.light.shadow,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.22,
+        shadowRadius: 10,
+      },
+      android: {
+        elevation: 6,
+      },
+      web: {
+        boxShadow: '0 4px 12px rgba(15, 23, 42, 0.22)',
+      },
+    }),
+  },
+  whatsappFabPressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.96 }],
   },
 });

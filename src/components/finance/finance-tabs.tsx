@@ -21,6 +21,7 @@ export function FinanceTabs({ activeTab, onChangeTab }: FinanceTabsProps) {
       activeId={activeTab}
       onChange={onChangeTab}
       accessibilityLabelSuffix="tab"
+      scrollable
     />
   );
 }

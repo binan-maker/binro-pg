@@ -1,0 +1,796 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  ArrowLeft,
+  BookOpen,
+  CalendarPlus,
+  Files,
+  User,
+} from 'lucide-react-native';
+import { useMemo, useRef, useState } from 'react';
+import {
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import {
+  ActionNoticeModal,
+  type ActionNotice,
+} from '@/components/home/action-notice-modal';
+import {
+  EditRentalDetailsSheet,
+  EditTenantDueSheet,
+  PreviewAgreementSheet,
+  RefundDepositModal,
+  ShiftTenantRoomSheet,
+  TenantConfirmModal,
+} from '@/components/tenants/details/tenant-details-modals';
+import {
+  TenantDetailsDocumentsTab,
+  type TenantDocumentSectionKey,
+} from '@/components/tenants/details/tenant-details-documents-tab';
+import { TenantDetailsProfileTab } from '@/components/tenants/details/tenant-details-profile-tab';
+import { TenantDetailsRentbookTab } from '@/components/tenants/details/tenant-details-rentbook-tab';
+import { TenantDueActionSheet } from '@/components/tenants/details/tenant-due-action-sheet';
+import { BillingCycleSheet } from '@/components/tenants/tenant-picker-sheets';
+import { SectionTabs, type SectionTabOption } from '@/components/ui/section-tabs';
+import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { usePropertySelection } from '@/context/property-context';
+import { MOCK_TENANTS } from '@/data/mock-home-data';
+import { formatInrAmount } from '@/lib/room-form';
+import type { MockFinancialRecord } from '@/types/home';
+import type { TenantDetailsTab, TenantRentbookFilter } from '@/types/tenants';
+import { formatShortDate } from '@/utils/finance';
+import {
+  buildWhatsAppOnboardingReminderUrl,
+  buildWhatsAppPaymentReminderUrl,
+  computeTenantRentbookData,
+  getRentCycleEditStatus,
+  getTenantDisplayPhone,
+  sanitizePhoneForDial,
+  sanitizePhoneForWhatsApp,
+} from '@/utils/tenant-details';
+
+const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
+
+const DETAIL_TAB_OPTIONS: readonly SectionTabOption<TenantDetailsTab>[] = [
+  { id: 'profile', label: 'Profile', icon: User },
+  { id: 'rentbook', label: 'Rentbook', icon: BookOpen },
+  { id: 'documents', label: 'Documents', icon: Files },
+];
+
+export default function TenantDetailsScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ tenantId?: string; tab?: string }>();
+  const tenantId = typeof params.tenantId === 'string' ? params.tenantId : '';
+  const initialTab: TenantDetailsTab =
+    params.tab === 'rentbook' || params.tab === 'documents'
+      ? params.tab
+      : 'profile';
+
+  const {
+    isDemoMode,
+    properties,
+    rooms,
+    tenants,
+    financialRecords,
+    updateTenant,
+    deleteTenant,
+    checkOutTenant,
+    moveTenantToRoom,
+    markDueAsPaid,
+    updateMockDue,
+    deleteMockDue,
+  } = usePropertySelection();
+
+  const [activeTab, setActiveTab] = useState<TenantDetailsTab>(initialTab);
+  const [rentbookFilter, setRentbookFilter] = useState<TenantRentbookFilter>('dues');
+  const [notice, setNotice] = useState<ActionNotice | null>(null);
+
+  // Modal & sheet states
+  const [editRentalOpen, setEditRentalOpen] = useState(false);
+  const [rentCycleOpen, setRentCycleOpen] = useState(false);
+  const [previewAgreementOpen, setPreviewAgreementOpen] = useState(false);
+  const [shiftRoomOpen, setShiftRoomOpen] = useState(false);
+  const [refundModalOpen, setRefundModalOpen] = useState(false);
+  const [confirmCheckOutOpen, setConfirmCheckOutOpen] = useState(false);
+  const [confirmDeleteTenantOpen, setConfirmDeleteTenantOpen] = useState(false);
+
+  // Rentbook due sheets & confirmations
+  const [selectedDueId, setSelectedDueId] = useState<string | null>(null);
+  const [editingDueId, setEditingDueId] = useState<string | null>(null);
+  const [confirmPayDueId, setConfirmPayDueId] = useState<string | null>(null);
+  const [confirmDeleteDueId, setConfirmDeleteDueId] = useState<string | null>(null);
+
+  const actionBusyRef = useRef(false);
+
+  const tenant = useMemo(() => {
+    if (!tenantId) return null;
+    if (!isDemoMode && MOCK_TENANT_IDS.has(tenantId)) return null;
+    return tenants.find((item) => item.id === tenantId) ?? null;
+  }, [isDemoMode, tenantId, tenants]);
+
+  const propertyMap = useMemo(
+    () => new Map(properties.map((property) => [property.id, property.name])),
+    [properties]
+  );
+
+  const propertyName = tenant ? (propertyMap.get(tenant.propertyId) ?? 'Property') : '';
+
+  const rentbook = useMemo(
+    () =>
+      tenant
+        ? computeTenantRentbookData(tenant, financialRecords)
+        : {
+            dueRecords: [],
+            collectionRecords: [],
+            depositRecords: [],
+            duesPendingTotal: 0,
+            collectionsTotal: 0,
+            securityDepositPaid: 0,
+            securityDepositTotal: 0,
+            refundsTotal: 0,
+          },
+    [financialRecords, tenant]
+  );
+
+  const rentCycleLock = useMemo(
+    () => (tenant ? getRentCycleEditStatus(tenant) : { locked: false }),
+    [tenant]
+  );
+
+  const selectedDue = useMemo(
+    () =>
+      selectedDueId
+        ? (rentbook.dueRecords.find((record) => record.id === selectedDueId) ?? null)
+        : null,
+    [rentbook.dueRecords, selectedDueId]
+  );
+
+  const editingDue = useMemo(
+    () =>
+      editingDueId
+        ? (rentbook.dueRecords.find((record) => record.id === editingDueId) ?? null)
+        : null,
+    [editingDueId, rentbook.dueRecords]
+  );
+
+  const confirmPayDue = useMemo(
+    () =>
+      confirmPayDueId
+        ? (rentbook.dueRecords.find((record) => record.id === confirmPayDueId) ?? null)
+        : null,
+    [confirmPayDueId, rentbook.dueRecords]
+  );
+
+  const confirmDeleteDue = useMemo(
+    () =>
+      confirmDeleteDueId
+        ? (rentbook.dueRecords.find((record) => record.id === confirmDeleteDueId) ?? null)
+        : null,
+    [confirmDeleteDueId, rentbook.dueRecords]
+  );
+
+  const openExternalUrl = async (url: string, errorTitle: string, errorMessage: string) => {
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
+        setNotice({ title: errorTitle, message: errorMessage });
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      setNotice({ title: errorTitle, message: errorMessage });
+    }
+  };
+
+  if (!tenant) {
+    return (
+      <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <View style={styles.missingHeader}>
+          <Pressable
+            onPress={() => router.back()}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}>
+            <ArrowLeft size={22} color={Colors.light.text} strokeWidth={2.2} />
+          </Pressable>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            Tenant Details
+          </Text>
+        </View>
+        <View style={styles.missingBody}>
+          <User size={40} color={Colors.light.primary} strokeWidth={1.6} />
+          <Text style={styles.missingTitle}>Tenant not found</Text>
+          <Text style={styles.missingText}>
+            This tenant may have been deleted, checked out, or is unavailable in the current workspace.
+          </Text>
+          <Pressable
+            onPress={() => router.replace('/(tabs)/tenants')}
+            accessibilityRole="button"
+            style={({ pressed }) => [styles.missingBackBtn, pressed && styles.pressed]}>
+            <Text style={styles.missingBackBtnText}>Back to Tenants</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const displayPhone = getTenantDisplayPhone(tenant);
+
+  const handleCall = () => {
+    const dialNumber = sanitizePhoneForDial(displayPhone);
+    if (!dialNumber) {
+      setNotice({
+        title: 'Phone Number Unavailable',
+        message: 'Add a valid mobile number for this tenant before placing a call.',
+      });
+      return;
+    }
+    void openExternalUrl(
+      `tel:${dialNumber}`,
+      'Cannot Place Call',
+      'Phone calling is not supported on this device.'
+    );
+  };
+
+  const handleWhatsApp = () => {
+    const waNumber = sanitizePhoneForWhatsApp(displayPhone);
+    if (!waNumber) {
+      setNotice({
+        title: 'Phone Number Unavailable',
+        message: 'Add a valid mobile number for this tenant before opening WhatsApp.',
+      });
+      return;
+    }
+    void openExternalUrl(
+      `https://wa.me/${waNumber}`,
+      'WhatsApp Unavailable',
+      'WhatsApp could not be opened on this device.'
+    );
+  };
+
+  const handleRemindOnboarding = () => {
+    const url = buildWhatsAppOnboardingReminderUrl({
+      phone: displayPhone,
+      tenantName: tenant.name,
+      propertyName,
+      roomNumber: tenant.roomNumber,
+    });
+    if (!url) {
+      setNotice({
+        title: 'Phone Number Unavailable',
+        message: 'Add a valid phone number for this tenant to send an onboarding reminder on WhatsApp.',
+      });
+      return;
+    }
+    void openExternalUrl(
+      url,
+      'WhatsApp Unavailable',
+      'WhatsApp could not be opened on this device.'
+    );
+  };
+
+  const handleSendDueReminder = (record: MockFinancialRecord) => {
+    const url = buildWhatsAppPaymentReminderUrl({
+      phone: displayPhone,
+      tenantName: tenant.name,
+      category: record.category || 'Rent',
+      amountFormatted: formatInrAmount(record.amount),
+      dueTo: record.dueTo,
+      propertyName,
+    });
+    if (!url) {
+      setNotice({
+        title: 'Phone Number Unavailable',
+        message: 'Add a valid phone number for this tenant to send a WhatsApp payment reminder.',
+      });
+      return;
+    }
+    setSelectedDueId(null);
+    void openExternalUrl(
+      url,
+      'WhatsApp Unavailable',
+      'WhatsApp could not be opened on this device.'
+    );
+  };
+
+  const handlePressEditRentCycle = () => {
+    if (rentCycleLock.locked) {
+      setNotice({
+        title: 'Rent Cycle Locked',
+        message: `Editing the rent cycle is locked near the rent day. It will open again on ${rentCycleLock.unlockDateLabel ?? 'the next day'}.`,
+      });
+      return;
+    }
+    setRentCycleOpen(true);
+  };
+
+  const handlePressDocument = (docKey: TenantDocumentSectionKey) => {
+    if (docKey === 'agreement_pdf') {
+      setNotice({
+        title: 'Agreement Storage Required',
+        message:
+          'Uploading signed PDF agreements is not connected yet. You can preview the current agreement summary from the Profile tab.',
+        note: 'Requires a Supabase Storage bucket, tenant_documents table, and expo-document-picker for PDF selection.',
+      });
+      return;
+    }
+    setNotice({
+      title: 'Document Upload Not Configured',
+      message:
+        'No Supabase Storage bucket or tenant documents table exists in this repository yet, so uploads and saved document viewing are disabled.',
+      note: 'Apply the proposed tenant_documents migration and create a private Storage bucket to enable real uploads.',
+    });
+  };
+
+  const handleConfirmMarkPaid = () => {
+    if (!confirmPayDue) return;
+    const result = markDueAsPaid(confirmPayDue.id);
+    setConfirmPayDueId(null);
+    setSelectedDueId(null);
+    if (!result.ok) {
+      setNotice({ title: 'Could Not Mark Paid', message: result.message });
+    }
+  };
+
+  const handleConfirmDeleteDue = () => {
+    if (!confirmDeleteDue) return;
+    const result = deleteMockDue(confirmDeleteDue.id);
+    setConfirmDeleteDueId(null);
+    setSelectedDueId(null);
+    if (!result.ok) {
+      setNotice({ title: 'Could Not Delete Due', message: result.message });
+    }
+  };
+
+  const handleConfirmCheckOut = () => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    const result = checkOutTenant(tenant.id);
+    setConfirmCheckOutOpen(false);
+    if (!result.ok) {
+      actionBusyRef.current = false;
+      setNotice({ title: 'Check Out Failed', message: result.message });
+      return;
+    }
+    router.replace('/(tabs)/tenants');
+  };
+
+  const handleConfirmDeleteTenant = () => {
+    if (actionBusyRef.current) return;
+    actionBusyRef.current = true;
+    const result = deleteTenant(tenant.id);
+    setConfirmDeleteTenantOpen(false);
+    if (!result.ok) {
+      actionBusyRef.current = false;
+      setNotice({ title: 'Delete Failed', message: result.message });
+      return;
+    }
+    router.replace('/(tabs)/tenants');
+  };
+
+  const handleOpenAddDue = () => {
+    router.push({
+      pathname: '/finance/add-due',
+      params: { tenantId: tenant.id, returnTo: 'tenant' },
+    });
+  };
+
+  const fabBottomOffset = Math.max(insets.bottom, 16) + 12;
+
+  return (
+    <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <View style={styles.container}>
+        {/* Sticky White Header & 4-Tab Bar */}
+        <View style={styles.stickyHeader}>
+          <View style={styles.headerInner}>
+            <View style={styles.headerRow}>
+              <Pressable
+                onPress={() => router.back()}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Back to Tenants"
+                style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}>
+                <ArrowLeft size={22} color={Colors.light.text} strokeWidth={2.1} />
+              </Pressable>
+              <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">
+                {tenant.name}
+              </Text>
+            </View>
+
+            <SectionTabs
+              options={DETAIL_TAB_OPTIONS}
+              activeId={activeTab}
+              onChange={setActiveTab}
+              accessibilityLabelSuffix="section"
+            />
+          </View>
+        </View>
+
+        {/* Scrollable Tab Content */}
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={[
+            styles.scrollContent,
+            {
+              paddingBottom:
+                activeTab === 'rentbook'
+                  ? fabBottomOffset + 76
+                  : Math.max(insets.bottom, Spacing.three) + 28,
+            },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.bodyInner}>
+            {activeTab === 'profile' ? (
+              <TenantDetailsProfileTab
+                tenant={tenant}
+                propertyName={propertyName}
+                rentCycleLock={rentCycleLock}
+                onRemindOnboarding={handleRemindOnboarding}
+                onEditProfile={() =>
+                  router.push({
+                    pathname: '/tenants/edit-profile/[tenantId]',
+                    params: { tenantId: tenant.id },
+                  })
+                }
+                onCall={handleCall}
+                onWhatsApp={handleWhatsApp}
+                onEditRentalDetails={() => setEditRentalOpen(true)}
+                onEditRentCycle={handlePressEditRentCycle}
+                onPreviewAgreement={() => setPreviewAgreementOpen(true)}
+                onShiftRooms={() => setShiftRoomOpen(true)}
+                onRefundDeposit={() => setRefundModalOpen(true)}
+                onCheckOut={() => setConfirmCheckOutOpen(true)}
+                onDeleteTenant={() => setConfirmDeleteTenantOpen(true)}
+              />
+            ) : null}
+
+            {activeTab === 'rentbook' ? (
+              <TenantDetailsRentbookTab
+                tenant={tenant}
+                rentbook={rentbook}
+                activeFilter={rentbookFilter}
+                onChangeFilter={setRentbookFilter}
+                onOpenDueActions={(record) => setSelectedDueId(record.id)}
+                onMarkAsPaid={(record) => setConfirmPayDueId(record.id)}
+                onSendReminder={handleSendDueReminder}
+              />
+            ) : null}
+
+            {activeTab === 'documents' ? (
+              <TenantDetailsDocumentsTab
+                hasAgreementPeriod={Boolean(tenant.agreementPeriod)}
+                onPressDocument={handlePressDocument}
+              />
+            ) : null}
+          </View>
+        </ScrollView>
+
+        {/* Rentbook Floating Add Due Button (Screenshot 4) */}
+        {activeTab === 'rentbook' ? (
+          <Pressable
+            onPress={handleOpenAddDue}
+            accessibilityRole="button"
+            accessibilityLabel={`Add Due for ${tenant.name}`}
+            style={({ pressed }) => [
+              styles.fab,
+              { bottom: fabBottomOffset },
+              pressed && styles.pressed,
+            ]}>
+            <CalendarPlus size={19} color={Colors.light.surface} strokeWidth={2.1} />
+            <Text style={styles.fabText}>Add Due</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {/* Rentbook Due Action Bottom Sheet (Screenshot 3) */}
+      <TenantDueActionSheet
+        visible={selectedDue !== null}
+        tenant={tenant}
+        record={selectedDue}
+        onClose={() => setSelectedDueId(null)}
+        onRecordPayment={(record) => {
+          setSelectedDueId(null);
+          setConfirmPayDueId(record.id);
+        }}
+        onViewDetails={(record) => {
+          setSelectedDueId(null);
+          setNotice({
+            title: record.category || 'Due Details',
+            message: `${formatInrAmount(record.amount)} · ${record.description || 'No description added.'}`,
+            note: `Period: ${record.dueFrom ? formatShortDate(record.dueFrom) : '—'} to ${record.dueTo ? formatShortDate(record.dueTo) : '—'}`,
+          });
+        }}
+        onSendReminder={handleSendDueReminder}
+        onEditDue={(record) => {
+          setSelectedDueId(null);
+          setEditingDueId(record.id);
+        }}
+        onDeleteDue={(record) => {
+          setSelectedDueId(null);
+          setConfirmDeleteDueId(record.id);
+        }}
+      />
+
+      {/* Rental / Room / Agreement / Refund Modals */}
+      <EditRentalDetailsSheet
+        visible={editRentalOpen}
+        tenant={tenant}
+        onClose={() => setEditRentalOpen(false)}
+        onSave={(patch) => {
+          const result = updateTenant(tenant.id, patch);
+          if (!result.ok) {
+            setNotice({ title: 'Update Failed', message: result.message });
+          }
+        }}
+      />
+
+      <BillingCycleSheet
+        visible={rentCycleOpen}
+        cycleType={tenant.rentBillingCycleType ?? ''}
+        cycleDay={tenant.rentBillingCycleDay ?? null}
+        joiningDate={tenant.joiningDate ?? ''}
+        onSelectDay={(day) => {
+          updateTenant(tenant.id, {
+            rentBillingCycleType: 'day_of_month',
+            rentBillingCycleDay: day,
+          });
+        }}
+        onSelectMonthEnd={() => {
+          updateTenant(tenant.id, {
+            rentBillingCycleType: 'month_end',
+            rentBillingCycleDay: null,
+          });
+        }}
+        onClose={() => setRentCycleOpen(false)}
+      />
+
+      <PreviewAgreementSheet
+        visible={previewAgreementOpen}
+        tenant={tenant}
+        propertyName={propertyName}
+        onClose={() => setPreviewAgreementOpen(false)}
+      />
+
+      <ShiftTenantRoomSheet
+        visible={shiftRoomOpen}
+        tenant={tenant}
+        rooms={rooms}
+        propertyNames={propertyMap}
+        onClose={() => setShiftRoomOpen(false)}
+        onSelectRoom={(targetRoomId) => {
+          const result = moveTenantToRoom(tenant.id, targetRoomId);
+          if (!result.ok) {
+            setNotice({ title: 'Could Not Shift Room', message: result.message });
+          } else {
+            setNotice({
+              title: 'Room Updated',
+              message: `${tenant.name} has been shifted to Room ${result.tenant.roomNumber} (${result.tenant.bedLabel}).`,
+            });
+          }
+        }}
+      />
+
+      <RefundDepositModal
+        visible={refundModalOpen}
+        tenantName={tenant.name}
+        securityDepositTotal={rentbook.securityDepositTotal}
+        securityDepositPaid={rentbook.securityDepositPaid}
+        onClose={() => setRefundModalOpen(false)}
+      />
+
+      <EditTenantDueSheet
+        visible={editingDue !== null}
+        record={editingDue}
+        onClose={() => setEditingDueId(null)}
+        onSave={(dueId, patch) => {
+          const result = updateMockDue(dueId, patch);
+          if (!result.ok) {
+            setNotice({ title: 'Could Not Update Due', message: result.message });
+          }
+        }}
+      />
+
+      {/* Confirmation Dialogs */}
+      <TenantConfirmModal
+        visible={confirmPayDue !== null}
+        title="Mark Due as Paid?"
+        message={
+          confirmPayDue
+            ? `Record ${formatInrAmount(confirmPayDue.amount)} (${confirmPayDue.category ?? 'Due'}) as paid for ${tenant.name}? This will move it from Dues Pending to Collections.`
+            : ''
+        }
+        confirmLabel="Mark as Paid"
+        onCancel={() => setConfirmPayDueId(null)}
+        onConfirm={handleConfirmMarkPaid}
+      />
+
+      <TenantConfirmModal
+        visible={confirmDeleteDue !== null}
+        title="Delete Due?"
+        message={
+          confirmDeleteDue
+            ? `Permanently delete ${formatInrAmount(confirmDeleteDue.amount)} (${confirmDeleteDue.category ?? 'Due'}) for ${tenant.name}?`
+            : ''
+        }
+        confirmLabel="Delete Due"
+        destructive
+        onCancel={() => setConfirmDeleteDueId(null)}
+        onConfirm={handleConfirmDeleteDue}
+      />
+
+      <TenantConfirmModal
+        visible={confirmCheckOutOpen}
+        title="Check Out Tenant?"
+        message={`Move ${tenant.name} out of Room ${tenant.roomNumber} (${tenant.bedLabel})? Their bed will become available again.`}
+        confirmLabel="Check Out"
+        destructive
+        onCancel={() => setConfirmCheckOutOpen(false)}
+        onConfirm={handleConfirmCheckOut}
+      />
+
+      <TenantConfirmModal
+        visible={confirmDeleteTenantOpen}
+        title="Delete Tenant?"
+        message={`Remove ${tenant.name} and any pending dues from this workspace? This action cannot be undone.`}
+        confirmLabel="Delete Tenant"
+        destructive
+        onCancel={() => setConfirmDeleteTenantOpen(false)}
+        onConfirm={handleConfirmDeleteTenant}
+      />
+
+      <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: Colors.light.surface,
+  },
+  container: {
+    flex: 1,
+    backgroundColor: Colors.light.background,
+    position: 'relative',
+  },
+  stickyHeader: {
+    backgroundColor: Colors.light.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.light.border,
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  headerInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: Spacing.three,
+    paddingTop: 10,
+    paddingBottom: 6,
+    minHeight: 52,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -6,
+    flexShrink: 0,
+  },
+  headerTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 19,
+    lineHeight: 24,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  scrollView: {
+    flex: 1,
+    backgroundColor: Colors.light.background,
+  },
+  scrollContent: {
+    alignItems: 'center',
+  },
+  bodyInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    paddingHorizontal: Spacing.three,
+    paddingTop: 14,
+  },
+  fab: {
+    position: 'absolute',
+    right: Spacing.three,
+    minHeight: 50,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 25,
+    backgroundColor: Colors.light.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    ...Platform.select({
+      ios: {
+        shadowColor: Colors.light.shadow,
+        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.22,
+        shadowRadius: 12,
+      },
+      android: {
+        elevation: 6,
+      },
+      web: {
+        boxShadow: '0 6px 16px rgba(15, 23, 42, 0.2)',
+      },
+    }),
+  },
+  fabText: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.light.surface,
+  },
+  missingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 12,
+    backgroundColor: Colors.light.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.light.border,
+  },
+  missingBody: {
+    flex: 1,
+    backgroundColor: Colors.light.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.four,
+    gap: 10,
+  },
+  missingTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  missingText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.light.textSecondary,
+    textAlign: 'center',
+    maxWidth: 300,
+  },
+  missingBackBtn: {
+    marginTop: 8,
+    minHeight: 46,
+    paddingHorizontal: 22,
+    borderRadius: 12,
+    backgroundColor: Colors.light.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  missingBackBtnText: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: Colors.light.surface,
+  },
+  pressed: {
+    opacity: 0.72,
+  },
+});

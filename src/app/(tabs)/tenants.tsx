@@ -13,6 +13,8 @@ import {
 import { useMemo, useState } from 'react';
 import {
   Linking,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -34,6 +36,11 @@ import {
   TenantsLoadingState,
 } from '@/components/tenants/tenants-state-views';
 import { TenantsSummaryRow } from '@/components/tenants/tenants-summary-row';
+import {
+  STICKY_HEADER_TOP_COLOR,
+  StickyHeaderBottomFade,
+  StickyHeaderSurface,
+} from '@/components/ui/sticky-header-surface';
 import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
@@ -88,6 +95,12 @@ export default function TenantsScreen() {
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = event.nativeEvent.contentOffset.y > 4;
+    setIsScrolled((prev) => (prev === next ? prev : next));
+  };
 
   const activeDataset = useMemo(() => {
     const propertyIds = new Set(properties.map((p) => p.id));
@@ -243,70 +256,72 @@ export default function TenantsScreen() {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <View style={styles.container}>
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: 80 + fabBottomOffset },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          <View style={styles.topBand}>
-            <View style={styles.topBandInner}>
-              <View style={styles.topHeader}>
-                <Text style={styles.title}>Tenants</Text>
+        <StickyHeaderSurface gradientId="tenantsHeaderGrad" paddingBottom={12} gap={10}>
+          <View style={styles.topHeader}>
+            <Text style={styles.title}>Tenants</Text>
 
-                <Pressable
-                  onPress={() => setPropertySheetVisible(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
-                  style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
-                  <Text
-                    style={styles.propertyPillText}
-                    numberOfLines={1}
-                    ellipsizeMode="tail">
-                    {selectedPropertyLabel}
-                  </Text>
-                  <ChevronDown
-                    size={15}
-                    color={Colors.light.textSecondary}
-                    strokeWidth={2.2}
-                    style={styles.propertyPillChevron}
-                  />
-                </Pressable>
-              </View>
-
-              <TenantsSectionTabs
-                activeSection={activeSection}
-                onChangeSection={setActiveSection}
+            <Pressable
+              onPress={() => setPropertySheetVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
+              style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
+              <Text
+                style={styles.propertyPillText}
+                numberOfLines={1}
+                ellipsizeMode="tail">
+                {selectedPropertyLabel}
+              </Text>
+              <ChevronDown
+                size={15}
+                color={Colors.light.textSecondary}
+                strokeWidth={2.2}
+                style={styles.propertyPillChevron}
               />
-            </View>
+            </Pressable>
           </View>
 
-          <View style={styles.bodyInner}>
-            {activeSection === 'tenants' ? (
-              <FinanceSearchBar
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder='Search "Ahmed" or "Room 101"'
-                accessibilityLabel='Search "Ahmed" or "Room 101"'
-              />
-            ) : (
-              <Pressable
-                onPress={handlePressSearch}
-                accessibilityRole="button"
-                accessibilityLabel="Search next bookings — specification pending"
-                style={({ pressed }) => [pressed && styles.pressed]}>
-                <View pointerEvents="none">
-                  <FinanceSearchBar
-                    value=""
-                    onChangeText={() => {}}
-                    placeholder="Search next bookings (coming soon)..."
-                    accessibilityLabel="Search input placeholder"
-                  />
-                </View>
-              </Pressable>
-            )}
+          <TenantsSectionTabs
+            activeSection={activeSection}
+            onChangeSection={setActiveSection}
+          />
+
+          {activeSection === 'tenants' ? (
+            <FinanceSearchBar
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder='Search "Ahmed" or "Room 101"'
+              accessibilityLabel='Search "Ahmed" or "Room 101"'
+            />
+          ) : (
+            <Pressable
+              onPress={handlePressSearch}
+              accessibilityRole="button"
+              accessibilityLabel="Search next bookings — specification pending"
+              style={({ pressed }) => [pressed && styles.pressed]}>
+              <View pointerEvents="none">
+                <FinanceSearchBar
+                  value=""
+                  onChangeText={() => {}}
+                  placeholder="Search next bookings (coming soon)..."
+                  accessibilityLabel="Search input placeholder"
+                />
+              </View>
+            </Pressable>
+          )}
+        </StickyHeaderSurface>
+
+        <View style={styles.scrollArea}>
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: 80 + fabBottomOffset },
+            ]}
+            onScroll={handleScroll}
+            scrollEventThrottle={32}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <View style={styles.bodyInner}>
 
             {isLoading ? (
               <TenantsLoadingState />
@@ -365,7 +380,19 @@ export default function TenantsScreen() {
                           const initial = tenant.name.trim().charAt(0).toUpperCase() || 'T';
                           return (
                             <View key={tenant.id} style={styles.activeCard}>
-                              <View style={styles.activeTopRow}>
+                              <Pressable
+                                onPress={() =>
+                                  router.push({
+                                    pathname: '/tenants/[tenantId]',
+                                    params: { tenantId: tenant.id },
+                                  })
+                                }
+                                accessibilityRole="button"
+                                accessibilityLabel={`Open details for ${tenant.name}`}
+                                style={({ pressed }) => [
+                                  styles.activeTopRow,
+                                  pressed && styles.pressed,
+                                ]}>
                                 <View style={styles.activeAvatar}>
                                   <Text style={styles.activeAvatarText}>{initial}</Text>
                                 </View>
@@ -403,7 +430,7 @@ export default function TenantsScreen() {
                                     </Text>
                                   ) : null}
                                 </View>
-                              </View>
+                              </Pressable>
 
                               <View style={styles.activeFooterRow}>
                                 <Text style={styles.activeDueLabel}>
@@ -480,8 +507,11 @@ export default function TenantsScreen() {
                 Mock data preview · Sample records shown for UI testing only.
               </Text>
             ) : null}
-          </View>
-        </ScrollView>
+            </View>
+          </ScrollView>
+
+          <StickyHeaderBottomFade fadeId="tenantsHeaderFade" isScrolled={isScrolled} />
+        </View>
 
         <Pressable
           onPress={handlePressAddTenant}
@@ -514,9 +544,14 @@ export default function TenantsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.primaryMuted,
+    backgroundColor: STICKY_HEADER_TOP_COLOR,
   },
   container: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: Colors.light.background,
+  },
+  scrollArea: {
     flex: 1,
     position: 'relative',
     backgroundColor: Colors.light.background,
@@ -526,19 +561,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 118,
-  },
-  topBand: {
-    width: '100%',
-    backgroundColor: Colors.light.primaryMuted,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.primaryBorder,
-    alignItems: 'center',
-    paddingHorizontal: Spacing.three,
-  },
-  topBandInner: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    gap: 10,
   },
   topHeader: {
     flexDirection: 'row',

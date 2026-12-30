@@ -45,7 +45,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     maxWidth: '100%',
-    minHeight: 24,
+    minHeight: 20,
     gap: 4,
     paddingTop: 0,
     paddingBottom: 0,

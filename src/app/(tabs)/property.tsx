@@ -2,6 +2,8 @@ import { useRouter } from 'expo-router';
 import { Building2, ChevronDown, CirclePlus } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -26,6 +28,11 @@ import {
 import { RoomList } from '@/components/property/room-list';
 import { RoomTabs } from '@/components/property/room-tabs';
 import { RoomsSummaryRow } from '@/components/property/rooms-summary-row';
+import {
+  STICKY_HEADER_TOP_COLOR,
+  StickyHeaderBottomFade,
+  StickyHeaderSurface,
+} from '@/components/ui/sticky-header-surface';
 import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_ROOMS } from '@/data/mock-home-data';
@@ -53,6 +60,12 @@ export default function PropertyScreen() {
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = event.nativeEvent.contentOffset.y > 4;
+    setIsScrolled((prev) => (prev === next ? prev : next));
+  };
 
   const scopedAllRooms = useMemo(() => {
     const propertyIds = new Set(properties.map((p) => p.id));
@@ -112,50 +125,61 @@ export default function PropertyScreen() {
   const hasRoomsForSelection = summary.totalRoomsCount > 0;
   const fabBottomOffset = Math.max(insets.bottom, 10) + 86;
 
+  const showRoomTabs = hasProperties && hasRoomsForSelection;
+
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <View style={styles.container}>
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingBottom: 92 + fabBottomOffset },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          <View style={styles.inner}>
-            {/* Header */}
-            <View style={styles.topHeader}>
-              <Text style={styles.title}>Property</Text>
+        <StickyHeaderSurface
+          gradientId="propertyHeaderGrad"
+          paddingBottom={showRoomTabs ? 0 : 12}
+          gap={10}>
+          {/* Header */}
+          <View style={styles.topHeader}>
+            <Text style={styles.title}>Property</Text>
 
-              <Pressable
-                onPress={() => setPropertySheetVisible(true)}
-                hitSlop={{ top: 6, bottom: 6, left: 8, right: 4 }}
-                accessibilityRole="button"
-                accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
-                style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
-                <Text
-                  style={[
-                    styles.propertyPillText,
-                    !hasProperties && styles.propertyPillTextEmpty,
-                  ]}
-                  numberOfLines={1}
-                  ellipsizeMode="tail">
-                  {selectedPropertyLabel}
-                </Text>
-                <ChevronDown
-                  size={15}
-                  color={Colors.light.textSecondary}
-                  strokeWidth={2.2}
-                  style={styles.propertyPillChevron}
-                />
-              </Pressable>
-            </View>
+            <Pressable
+              onPress={() => setPropertySheetVisible(true)}
+              hitSlop={{ top: 6, bottom: 6, left: 8, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
+              style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
+              <Text
+                style={[
+                  styles.propertyPillText,
+                  !hasProperties && styles.propertyPillTextEmpty,
+                ]}
+                numberOfLines={1}
+                ellipsizeMode="tail">
+                {selectedPropertyLabel}
+              </Text>
+              <ChevronDown
+                size={15}
+                color={Colors.light.textSecondary}
+                strokeWidth={2.2}
+                style={styles.propertyPillChevron}
+              />
+            </Pressable>
+          </View>
 
-            {/* Category Navigation */}
-            {hasProperties && hasRoomsForSelection ? (
-              <RoomTabs activeTab={activeTab} onChangeTab={setActiveTab} />
-            ) : null}
+          {/* Category Navigation */}
+          {showRoomTabs ? (
+            <RoomTabs activeTab={activeTab} onChangeTab={setActiveTab} />
+          ) : null}
+        </StickyHeaderSurface>
+
+        <View style={styles.scrollArea}>
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={[
+              styles.scrollContent,
+              { paddingBottom: 92 + fabBottomOffset },
+            ]}
+            onScroll={handleScroll}
+            scrollEventThrottle={32}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            <View style={styles.inner}>
 
             {isLoading ? (
               <PropertyLoadingState />
@@ -197,8 +221,11 @@ export default function PropertyScreen() {
                 />
               </View>
             )}
-          </View>
-        </ScrollView>
+            </View>
+          </ScrollView>
+
+          <StickyHeaderBottomFade fadeId="propertyHeaderFade" isScrolled={isScrolled} />
+        </View>
 
         <Pressable
           onPress={() => router.push('/property/add-room')}
@@ -231,11 +258,17 @@ export default function PropertyScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: STICKY_HEADER_TOP_COLOR,
   },
   container: {
     flex: 1,
     position: 'relative',
+    backgroundColor: Colors.light.background,
+  },
+  scrollArea: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: Colors.light.background,
   },
   scrollView: {
     flex: 1,
@@ -244,6 +277,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
+    paddingTop: 14,
   },
   inner: {
     flexGrow: 1,
@@ -256,7 +290,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.two,
-    paddingTop: Spacing.three,
+    paddingTop: Spacing.two + 4,
   },
   title: {
     flexShrink: 0,

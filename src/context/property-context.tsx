@@ -29,6 +29,8 @@ import {
   validateRoomForm,
 } from '@/lib/room-form';
 import {
+  TENANT_PROFESSION_OPTIONS,
+  formatTenantPhone,
   allocateFirstAvailableBed,
   resolveActiveTenantsForRoomId,
   syncRoomOccupancies,
@@ -54,8 +56,10 @@ import {
 import type {
   ActiveTenantStatusAssignment,
   MovedOutTenantRecord,
+  UpdateMockDueInput,
+  UpdateTenantProfileInput,
 } from '@/types/tenants';
-import { determineDuePeriod } from '@/utils/finance';
+import { determineDuePeriod, getTodayDateString } from '@/utils/finance';
 import { getActiveTenantsForRoom } from '@/utils/rooms';
 
 const EMPTY_PROPERTIES: readonly MockProperty[] = [];
@@ -97,6 +101,14 @@ export type MoveTenantResult =
   | { ok: true; tenant: MockTenant }
   | { ok: false; message: string };
 
+export type TenantActionResult =
+  | { ok: true; tenant: MockTenant }
+  | { ok: false; message: string };
+
+export type DueActionResult =
+  | { ok: true; record: MockFinancialRecord }
+  | { ok: false; message: string };
+
 type PropertyContextValue = {
   isDemoMode: boolean;
   properties: readonly MockProperty[];
@@ -115,6 +127,9 @@ type PropertyContextValue = {
   updateRoom: (roomId: string, input: AddRoomInput) => MockRoom;
   deleteRoom: (roomId: string) => DeleteRoomResult;
   addTenant: (input: AddTenantInput) => AddTenantResult;
+  updateTenant: (tenantId: string, patch: UpdateTenantProfileInput) => TenantActionResult;
+  deleteTenant: (tenantId: string) => { ok: true } | { ok: false; message: string };
+  checkOutTenant: (tenantId: string) => { ok: true } | { ok: false; message: string };
   moveTenantToRoom: (tenantId: string, targetRoomId: string) => MoveTenantResult;
   getCustomFloorForProperty: (propertyId: string) => string | null;
   setCustomFloorForProperty: (propertyId: string, rawFloor: string) => CustomConfigResult;
@@ -129,6 +144,9 @@ type PropertyContextValue = {
   setActiveFinanceTab: (tab: FinanceTab) => void;
   financialRecords: readonly MockFinancialRecord[];
   addMockDue: (input: AddMockDueInput) => MockFinancialRecord;
+  markDueAsPaid: (dueId: string) => DueActionResult;
+  updateMockDue: (dueId: string, patch: UpdateMockDueInput) => DueActionResult;
+  deleteMockDue: (dueId: string) => { ok: true } | { ok: false; message: string };
 };
 
 const PropertyContext = createContext<PropertyContextValue | null>(null);
@@ -157,10 +175,10 @@ export function PropertyProvider({
   const effectiveInitialFinancialRecords =
     initialFinancialRecords ?? (demoMode ? MOCK_FINANCIAL_RECORDS : EMPTY_FINANCIAL_RECORDS);
   const staff = demoMode ? MOCK_STAFF : EMPTY_STAFF;
-  const activeTenantStatuses = demoMode
+  const effectiveInitialActiveStatuses = demoMode
     ? MOCK_ACTIVE_TENANT_STATUSES
     : EMPTY_ACTIVE_TENANT_STATUSES;
-  const movedOutTenants = demoMode ? MOCK_MOVED_OUT_TENANTS : EMPTY_MOVED_OUT_TENANTS;
+  const effectiveInitialMovedOut = demoMode ? MOCK_MOVED_OUT_TENANTS : EMPTY_MOVED_OUT_TENANTS;
 
   const propertyIdCounterRef = useRef(0);
   const roomIdCounterRef = useRef(0);
@@ -172,6 +190,11 @@ export function PropertyProvider({
   );
   const [rooms, setRooms] = useState<readonly MockRoom[]>(effectiveInitialRooms);
   const [tenants, setTenants] = useState<readonly MockTenant[]>(effectiveInitialTenants);
+  const [activeTenantStatuses, setActiveTenantStatuses] = useState<
+    readonly ActiveTenantStatusAssignment[]
+  >(effectiveInitialActiveStatuses);
+  const [movedOutTenants, setMovedOutTenants] =
+    useState<readonly MovedOutTenantRecord[]>(effectiveInitialMovedOut);
   const [customFloorByProperty, setCustomFloorByProperty] = useState<
     Readonly<Record<string, string>>
   >({});
@@ -188,6 +211,8 @@ export function PropertyProvider({
   const propertiesRef = useRef(properties);
   const roomsRef = useRef(rooms);
   const tenantsRef = useRef(tenants);
+  const activeTenantStatusesRef = useRef(activeTenantStatuses);
+  const movedOutTenantsRef = useRef(movedOutTenants);
   const financialRecordsRef = useRef(financialRecords);
   const customFloorByPropertyRef = useRef(customFloorByProperty);
   const customAmenitiesByPropertyRef = useRef(customAmenitiesByProperty);
@@ -203,6 +228,14 @@ export function PropertyProvider({
   useEffect(() => {
     tenantsRef.current = tenants;
   }, [tenants]);
+
+  useEffect(() => {
+    activeTenantStatusesRef.current = activeTenantStatuses;
+  }, [activeTenantStatuses]);
+
+  useEffect(() => {
+    movedOutTenantsRef.current = movedOutTenants;
+  }, [movedOutTenants]);
 
   useEffect(() => {
     financialRecordsRef.current = financialRecords;
@@ -702,6 +735,204 @@ export function PropertyProvider({
     [demoMode, movedOutTenants]
   );
 
+  const updateTenant = useCallback(
+    (tenantId: string, patch: UpdateTenantProfileInput): TenantActionResult => {
+      const existing = tenantsRef.current.find((item) => item.id === tenantId);
+      if (!existing) {
+        return { ok: false, message: 'Tenant not found.' };
+      }
+
+      const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+      if (!nextName) {
+        return { ok: false, message: 'Tenant name cannot be empty.' };
+      }
+
+      const nextPhoneCountryCode =
+        patch.phoneCountryCode !== undefined
+          ? patch.phoneCountryCode.trim() || '+91'
+          : (existing.phoneCountryCode ?? '+91');
+      const nextPhoneNumber =
+        patch.phoneNumber !== undefined
+          ? patch.phoneNumber.replace(/[^0-9]/g, '').slice(0, 10)
+          : existing.phoneNumber;
+      const nextPhone =
+        patch.phoneNumber !== undefined
+          ? nextPhoneNumber
+            ? formatTenantPhone(nextPhoneCountryCode, nextPhoneNumber)
+            : undefined
+          : existing.phone;
+
+      const nextProfession =
+        patch.profession !== undefined
+          ? patch.profession.trim() || undefined
+          : existing.profession;
+      const presetProfessions = TENANT_PROFESSION_OPTIONS.filter((opt) => opt !== 'Other');
+      const nextIsCustomProfession =
+        patch.isCustomProfession !== undefined
+          ? patch.isCustomProfession
+          : patch.profession !== undefined
+            ? nextProfession
+              ? !presetProfessions.some(
+                  (preset) => preset.toLowerCase() === nextProfession.toLowerCase()
+                )
+              : undefined
+            : existing.isCustomProfession;
+
+      const nextPincode =
+        patch.pincode !== undefined
+          ? patch.pincode.replace(/[^0-9]/g, '').slice(0, 6) || undefined
+          : existing.pincode;
+
+      const nextState =
+        patch.state !== undefined ? patch.state.trim() || undefined : existing.state;
+      const nextStateCode =
+        patch.stateCode !== undefined
+          ? patch.stateCode.trim().toUpperCase() || undefined
+          : existing.stateCode;
+      const nextAvatarUri =
+        patch.avatarUri !== undefined
+          ? patch.avatarUri.trim() || undefined
+          : existing.avatarUri;
+
+      const updated: MockTenant = {
+        ...existing,
+        id: existing.id,
+        propertyId: existing.propertyId,
+        roomId: existing.roomId,
+        name: nextName,
+        gender: patch.gender !== undefined ? patch.gender : existing.gender,
+        profession: nextProfession,
+        isCustomProfession: nextIsCustomProfession,
+        phoneCountryCode: nextPhoneCountryCode,
+        phoneNumber: nextPhoneNumber,
+        phone: nextPhone,
+        email: patch.email !== undefined ? patch.email.trim() || undefined : existing.email,
+        permanentAddress:
+          patch.permanentAddress !== undefined
+            ? patch.permanentAddress.trim() || undefined
+            : existing.permanentAddress,
+        pincode: nextPincode,
+        state: nextState,
+        stateCode: nextStateCode,
+        avatarUri: nextAvatarUri,
+        rentAmount: patch.rentAmount !== undefined ? patch.rentAmount : existing.rentAmount,
+        rentAmountPaise:
+          patch.rentAmount !== undefined
+            ? Math.round(patch.rentAmount * 100)
+            : existing.rentAmountPaise,
+        securityDeposit:
+          patch.securityDeposit !== undefined
+            ? patch.securityDeposit
+            : existing.securityDeposit,
+        securityDepositPaise:
+          patch.securityDeposit !== undefined
+            ? Math.round(patch.securityDeposit * 100)
+            : existing.securityDepositPaise,
+        rentalType: patch.rentalType !== undefined ? patch.rentalType : existing.rentalType,
+        joiningDate: patch.joiningDate !== undefined ? patch.joiningDate : existing.joiningDate,
+        lockInPeriod:
+          patch.lockInPeriod !== undefined ? patch.lockInPeriod : existing.lockInPeriod,
+        noticePeriod:
+          patch.noticePeriod !== undefined ? patch.noticePeriod : existing.noticePeriod,
+        agreementPeriod:
+          patch.agreementPeriod !== undefined
+            ? patch.agreementPeriod
+            : existing.agreementPeriod,
+        rentBillingCycleType:
+          patch.rentBillingCycleType !== undefined
+            ? patch.rentBillingCycleType
+            : existing.rentBillingCycleType,
+        rentBillingCycleDay:
+          patch.rentBillingCycleDay !== undefined
+            ? patch.rentBillingCycleDay
+            : existing.rentBillingCycleDay,
+      };
+
+      const nextTenants = tenantsRef.current.map((item) =>
+        item.id === tenantId ? updated : item
+      );
+      tenantsRef.current = nextTenants;
+      setTenants(nextTenants);
+      return { ok: true, tenant: updated };
+    },
+    []
+  );
+
+  const deleteTenant = useCallback(
+    (tenantId: string): { ok: true } | { ok: false; message: string } => {
+      const existing = tenantsRef.current.find((item) => item.id === tenantId);
+      if (!existing) {
+        return { ok: false, message: 'Tenant not found.' };
+      }
+
+      const excludedIds = demoMode ? undefined : MOCK_TENANT_IDS;
+      const nextTenants = tenantsRef.current.filter((item) => item.id !== tenantId);
+      const nextStatuses = activeTenantStatusesRef.current.filter(
+        (item) => item.tenantId !== tenantId
+      );
+      const nextFinancials = financialRecordsRef.current.filter(
+        (record) => !(record.tenantId === tenantId && record.type === 'due')
+      );
+      const nextRooms = syncRoomOccupancies(
+        roomsRef.current,
+        nextTenants,
+        movedOutTenantsRef.current,
+        excludedIds
+      );
+
+      tenantsRef.current = nextTenants;
+      activeTenantStatusesRef.current = nextStatuses;
+      financialRecordsRef.current = nextFinancials;
+      roomsRef.current = nextRooms;
+      setTenants(nextTenants);
+      setActiveTenantStatuses(nextStatuses);
+      setFinancialRecords(nextFinancials);
+      setRooms(nextRooms);
+      return { ok: true };
+    },
+    [demoMode]
+  );
+
+  const checkOutTenant = useCallback(
+    (tenantId: string): { ok: true } | { ok: false; message: string } => {
+      const existing = tenantsRef.current.find((item) => item.id === tenantId);
+      if (!existing) {
+        return { ok: false, message: 'Tenant not found.' };
+      }
+
+      const excludedIds = demoMode ? undefined : MOCK_TENANT_IDS;
+      const movedOutRecord: MovedOutTenantRecord = {
+        ...existing,
+        status: 'moved_out',
+      };
+      const nextTenants = tenantsRef.current.filter((item) => item.id !== tenantId);
+      const nextStatuses = activeTenantStatusesRef.current.filter(
+        (item) => item.tenantId !== tenantId
+      );
+      const nextMovedOut = [
+        movedOutRecord,
+        ...movedOutTenantsRef.current.filter((item) => item.id !== tenantId),
+      ];
+      const nextRooms = syncRoomOccupancies(
+        roomsRef.current,
+        nextTenants,
+        nextMovedOut,
+        excludedIds
+      );
+
+      tenantsRef.current = nextTenants;
+      activeTenantStatusesRef.current = nextStatuses;
+      movedOutTenantsRef.current = nextMovedOut;
+      roomsRef.current = nextRooms;
+      setTenants(nextTenants);
+      setActiveTenantStatuses(nextStatuses);
+      setMovedOutTenants(nextMovedOut);
+      setRooms(nextRooms);
+      return { ok: true };
+    },
+    [demoMode]
+  );
+
   const addMockDue = useCallback((input: AddMockDueInput): MockFinancialRecord => {
     const newRecord: MockFinancialRecord = {
       id: `mock-fin-due-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -720,6 +951,79 @@ export function PropertyProvider({
     setFinancialRecords(nextRecords);
     return newRecord;
   }, []);
+
+  const markDueAsPaid = useCallback((dueId: string): DueActionResult => {
+    const existing = financialRecordsRef.current.find(
+      (record) => record.id === dueId && record.type === 'due'
+    );
+    if (!existing) {
+      return { ok: false, message: 'Due record could not be found.' };
+    }
+
+    const today = getTodayDateString();
+    const paidRecord: MockFinancialRecord = {
+      ...existing,
+      id: `col-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      type: 'collection',
+      period: 'today',
+      dueTo: today,
+      description: existing.description || `${existing.category ?? 'Due'} payment received`,
+    };
+    const nextRecords = [
+      paidRecord,
+      ...financialRecordsRef.current.filter((record) => record.id !== dueId),
+    ];
+    financialRecordsRef.current = nextRecords;
+    setFinancialRecords(nextRecords);
+    return { ok: true, record: paidRecord };
+  }, []);
+
+  const updateMockDue = useCallback(
+    (dueId: string, patch: UpdateMockDueInput): DueActionResult => {
+      const existing = financialRecordsRef.current.find(
+        (record) => record.id === dueId && record.type === 'due'
+      );
+      if (!existing) {
+        return { ok: false, message: 'Due record could not be found.' };
+      }
+      if (!Number.isFinite(patch.amount) || patch.amount <= 0) {
+        return { ok: false, message: 'Enter a valid amount greater than 0.' };
+      }
+
+      const updated: MockFinancialRecord = {
+        ...existing,
+        category: patch.category,
+        amount: Math.round(patch.amount),
+        period: determineDuePeriod(patch.dueFrom),
+        dueFrom: patch.dueFrom,
+        dueTo: patch.dueTo,
+        description: patch.description?.trim() || `${patch.category} due`,
+      };
+      const nextRecords = financialRecordsRef.current.map((record) =>
+        record.id === dueId ? updated : record
+      );
+      financialRecordsRef.current = nextRecords;
+      setFinancialRecords(nextRecords);
+      return { ok: true, record: updated };
+    },
+    []
+  );
+
+  const deleteMockDue = useCallback(
+    (dueId: string): { ok: true } | { ok: false; message: string } => {
+      const exists = financialRecordsRef.current.some(
+        (record) => record.id === dueId && record.type === 'due'
+      );
+      if (!exists) {
+        return { ok: false, message: 'Due record could not be found.' };
+      }
+      const nextRecords = financialRecordsRef.current.filter((record) => record.id !== dueId);
+      financialRecordsRef.current = nextRecords;
+      setFinancialRecords(nextRecords);
+      return { ok: true };
+    },
+    []
+  );
 
   const financeSection: FinanceSection =
     activeFinanceTab === 'refunds' ? 'due' : activeFinanceTab;
@@ -758,6 +1062,9 @@ export function PropertyProvider({
       updateRoom,
       deleteRoom,
       addTenant,
+      updateTenant,
+      deleteTenant,
+      checkOutTenant,
       moveTenantToRoom,
       getCustomFloorForProperty,
       setCustomFloorForProperty,
@@ -772,6 +1079,9 @@ export function PropertyProvider({
       setActiveFinanceTab,
       financialRecords,
       addMockDue,
+      markDueAsPaid,
+      updateMockDue,
+      deleteMockDue,
     };
   }, [
     demoMode,
@@ -789,6 +1099,9 @@ export function PropertyProvider({
     updateRoom,
     deleteRoom,
     addTenant,
+    updateTenant,
+    deleteTenant,
+    checkOutTenant,
     moveTenantToRoom,
     getCustomFloorForProperty,
     setCustomFloorForProperty,
@@ -803,6 +1116,9 @@ export function PropertyProvider({
     setActiveFinanceTab,
     financialRecords,
     addMockDue,
+    markDueAsPaid,
+    updateMockDue,
+    deleteMockDue,
   ]);
 
   return <PropertyContext.Provider value={value}>{children}</PropertyContext.Provider>;

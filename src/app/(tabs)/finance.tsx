@@ -14,12 +14,15 @@ import {
   Percent,
   Receipt,
   RotateCcw,
+  SearchX,
   TrendingDown,
   TrendingUp,
   Wallet,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -44,6 +47,11 @@ import {
   HomeLoadingState,
 } from '@/components/home/home-state-views';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
+import {
+  STICKY_HEADER_TOP_COLOR,
+  StickyHeaderBottomFade,
+  StickyHeaderSurface,
+} from '@/components/ui/sticky-header-surface';
 import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import type { FinanceTab, PendingDueTenantItem } from '@/types/home';
@@ -84,6 +92,12 @@ export default function FinanceScreen() {
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const next = event.nativeEvent.contentOffset.y > 4;
+    setIsScrolled((prev) => (prev === next ? prev : next));
+  };
 
   useEffect(() => {
     const paramTab = parseSectionParam(params.section);
@@ -222,44 +236,90 @@ export default function FinanceScreen() {
   };
 
   const hasProperties = properties.length > 0;
+  const trimmedSearchQuery = duesSearchQuery.trim();
+  const normalizedSearchQuery = trimmedSearchQuery.toLowerCase();
+  const hasSearchQuery = normalizedSearchQuery.length > 0;
+
+  const filterSummaryItems = (items: readonly FinanceSummaryCardItem[]) => {
+    if (!hasSearchQuery) return items;
+    return items.filter((item) =>
+      `${item.label} ${item.value} ${item.helper ?? ''}`
+        .toLowerCase()
+        .includes(normalizedSearchQuery)
+    );
+  };
+
+  const filteredCollectionSummaryItems = filterSummaryItems(collectionSummaryItems);
+  const filteredExpensesSummaryItems = filterSummaryItems(expensesSummaryItems);
+  const refundsMatchesSearch =
+    !hasSearchQuery ||
+    'refunds specification pending summary metrics forms workflows'
+      .toLowerCase()
+      .includes(normalizedSearchQuery);
+
+  const searchPlaceholder =
+    activeFinanceTab === 'due'
+      ? 'Search tenant, room, or due category...'
+      : activeFinanceTab === 'collection'
+        ? 'Search collections...'
+        : activeFinanceTab === 'expenses'
+          ? 'Search expenses...'
+          : 'Search refunds...';
+
+  const searchAccessibilityLabel =
+    activeFinanceTab === 'due'
+      ? 'Search tenants and due records'
+      : activeFinanceTab === 'collection'
+        ? 'Search collection records'
+        : activeFinanceTab === 'expenses'
+          ? 'Search expense records'
+          : 'Search refund records';
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <View style={styles.topBand}>
-          <View style={styles.topBandInner}>
-            <View style={styles.topHeader}>
-              <Text style={styles.title}>Finance</Text>
+      <StickyHeaderSurface gradientId="financeHeaderGrad" paddingBottom={12} gap={10}>
+        <View style={styles.topHeader}>
+          <Text style={styles.title}>Finance</Text>
 
-              <Pressable
-                onPress={() => setPropertySheetVisible(true)}
-                accessibilityRole="button"
-                accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
-                style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
-                <Text
-                  style={styles.propertyPillText}
-                  numberOfLines={1}
-                  ellipsizeMode="tail">
-                  {selectedPropertyLabel}
-                </Text>
-                <ChevronDown
-                  size={15}
-                  color={Colors.light.textSecondary}
-                  strokeWidth={2.2}
-                  style={styles.propertyPillChevron}
-                />
-              </Pressable>
-            </View>
-
-            <FinanceTabs activeTab={activeFinanceTab} onChangeTab={handleChangeTab} />
-          </View>
+          <Pressable
+            onPress={() => setPropertySheetVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Property: ${selectedPropertyLabel}. Tap to change property.`}
+            style={({ pressed }) => [styles.propertyPill, pressed && styles.pressed]}>
+            <Text
+              style={styles.propertyPillText}
+              numberOfLines={1}
+              ellipsizeMode="tail">
+              {selectedPropertyLabel}
+            </Text>
+            <ChevronDown
+              size={15}
+              color={Colors.light.textSecondary}
+              strokeWidth={2.2}
+              style={styles.propertyPillChevron}
+            />
+          </Pressable>
         </View>
 
-        <View style={styles.bodyInner}>
+        <FinanceTabs activeTab={activeFinanceTab} onChangeTab={handleChangeTab} />
+
+        <FinanceSearchBar
+          value={duesSearchQuery}
+          onChangeText={setDuesSearchQuery}
+          placeholder={searchPlaceholder}
+          accessibilityLabel={searchAccessibilityLabel}
+        />
+      </StickyHeaderSurface>
+
+      <View style={styles.scrollArea}>
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          onScroll={handleScroll}
+          scrollEventThrottle={32}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.bodyInner}>
           {isLoading ? (
             <HomeLoadingState />
           ) : errorMessage ? (
@@ -279,13 +339,6 @@ export default function FinanceScreen() {
             </View>
           ) : activeFinanceTab === 'due' ? (
             <View style={styles.tabBody}>
-              <FinanceSearchBar
-                value={duesSearchQuery}
-                onChangeText={setDuesSearchQuery}
-                placeholder="Search tenant, room, or due category..."
-                accessibilityLabel="Search tenants and due records"
-              />
-
               <FinanceSummaryGrid items={duesSummaryItems} />
 
               <Pressable
@@ -302,13 +355,35 @@ export default function FinanceScreen() {
 
               <PendingDuesList
                 items={filteredPendingDues}
-                hasSearchQuery={duesSearchQuery.trim().length > 0}
+                hasSearchQuery={hasSearchQuery}
                 onPressTenant={handlePressPendingTenant}
               />
             </View>
           ) : activeFinanceTab === 'collection' ? (
             <View style={styles.tabBody}>
-              <FinanceSummaryGrid items={collectionSummaryItems} />
+              {filteredCollectionSummaryItems.length > 0 ? (
+                <FinanceSummaryGrid items={filteredCollectionSummaryItems} />
+              ) : (
+                <View style={styles.emptyCard}>
+                  <View style={styles.emptyIconWrap}>
+                    <SearchX size={22} color={Colors.light.primary} strokeWidth={1.9} />
+                  </View>
+                  <Text style={styles.emptyTitle}>No matching collections</Text>
+                  <Text style={styles.emptyMessage}>
+                    No collection metrics match &ldquo;{trimmedSearchQuery}&rdquo;.
+                  </Text>
+                  <Pressable
+                    onPress={() => setDuesSearchQuery('')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear search"
+                    style={({ pressed }) => [
+                      styles.clearSearchButton,
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text style={styles.clearSearchButtonText}>Clear search</Text>
+                  </Pressable>
+                </View>
+              )}
 
               <Pressable
                 onPress={() => router.push('/finance/record-payment')}
@@ -325,7 +400,29 @@ export default function FinanceScreen() {
             </View>
           ) : activeFinanceTab === 'expenses' ? (
             <View style={styles.tabBody}>
-              <FinanceSummaryGrid items={expensesSummaryItems} />
+              {filteredExpensesSummaryItems.length > 0 ? (
+                <FinanceSummaryGrid items={filteredExpensesSummaryItems} />
+              ) : (
+                <View style={styles.emptyCard}>
+                  <View style={styles.emptyIconWrap}>
+                    <SearchX size={22} color={Colors.light.primary} strokeWidth={1.9} />
+                  </View>
+                  <Text style={styles.emptyTitle}>No matching expenses</Text>
+                  <Text style={styles.emptyMessage}>
+                    No expense metrics match &ldquo;{trimmedSearchQuery}&rdquo;.
+                  </Text>
+                  <Pressable
+                    onPress={() => setDuesSearchQuery('')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear search"
+                    style={({ pressed }) => [
+                      styles.clearSearchButton,
+                      pressed && styles.pressed,
+                    ]}>
+                    <Text style={styles.clearSearchButtonText}>Clear search</Text>
+                  </Pressable>
+                </View>
+              )}
 
               <Pressable
                 onPress={() => router.push('/finance/add-expense')}
@@ -340,7 +437,7 @@ export default function FinanceScreen() {
                 <ChevronsRight size={20} color={Colors.light.textSecondary} strokeWidth={2} />
               </Pressable>
             </View>
-          ) : (
+          ) : refundsMatchesSearch ? (
             <View style={styles.tabBody}>
               <View style={styles.refundsCard}>
                 <View style={styles.refundsIconWrap}>
@@ -352,6 +449,28 @@ export default function FinanceScreen() {
                 </Text>
               </View>
             </View>
+          ) : (
+            <View style={styles.tabBody}>
+              <View style={styles.emptyCard}>
+                <View style={styles.emptyIconWrap}>
+                  <SearchX size={22} color={Colors.light.primary} strokeWidth={1.9} />
+                </View>
+                <Text style={styles.emptyTitle}>No matching refund records</Text>
+                <Text style={styles.emptyMessage}>
+                  No refund records match &ldquo;{trimmedSearchQuery}&rdquo;. Refund workflows and records are not yet available.
+                </Text>
+                <Pressable
+                  onPress={() => setDuesSearchQuery('')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  style={({ pressed }) => [
+                    styles.clearSearchButton,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text style={styles.clearSearchButtonText}>Clear search</Text>
+                </Pressable>
+              </View>
+            </View>
           )}
 
           {isDemoMode ? (
@@ -359,8 +478,11 @@ export default function FinanceScreen() {
               Mock data preview · Changes apply in memory for UI testing only.
             </Text>
           ) : null}
-        </View>
-      </ScrollView>
+          </View>
+        </ScrollView>
+
+        <StickyHeaderBottomFade fadeId="financeHeaderFade" isScrolled={isScrolled} />
+      </View>
 
       <PropertySelectionSheet
         visible={propertySheetVisible}
@@ -379,7 +501,12 @@ export default function FinanceScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.primaryMuted,
+    backgroundColor: STICKY_HEADER_TOP_COLOR,
+  },
+  scrollArea: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: Colors.light.background,
   },
   scrollView: {
     flex: 1,
@@ -387,19 +514,6 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 118,
-  },
-  topBand: {
-    width: '100%',
-    backgroundColor: Colors.light.primaryMuted,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.primaryBorder,
-    alignItems: 'center',
-    paddingHorizontal: Spacing.three,
-  },
-  topBandInner: {
-    width: '100%',
-    maxWidth: MaxContentWidth,
-    gap: 10,
   },
   topHeader: {
     flexDirection: 'row',
@@ -503,6 +617,23 @@ const styles = StyleSheet.create({
     lineHeight: 19.5,
     color: Colors.light.textSecondary,
     textAlign: 'center',
+  },
+  clearSearchButton: {
+    marginTop: Spacing.one,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    minHeight: 36,
+    borderRadius: 10,
+    backgroundColor: Colors.light.primaryMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.light.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clearSearchButtonText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: Colors.light.primary,
   },
   refundsCard: {
     backgroundColor: Colors.light.surface,
