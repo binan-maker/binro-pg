@@ -1243,7 +1243,7 @@ const styles = StyleSheet.create({
   },
   typeMenu: {
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     borderRadius: 12,
     backgroundColor: Colors.light.surface,
     overflow: 'hidden',

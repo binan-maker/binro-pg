@@ -125,7 +125,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 28,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 10,
     paddingTop: 8,
     paddingBottom: 6,

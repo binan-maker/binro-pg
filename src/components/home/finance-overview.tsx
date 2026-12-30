@@ -4,7 +4,6 @@ import {
   ChevronUp,
 } from 'lucide-react-native';
 import { useRef, useState, type ComponentRef } from 'react';
-import Svg, { Line, Path, Rect } from 'react-native-svg';
 import {
   Modal,
   Platform,
@@ -15,8 +14,9 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Svg, { Line, Path, Rect } from 'react-native-svg';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import type { FinanceFilter, FinanceMetrics, FinanceSection } from '@/types/home';
 import { filterFinanceCardsByCategory, formatINR } from '@/utils/finance';
 
@@ -27,6 +27,9 @@ type MetricIconComponent = (props: {
 }) => React.JSX.Element;
 
 const FINANCE_SUMMARY_ICON_SIZE = 28;
+const FINANCE_ICON_OUTER_STROKE = 1.25;
+const FINANCE_ICON_INNER_STROKE = 1.2;
+const THIS_MONTH_DUE_ICON_COLOR = '#D14348';
 
 function DueCalendarRupeeIcon({
   size = FINANCE_SUMMARY_ICON_SIZE,
@@ -44,7 +47,7 @@ function DueCalendarRupeeIcon({
         height="17"
         rx="2.5"
         stroke={color}
-        strokeWidth={1.75}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
       />
       <Line
         x1="8"
@@ -52,7 +55,7 @@ function DueCalendarRupeeIcon({
         x2="8"
         y2="6.2"
         stroke={color}
-        strokeWidth={1.75}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
         strokeLinecap="round"
       />
       <Line
@@ -61,17 +64,24 @@ function DueCalendarRupeeIcon({
         x2="16"
         y2="6.2"
         stroke={color}
-        strokeWidth={1.75}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
         strokeLinecap="round"
       />
-      <Line x1="3" y1="9.2" x2="21" y2="9.2" stroke={color} strokeWidth={1.75} />
+      <Line
+        x1="3"
+        y1="9.2"
+        x2="21"
+        y2="9.2"
+        stroke={color}
+        strokeWidth={1.15}
+      />
       <Line
         x1="9"
         y1="12.1"
         x2="15"
         y2="12.1"
         stroke={color}
-        strokeWidth={1.6}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
         strokeLinecap="round"
       />
       <Line
@@ -80,13 +90,13 @@ function DueCalendarRupeeIcon({
         x2="15"
         y2="14.2"
         stroke={color}
-        strokeWidth={1.6}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
         strokeLinecap="round"
       />
       <Path
         d="M10.5 12.1c2.2 0 3.2.85 3.2 2.1 0 1.4-1.15 2.25-3.2 2.25H9.3l4 3.05"
         stroke={color}
-        strokeWidth={1.6}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -106,7 +116,7 @@ function CollectionNotesRupeeIcon({
       <Path
         d="M6 8V6.2c0-1 .8-1.7 1.7-1.7h12.1c.9 0 1.7.8 1.7 1.7v8.1c0 .9-.8 1.7-1.7 1.7H18"
         stroke={color}
-        strokeWidth={1.75}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -117,7 +127,7 @@ function CollectionNotesRupeeIcon({
         height="11.5"
         rx="2"
         stroke={color}
-        strokeWidth={1.75}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
       />
       <Line
         x1="7.75"
@@ -125,7 +135,7 @@ function CollectionNotesRupeeIcon({
         x2="12.75"
         y2="10.9"
         stroke={color}
-        strokeWidth={1.55}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
         strokeLinecap="round"
       />
       <Line
@@ -134,13 +144,13 @@ function CollectionNotesRupeeIcon({
         x2="12.75"
         y2="12.8"
         stroke={color}
-        strokeWidth={1.55}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
         strokeLinecap="round"
       />
       <Path
         d="M9.1 10.9c1.85 0 2.65.72 2.65 1.9 0 1.25-.95 1.95-2.65 1.95H8.05l3.35 2.55"
         stroke={color}
-        strokeWidth={1.55}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -154,7 +164,7 @@ type FinanceMetricCardConfig = {
   labelLine1: string;
   labelLine2: string;
   section: FinanceSection;
-  icon: MetricIconComponent;
+  icon?: MetricIconComponent;
 };
 
 const FINANCE_METRIC_CARDS: readonly FinanceMetricCardConfig[] = [
@@ -247,9 +257,13 @@ export function FinanceOverview({
   const [menuVisible, setMenuVisible] = useState(false);
   const [anchor, setAnchor] = useState<DropdownAnchor>({ top: 180, right: Spacing.three });
 
-  const cardWidth = Math.min(
+  const baseCardWidth = Math.min(
     182,
     Math.max(150, Math.round((windowWidth - Spacing.three * 2 - 10) * 0.455))
+  );
+  const cardWidth = Math.min(
+    188,
+    Math.min(windowWidth - Spacing.three * 2, baseCardWidth + (windowWidth < 360 ? 2 : 4))
   );
   const dropdownWidth = Math.min(176, Math.max(140, windowWidth - Spacing.three * 2));
 
@@ -307,6 +321,8 @@ export function FinanceOverview({
             const IconComponent = card.icon;
             const amount = metrics[card.key];
             const tone = getSectionTone(card.section);
+            const iconColor =
+              card.section === 'due' ? THIS_MONTH_DUE_ICON_COLOR : tone.accent;
 
             return (
               <Pressable
@@ -329,16 +345,18 @@ export function FinanceOverview({
                     </Text>
                   </View>
 
-                  <View style={styles.plainIconSlot}>
-                    <IconComponent
-                      size={FINANCE_SUMMARY_ICON_SIZE}
-                      color={tone.accent}
-                    />
-                  </View>
+                  {IconComponent ? (
+                    <View style={styles.plainIconSlot}>
+                      <IconComponent
+                        size={FINANCE_SUMMARY_ICON_SIZE}
+                        color={iconColor}
+                      />
+                    </View>
+                  ) : null}
                 </View>
 
                 <Text
-                  style={[styles.amount, { color: tone.text }]}
+                  style={styles.amount}
                   numberOfLines={1}
                   adjustsFontSizeToFit
                   minimumFontScale={0.78}>
@@ -438,9 +456,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   heading: {
-    fontSize: 18,
-    lineHeight: 23,
-    fontWeight: '700',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   filterTrigger: {
@@ -448,12 +464,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 12,
-    paddingVertical: 5,
-    minHeight: 32,
+    paddingVertical: 3,
+    minHeight: 28,
     borderRadius: 10,
-    backgroundColor: Colors.light.primaryMuted,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.primaryBorder,
+    backgroundColor: Colors.light.surface,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
   },
   filterTriggerText: {
     fontSize: 13.5,
@@ -473,23 +489,21 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 13,
-    paddingVertical: 14,
+    paddingVertical: 11,
     justifyContent: 'space-between',
-    gap: 18,
+    gap: 12,
     ...Platform.select({
       ios: {
-        shadowColor: Colors.light.shadow,
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.04,
-        shadowRadius: 6,
+        shadowOpacity: 0,
+        shadowRadius: 0,
       },
       android: {
-        elevation: 1,
+        elevation: 0,
       },
       web: {
-        boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)',
+        boxShadow: 'none',
       },
     }),
   },
@@ -511,7 +525,7 @@ const styles = StyleSheet.create({
   labelLine: {
     fontSize: 13.5,
     lineHeight: 18,
-    fontWeight: '500',
+    fontWeight: '400',
     color: Colors.light.text,
   },
   plainIconSlot: {
@@ -523,16 +537,18 @@ const styles = StyleSheet.create({
   },
   amount: {
     fontSize: 21,
-    lineHeight: 25,
-    fontWeight: '700',
+    lineHeight: 21,
+    fontWeight: '400',
+    color: Colors.light.primaryAccent,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   emptyCard: {
     marginHorizontal: Spacing.three,
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.three,
     paddingVertical: Spacing.four,
     alignItems: 'center',
@@ -551,8 +567,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     backgroundColor: Colors.light.surface,
     borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     overflow: 'hidden',
     ...Platform.select({
       ios: {

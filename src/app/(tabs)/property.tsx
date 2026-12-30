@@ -311,7 +311,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
   },
   propertyPillText: {
     flexShrink: 1,
@@ -334,7 +334,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.five,
     alignItems: 'center',

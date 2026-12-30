@@ -30,6 +30,7 @@ import {
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
 import { TenantsSectionTabs } from '@/components/tenants/tenants-section-tabs';
 import {
   TenantsErrorState,
@@ -377,7 +378,6 @@ export default function TenantsScreen() {
                           statusLabel,
                           isNotice,
                         }) => {
-                          const initial = tenant.name.trim().charAt(0).toUpperCase() || 'T';
                           return (
                             <View key={tenant.id} style={styles.activeCard}>
                               <Pressable
@@ -393,9 +393,11 @@ export default function TenantsScreen() {
                                   styles.activeTopRow,
                                   pressed && styles.pressed,
                                 ]}>
-                                <View style={styles.activeAvatar}>
-                                  <Text style={styles.activeAvatarText}>{initial}</Text>
-                                </View>
+                                <TenantAvatar
+                                  name={tenant.name}
+                                  avatarUri={tenant.avatarUri}
+                                  size={44}
+                                />
                                 <View style={styles.activeInfo}>
                                   <View style={styles.activeNameRow}>
                                     <Text style={styles.activeName} numberOfLines={1}>
@@ -614,8 +616,8 @@ const styles = StyleSheet.create({
   emptyCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.five,
     alignItems: 'center',
@@ -643,8 +645,8 @@ const styles = StyleSheet.create({
   pendingCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.five,
     alignItems: 'center',
@@ -735,8 +737,8 @@ const styles = StyleSheet.create({
   activeCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     padding: 14,
     gap: 12,
   },
@@ -850,7 +852,7 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
     alignItems: 'center',
     justifyContent: 'center',

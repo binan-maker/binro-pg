@@ -21,6 +21,10 @@ import {
   MOCK_ACTIVE_TENANT_STATUSES,
   MOCK_MOVED_OUT_TENANTS,
 } from '@/data/mock-tenants-data';
+import {
+  loadWorkspaceSnapshot,
+  saveWorkspaceSnapshot,
+} from '@/lib/local-workspace-storage';
 import { validatePropertyForm } from '@/lib/property-form';
 import {
   evaluateCustomFloorAssignment,
@@ -39,8 +43,10 @@ import {
   type TenantFormField,
   type TenantFormStep,
 } from '@/lib/tenant-form';
+import { deleteTenantAvatar } from '@/lib/tenant-image-storage';
 import {
   ALL_PROPERTIES_ID,
+  DEPOSIT_PAYMENT_MODE_OPTIONS,
   type AddMockDueInput,
   type AddPropertyInput,
   type AddRoomInput,
@@ -55,12 +61,24 @@ import {
 } from '@/types/home';
 import type {
   ActiveTenantStatusAssignment,
+  AdjustDepositForDuesInput,
   MovedOutTenantRecord,
+  RecordDepositRefundInput,
+  RecordDuePaymentInput,
+  UpdateCollectionInput,
   UpdateMockDueInput,
   UpdateTenantProfileInput,
 } from '@/types/tenants';
-import { determineDuePeriod, getTodayDateString } from '@/utils/finance';
+import { determineDuePeriod, getTodayDateString, isValidDateString } from '@/utils/finance';
 import { getActiveTenantsForRoom } from '@/utils/rooms';
+import {
+  computeTenantDepositBook,
+  formatDatePeriodRange,
+  formatReceiptNumber,
+  getRecordAmountPaise,
+  getTenantAllowedPropertyIds,
+  paiseToRupees,
+} from '@/utils/tenant-details';
 
 const EMPTY_PROPERTIES: readonly MockProperty[] = [];
 const EMPTY_ROOMS: readonly MockRoom[] = [];
@@ -109,6 +127,15 @@ export type DueActionResult =
   | { ok: true; record: MockFinancialRecord }
   | { ok: false; message: string };
 
+export type DepositLedgerResult =
+  | {
+      ok: true;
+      createdRecords: MockFinancialRecord[];
+      remainingHeld: number;
+      refundId?: string;
+    }
+  | { ok: false; message: string };
+
 type PropertyContextValue = {
   isDemoMode: boolean;
   properties: readonly MockProperty[];
@@ -144,9 +171,14 @@ type PropertyContextValue = {
   setActiveFinanceTab: (tab: FinanceTab) => void;
   financialRecords: readonly MockFinancialRecord[];
   addMockDue: (input: AddMockDueInput) => MockFinancialRecord;
+  recordPaymentForDue: (input: RecordDuePaymentInput) => DueActionResult;
   markDueAsPaid: (dueId: string) => DueActionResult;
   updateMockDue: (dueId: string, patch: UpdateMockDueInput) => DueActionResult;
   deleteMockDue: (dueId: string) => { ok: true } | { ok: false; message: string };
+  updateCollection: (collectionId: string, patch: UpdateCollectionInput) => DueActionResult;
+  deleteCollection: (collectionId: string) => { ok: true } | { ok: false; message: string };
+  adjustDepositForDues: (input: AdjustDepositForDuesInput) => DepositLedgerResult;
+  recordDepositRefund: (input: RecordDepositRefundInput) => DepositLedgerResult;
 };
 
 const PropertyContext = createContext<PropertyContextValue | null>(null);
@@ -185,27 +217,49 @@ export function PropertyProvider({
   const tenantIdCounterRef = useRef(0);
   const dueIdCounterRef = useRef(0);
 
+  const shouldPersistLocally =
+    initialProperties === undefined &&
+    initialRooms === undefined &&
+    initialTenants === undefined &&
+    initialFinancialRecords === undefined;
+  const workspaceScopeKey = demoMode ? 'demo' : 'live';
+
+  const initialSnapshotRef = useRef<ReturnType<typeof loadWorkspaceSnapshot> | undefined>(undefined);
+  if (initialSnapshotRef.current === undefined) {
+    initialSnapshotRef.current = shouldPersistLocally
+      ? loadWorkspaceSnapshot(workspaceScopeKey)
+      : null;
+  }
+  const initialSnapshot = initialSnapshotRef.current;
+
   const [properties, setProperties] = useState<readonly MockProperty[]>(
-    effectiveInitialProperties
+    initialSnapshot?.properties ?? effectiveInitialProperties
   );
-  const [rooms, setRooms] = useState<readonly MockRoom[]>(effectiveInitialRooms);
-  const [tenants, setTenants] = useState<readonly MockTenant[]>(effectiveInitialTenants);
+  const [rooms, setRooms] = useState<readonly MockRoom[]>(
+    initialSnapshot?.rooms ?? effectiveInitialRooms
+  );
+  const [tenants, setTenants] = useState<readonly MockTenant[]>(
+    initialSnapshot?.tenants ?? effectiveInitialTenants
+  );
   const [activeTenantStatuses, setActiveTenantStatuses] = useState<
     readonly ActiveTenantStatusAssignment[]
-  >(effectiveInitialActiveStatuses);
-  const [movedOutTenants, setMovedOutTenants] =
-    useState<readonly MovedOutTenantRecord[]>(effectiveInitialMovedOut);
+  >(initialSnapshot?.activeTenantStatuses ?? effectiveInitialActiveStatuses);
+  const [movedOutTenants, setMovedOutTenants] = useState<readonly MovedOutTenantRecord[]>(
+    initialSnapshot?.movedOutTenants ?? effectiveInitialMovedOut
+  );
   const [customFloorByProperty, setCustomFloorByProperty] = useState<
     Readonly<Record<string, string>>
-  >({});
+  >(initialSnapshot?.customFloorByProperty ?? {});
   const [customAmenitiesByProperty, setCustomAmenitiesByProperty] = useState<
     Readonly<Record<string, readonly string[]>>
-  >({});
-  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(ALL_PROPERTIES_ID);
+  >(initialSnapshot?.customAmenitiesByProperty ?? {});
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
+    initialSnapshot?.selectedPropertyId ?? ALL_PROPERTIES_ID
+  );
   const [isAddPropertyModalOpen, setIsAddPropertyModalOpen] = useState(false);
   const [activeFinanceTab, setActiveFinanceTabState] = useState<FinanceTab>('due');
   const [financialRecords, setFinancialRecords] = useState<readonly MockFinancialRecord[]>(
-    effectiveInitialFinancialRecords
+    initialSnapshot?.financialRecords ?? effectiveInitialFinancialRecords
   );
 
   const propertiesRef = useRef(properties);
@@ -216,6 +270,7 @@ export function PropertyProvider({
   const financialRecordsRef = useRef(financialRecords);
   const customFloorByPropertyRef = useRef(customFloorByProperty);
   const customAmenitiesByPropertyRef = useRef(customAmenitiesByProperty);
+  const hasMountedRef = useRef(false);
 
   useEffect(() => {
     propertiesRef.current = properties;
@@ -248,6 +303,37 @@ export function PropertyProvider({
   useEffect(() => {
     customAmenitiesByPropertyRef.current = customAmenitiesByProperty;
   }, [customAmenitiesByProperty]);
+
+  useEffect(() => {
+    if (!shouldPersistLocally) return;
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      return;
+    }
+    saveWorkspaceSnapshot(workspaceScopeKey, {
+      properties,
+      rooms,
+      tenants,
+      activeTenantStatuses,
+      movedOutTenants,
+      financialRecords,
+      customFloorByProperty,
+      customAmenitiesByProperty,
+      selectedPropertyId,
+    });
+  }, [
+    shouldPersistLocally,
+    workspaceScopeKey,
+    properties,
+    rooms,
+    tenants,
+    activeTenantStatuses,
+    movedOutTenants,
+    financialRecords,
+    customFloorByProperty,
+    customAmenitiesByProperty,
+    selectedPropertyId,
+  ]);
 
   const openAddPropertyModal = useCallback(() => {
     setIsAddPropertyModalOpen(true);
@@ -707,9 +793,16 @@ export function PropertyProvider({
         return { ok: false, message: allocation.error };
       }
 
+      const prevPropertyIds = new Set(tenant.previousPropertyIds ?? []);
+      if (tenant.propertyId !== targetRoom.propertyId && tenant.propertyId) {
+        prevPropertyIds.add(tenant.propertyId);
+      }
+      prevPropertyIds.delete(targetRoom.propertyId);
+
       const updatedTenant: MockTenant = {
         ...tenant,
         propertyId: targetRoom.propertyId,
+        previousPropertyIds: prevPropertyIds.size > 0 ? Array.from(prevPropertyIds) : undefined,
         roomId: targetRoom.id,
         roomNumber: targetRoom.roomNumber,
         bedLabel: allocation.bedLabel,
@@ -818,7 +911,9 @@ export function PropertyProvider({
         rentAmount: patch.rentAmount !== undefined ? patch.rentAmount : existing.rentAmount,
         rentAmountPaise:
           patch.rentAmount !== undefined
-            ? Math.round(patch.rentAmount * 100)
+            ? typeof patch.rentAmount === 'number' && Number.isFinite(patch.rentAmount)
+              ? Math.round(patch.rentAmount * 100)
+              : undefined
             : existing.rentAmountPaise,
         securityDeposit:
           patch.securityDeposit !== undefined
@@ -826,10 +921,18 @@ export function PropertyProvider({
             : existing.securityDeposit,
         securityDepositPaise:
           patch.securityDeposit !== undefined
-            ? Math.round(patch.securityDeposit * 100)
+            ? typeof patch.securityDeposit === 'number' && Number.isFinite(patch.securityDeposit)
+              ? Math.round(patch.securityDeposit * 100)
+              : undefined
             : existing.securityDepositPaise,
         rentalType: patch.rentalType !== undefined ? patch.rentalType : existing.rentalType,
         joiningDate: patch.joiningDate !== undefined ? patch.joiningDate : existing.joiningDate,
+        moveOutDate:
+          patch.moveOutDate !== undefined
+            ? patch.moveOutDate === null
+              ? null
+              : patch.moveOutDate.trim() || null
+            : existing.moveOutDate,
         lockInPeriod:
           patch.lockInPeriod !== undefined ? patch.lockInPeriod : existing.lockInPeriod,
         noticePeriod:
@@ -853,6 +956,17 @@ export function PropertyProvider({
       );
       tenantsRef.current = nextTenants;
       setTenants(nextTenants);
+
+      // Clean up replaced managed avatar file if no other tenant still references it.
+      if (
+        patch.avatarUri !== undefined &&
+        existing.avatarUri &&
+        existing.avatarUri !== nextAvatarUri &&
+        !nextTenants.some((item) => item.avatarUri === existing.avatarUri)
+      ) {
+        deleteTenantAvatar(existing.avatarUri);
+      }
+
       return { ok: true, tenant: updated };
     },
     []
@@ -888,6 +1002,15 @@ export function PropertyProvider({
       setActiveTenantStatuses(nextStatuses);
       setFinancialRecords(nextFinancials);
       setRooms(nextRooms);
+
+      if (
+        existing.avatarUri &&
+        !nextTenants.some((item) => item.avatarUri === existing.avatarUri) &&
+        !movedOutTenantsRef.current.some((item) => item.avatarUri === existing.avatarUri)
+      ) {
+        deleteTenantAvatar(existing.avatarUri);
+      }
+
       return { ok: true };
     },
     [demoMode]
@@ -952,31 +1075,126 @@ export function PropertyProvider({
     return newRecord;
   }, []);
 
-  const markDueAsPaid = useCallback((dueId: string): DueActionResult => {
-    const existing = financialRecordsRef.current.find(
-      (record) => record.id === dueId && record.type === 'due'
-    );
-    if (!existing) {
-      return { ok: false, message: 'Due record could not be found.' };
-    }
+  const recordPaymentForDue = useCallback(
+    (input: RecordDuePaymentInput): DueActionResult => {
+      const existing = financialRecordsRef.current.find(
+        (record) => record.id === input.dueId && record.type === 'due'
+      );
+      if (!existing) {
+        return { ok: false, message: 'Due record could not be found.' };
+      }
 
-    const today = getTodayDateString();
-    const paidRecord: MockFinancialRecord = {
-      ...existing,
-      id: `col-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      type: 'collection',
-      period: 'today',
-      dueTo: today,
-      description: existing.description || `${existing.category ?? 'Due'} payment received`,
-    };
-    const nextRecords = [
-      paidRecord,
-      ...financialRecordsRef.current.filter((record) => record.id !== dueId),
-    ];
-    financialRecordsRef.current = nextRecords;
-    setFinancialRecords(nextRecords);
-    return { ok: true, record: paidRecord };
-  }, []);
+      const outstandingPaise = getRecordAmountPaise(existing);
+      if (outstandingPaise <= 0) {
+        return { ok: false, message: 'This due has already been settled.' };
+      }
+
+      const paymentPaise = Math.round(input.amount * 100);
+      if (
+        !Number.isFinite(input.amount) ||
+        !Number.isSafeInteger(paymentPaise) ||
+        paymentPaise <= 0
+      ) {
+        return { ok: false, message: 'Enter a valid payment amount greater than ₹0.' };
+      }
+
+      if (paymentPaise > outstandingPaise) {
+        return { ok: false, message: 'Payment amount cannot exceed the remaining due balance.' };
+      }
+
+      if (!isValidDateString(input.paymentDate)) {
+        return { ok: false, message: 'Select a valid payment date.' };
+      }
+
+      if (!DEPOSIT_PAYMENT_MODE_OPTIONS.includes(input.paymentMode)) {
+        return { ok: false, message: 'Select a valid payment mode.' };
+      }
+
+      const remainingDuePaise = Math.max(0, outstandingPaise - paymentPaise);
+      const originalAmountPaise =
+        typeof existing.originalAmountPaise === 'number' &&
+        Number.isSafeInteger(existing.originalAmountPaise)
+          ? existing.originalAmountPaise
+          : typeof existing.originalAmount === 'number' && existing.originalAmount > 0
+            ? Math.round(existing.originalAmount * 100)
+            : outstandingPaise;
+
+      const updatedDue: MockFinancialRecord = {
+        ...existing,
+        amount: paiseToRupees(remainingDuePaise),
+        amountPaise: remainingDuePaise,
+        originalAmount: paiseToRupees(originalAmountPaise),
+        originalAmountPaise,
+        paymentStatus: remainingDuePaise === 0 ? 'paid' : 'partial',
+      };
+
+      dueIdCounterRef.current += 1;
+      const collectionId = `col-${Date.now()}-${dueIdCounterRef.current}`;
+      const category = existing.category ?? 'Rent';
+      const periodLabel = formatDatePeriodRange(existing.dueFrom, existing.dueTo);
+      const relatedDueLabel =
+        existing.dueFrom || existing.dueTo ? `${category} ${periodLabel}` : category;
+
+      const collectionRecord: MockFinancialRecord = {
+        id: collectionId,
+        propertyId: existing.propertyId,
+        tenantId: existing.tenantId,
+        type: 'collection',
+        period: determineDuePeriod(input.paymentDate),
+        amount: paiseToRupees(paymentPaise),
+        amountPaise: paymentPaise,
+        category,
+        dueFrom: existing.dueFrom,
+        dueTo: existing.dueTo,
+        recordedAt: input.paymentDate,
+        createdAt: new Date().toISOString(),
+        receiptNumber: formatReceiptNumber({ id: collectionId, type: 'collection' }),
+        paymentMode: input.paymentMode,
+        recordedBy: input.recordedBy?.trim() || undefined,
+        referenceNumber: input.referenceNumber?.trim() || undefined,
+        relatedDueId: existing.id,
+        relatedDueLabel,
+        relatedDueCategory: category,
+        remainingDueAfter: paiseToRupees(remainingDuePaise),
+        remainingDueAfterPaise: remainingDuePaise,
+        description:
+          input.note?.trim() ||
+          existing.description ||
+          `${category} payment received`,
+      };
+
+      const nextRecords = [
+        collectionRecord,
+        ...financialRecordsRef.current.map((record) =>
+          record.id === existing.id ? updatedDue : record
+        ),
+      ];
+      financialRecordsRef.current = nextRecords;
+      setFinancialRecords(nextRecords);
+      return { ok: true, record: collectionRecord };
+    },
+    []
+  );
+
+  const markDueAsPaid = useCallback(
+    (dueId: string): DueActionResult => {
+      const existing = financialRecordsRef.current.find(
+        (record) => record.id === dueId && record.type === 'due'
+      );
+      if (!existing) {
+        return { ok: false, message: 'Due record could not be found.' };
+      }
+      const outstanding = paiseToRupees(getRecordAmountPaise(existing));
+      return recordPaymentForDue({
+        dueId,
+        amount: outstanding,
+        paymentDate: getTodayDateString(),
+        paymentMode: 'Cash',
+        note: existing.description || `${existing.category ?? 'Due'} payment received`,
+      });
+    },
+    [recordPaymentForDue]
+  );
 
   const updateMockDue = useCallback(
     (dueId: string, patch: UpdateMockDueInput): DueActionResult => {
@@ -1021,6 +1239,404 @@ export function PropertyProvider({
       financialRecordsRef.current = nextRecords;
       setFinancialRecords(nextRecords);
       return { ok: true };
+    },
+    []
+  );
+
+  const updateCollection = useCallback(
+    (collectionId: string, patch: UpdateCollectionInput): DueActionResult => {
+      const existing = financialRecordsRef.current.find(
+        (record) => record.id === collectionId && record.type === 'collection'
+      );
+      if (!existing) {
+        return { ok: false, message: 'Collection record could not be found.' };
+      }
+
+      const nextAmountPaise = Math.round(patch.amount * 100);
+      if (
+        !Number.isFinite(patch.amount) ||
+        !Number.isSafeInteger(nextAmountPaise) ||
+        nextAmountPaise <= 0
+      ) {
+        return { ok: false, message: 'Enter a valid amount greater than ₹0.' };
+      }
+
+      if (!isValidDateString(patch.paymentDate)) {
+        return { ok: false, message: 'Select a valid payment date.' };
+      }
+
+      const oldAmountPaise = getRecordAmountPaise(existing);
+
+      // Protect deposit accounting integrity if editing a Security Deposit collection.
+      if (existing.category === 'Security Deposit' && existing.tenantId) {
+        const tenant = tenantsRef.current.find((item) => item.id === existing.tenantId);
+        if (tenant) {
+          const book = computeTenantDepositBook(tenant, financialRecordsRef.current);
+          const nextReceivedPaise = book.receivedPaise - oldAmountPaise + nextAmountPaise;
+          if (nextReceivedPaise < book.adjustedPaise + book.refundedPaise) {
+            return {
+              ok: false,
+              message:
+                'Cannot reduce this deposit below what has already been adjusted or refunded.',
+            };
+          }
+        }
+      }
+
+      let linkedDueUpdate: MockFinancialRecord | null = null;
+      let nextRemainingDuePaise = existing.remainingDueAfterPaise;
+
+      if (existing.relatedDueId) {
+        const linkedDue = financialRecordsRef.current.find(
+          (record) => record.id === existing.relatedDueId && record.type === 'due'
+        );
+        if (linkedDue) {
+          const currentDuePaise = getRecordAmountPaise(linkedDue);
+          const deltaPaise = nextAmountPaise - oldAmountPaise;
+          const updatedDuePaise = currentDuePaise - deltaPaise;
+          if (updatedDuePaise < 0) {
+            return {
+              ok: false,
+              message: 'Updated amount cannot exceed the original linked due balance.',
+            };
+          }
+          nextRemainingDuePaise = updatedDuePaise;
+          const originalPaise =
+            typeof linkedDue.originalAmountPaise === 'number' &&
+            Number.isSafeInteger(linkedDue.originalAmountPaise)
+              ? linkedDue.originalAmountPaise
+              : Math.max(
+                  updatedDuePaise,
+                  typeof linkedDue.originalAmount === 'number'
+                    ? Math.round(linkedDue.originalAmount * 100)
+                    : 0
+                );
+          linkedDueUpdate = {
+            ...linkedDue,
+            amount: paiseToRupees(updatedDuePaise),
+            amountPaise: updatedDuePaise,
+            paymentStatus:
+              updatedDuePaise === 0
+                ? 'paid'
+                : originalPaise > updatedDuePaise
+                  ? 'partial'
+                  : 'due',
+          };
+        }
+      }
+
+      const updatedCollection: MockFinancialRecord = {
+        ...existing,
+        amount: paiseToRupees(nextAmountPaise),
+        amountPaise: nextAmountPaise,
+        period: determineDuePeriod(patch.paymentDate),
+        recordedAt: patch.paymentDate,
+        paymentMode: patch.paymentMode,
+        referenceNumber:
+          patch.referenceNumber !== undefined
+            ? patch.referenceNumber.trim() || undefined
+            : existing.referenceNumber,
+        description:
+          patch.note !== undefined ? patch.note.trim() || existing.description : existing.description,
+        remainingDueAfter:
+          typeof nextRemainingDuePaise === 'number'
+            ? paiseToRupees(nextRemainingDuePaise)
+            : existing.remainingDueAfter,
+        remainingDueAfterPaise: nextRemainingDuePaise,
+      };
+
+      const nextRecords = financialRecordsRef.current.map((record) => {
+        if (record.id === collectionId) return updatedCollection;
+        if (linkedDueUpdate && record.id === linkedDueUpdate.id) return linkedDueUpdate;
+        return record;
+      });
+      financialRecordsRef.current = nextRecords;
+      setFinancialRecords(nextRecords);
+      return { ok: true, record: updatedCollection };
+    },
+    []
+  );
+
+  const deleteCollection = useCallback(
+    (collectionId: string): { ok: true } | { ok: false; message: string } => {
+      const existing = financialRecordsRef.current.find(
+        (record) => record.id === collectionId && record.type === 'collection'
+      );
+      if (!existing) {
+        return { ok: false, message: 'Collection record could not be found.' };
+      }
+
+      const amountPaise = getRecordAmountPaise(existing);
+
+      // Protect deposit accounting integrity if deleting a Security Deposit collection.
+      if (existing.category === 'Security Deposit' && existing.tenantId) {
+        const tenant = tenantsRef.current.find((item) => item.id === existing.tenantId);
+        if (tenant) {
+          const book = computeTenantDepositBook(tenant, financialRecordsRef.current);
+          const nextReceivedPaise = book.receivedPaise - amountPaise;
+          if (nextReceivedPaise < book.adjustedPaise + book.refundedPaise) {
+            return {
+              ok: false,
+              message:
+                'Cannot delete this deposit receipt because part of it has already been adjusted or refunded.',
+            };
+          }
+        }
+      }
+
+      let nextRecords = financialRecordsRef.current.filter((record) => record.id !== collectionId);
+
+      // Restore linked due amount if present, or recreate it if it was previously removed.
+      if (existing.relatedDueId) {
+        const linkedDueIndex = nextRecords.findIndex(
+          (record) => record.id === existing.relatedDueId && record.type === 'due'
+        );
+        if (linkedDueIndex >= 0) {
+          const linkedDue = nextRecords[linkedDueIndex];
+          const restoredPaise = getRecordAmountPaise(linkedDue) + amountPaise;
+          const originalPaise =
+            typeof linkedDue.originalAmountPaise === 'number' &&
+            Number.isSafeInteger(linkedDue.originalAmountPaise)
+              ? linkedDue.originalAmountPaise
+              : typeof linkedDue.originalAmount === 'number'
+                ? Math.round(linkedDue.originalAmount * 100)
+                : restoredPaise;
+          const restoredDue: MockFinancialRecord = {
+            ...linkedDue,
+            amount: paiseToRupees(restoredPaise),
+            amountPaise: restoredPaise,
+            paymentStatus: restoredPaise >= originalPaise ? 'due' : 'partial',
+          };
+          nextRecords = nextRecords.map((record, idx) =>
+            idx === linkedDueIndex ? restoredDue : record
+          );
+        } else {
+          const restoredDue: MockFinancialRecord = {
+            id: existing.relatedDueId,
+            propertyId: existing.propertyId,
+            tenantId: existing.tenantId,
+            type: 'due',
+            period: determineDuePeriod(existing.dueFrom || existing.dueTo || getTodayDateString()),
+            amount: paiseToRupees(amountPaise),
+            amountPaise,
+            originalAmount: paiseToRupees(amountPaise),
+            originalAmountPaise: amountPaise,
+            category: existing.relatedDueCategory ?? existing.category ?? 'Rent',
+            dueFrom: existing.dueFrom,
+            dueTo: existing.dueTo,
+            description: `${existing.relatedDueCategory ?? existing.category ?? 'Rent'} due`,
+            paymentStatus: 'due',
+          };
+          nextRecords = [restoredDue, ...nextRecords];
+        }
+      }
+
+      financialRecordsRef.current = nextRecords;
+      setFinancialRecords(nextRecords);
+      return { ok: true };
+    },
+    []
+  );
+
+  const adjustDepositForDues = useCallback(
+    (input: AdjustDepositForDuesInput): DepositLedgerResult => {
+      const tenant = tenantsRef.current.find((item) => item.id === input.tenantId);
+      if (!tenant) {
+        return { ok: false, message: 'Tenant not found.' };
+      }
+
+      const allocations = input.allocations.filter((item) => item.dueId && Number.isFinite(item.amount));
+      if (allocations.length === 0) {
+        return { ok: false, message: 'Select at least one pending due to adjust.' };
+      }
+
+      const seenDueIds = new Set<string>();
+      for (const item of allocations) {
+        if (seenDueIds.has(item.dueId)) {
+          return { ok: false, message: 'Duplicate due selected for adjustment.' };
+        }
+        seenDueIds.add(item.dueId);
+      }
+
+      const allowedPropertyIds = getTenantAllowedPropertyIds(tenant);
+      const depositBook = computeTenantDepositBook(tenant, financialRecordsRef.current);
+      const availablePaise = depositBook.remainingHeldPaise;
+      if (availablePaise <= 0) {
+        return { ok: false, message: 'No available security deposit balance to adjust.' };
+      }
+
+      const txDate =
+        input.date && isValidDateString(input.date) ? input.date : getTodayDateString();
+      const trimmedReason = input.reason?.trim() ?? '';
+      const recordedBy = input.recordedBy?.trim() || undefined;
+
+      type ResolvedAllocation = {
+        due: MockFinancialRecord;
+        allocationPaise: number;
+        remainingDuePaise: number;
+      };
+      const resolved: ResolvedAllocation[] = [];
+      let totalAllocationPaise = 0;
+
+      for (const item of allocations) {
+        const allocationPaise = Math.round(item.amount * 100);
+        if (!Number.isSafeInteger(allocationPaise) || allocationPaise <= 0) {
+          return { ok: false, message: 'Enter a valid adjustment amount greater than ₹0.' };
+        }
+        const due = financialRecordsRef.current.find(
+          (record) =>
+            record.id === item.dueId &&
+            record.type === 'due' &&
+            record.tenantId === tenant.id &&
+            allowedPropertyIds.has(record.propertyId)
+        );
+        if (!due) {
+          return { ok: false, message: 'One of the selected dues could not be found.' };
+        }
+        const dueOutstandingPaise = getRecordAmountPaise(due);
+        if (dueOutstandingPaise <= 0) {
+          return { ok: false, message: 'Selected due has already been settled.' };
+        }
+        if (allocationPaise > dueOutstandingPaise) {
+          return {
+            ok: false,
+            message: `Adjustment cannot exceed the outstanding balance for ${due.category ?? 'the selected due'}.`,
+          };
+        }
+        totalAllocationPaise += allocationPaise;
+        resolved.push({
+          due,
+          allocationPaise,
+          remainingDuePaise: dueOutstandingPaise - allocationPaise,
+        });
+      }
+
+      if (totalAllocationPaise > availablePaise) {
+        return {
+          ok: false,
+          message: 'Total adjustment cannot exceed the available security deposit balance.',
+        };
+      }
+
+      const dueUpdates = new Map<string, MockFinancialRecord>();
+      const createdRecords: MockFinancialRecord[] = [];
+      const period = determineDuePeriod(txDate);
+
+      for (const item of resolved) {
+        const nextDueAmount = paiseToRupees(item.remainingDuePaise);
+        dueUpdates.set(item.due.id, {
+          ...item.due,
+          amount: nextDueAmount,
+          amountPaise: item.remainingDuePaise,
+          originalAmount: item.due.originalAmount ?? item.due.amount,
+          paymentStatus: item.remainingDuePaise === 0 ? 'paid' : 'partial',
+        });
+
+        dueIdCounterRef.current += 1;
+        const adjId = `dep-adj-${Date.now()}-${dueIdCounterRef.current}`;
+        const category = item.due.category ?? 'Rent';
+        const periodLabel = formatDatePeriodRange(item.due.dueFrom, item.due.dueTo);
+        const relatedDueLabel =
+          item.due.dueFrom || item.due.dueTo ? `${category} ${periodLabel}` : category;
+
+        createdRecords.push({
+          id: adjId,
+          propertyId: tenant.propertyId,
+          tenantId: tenant.id,
+          type: 'deposit_adjustment',
+          period,
+          amount: paiseToRupees(item.allocationPaise),
+          amountPaise: item.allocationPaise,
+          category,
+          dueFrom: item.due.dueFrom,
+          dueTo: item.due.dueTo,
+          recordedAt: txDate,
+          createdAt: new Date().toISOString(),
+          receiptNumber: formatReceiptNumber({ id: adjId, type: 'deposit_adjustment' }),
+          recordedBy,
+          relatedDueId: item.due.id,
+          relatedDueLabel,
+          relatedDueCategory: category,
+          remainingDueAfter: nextDueAmount,
+          remainingDueAfterPaise: item.remainingDuePaise,
+          description: trimmedReason || `Adjusted against ${category}`,
+        });
+      }
+
+      const nextRecords: MockFinancialRecord[] = [
+        ...createdRecords,
+        ...financialRecordsRef.current.map((record) => dueUpdates.get(record.id) ?? record),
+      ];
+      financialRecordsRef.current = nextRecords;
+      setFinancialRecords(nextRecords);
+
+      return {
+        ok: true,
+        createdRecords,
+        remainingHeld: paiseToRupees(Math.max(0, availablePaise - totalAllocationPaise)),
+      };
+    },
+    []
+  );
+
+  const recordDepositRefund = useCallback(
+    (input: RecordDepositRefundInput): DepositLedgerResult => {
+      const tenant = tenantsRef.current.find((item) => item.id === input.tenantId);
+      if (!tenant) {
+        return { ok: false, message: 'Tenant not found.' };
+      }
+
+      const amountPaise = Math.round(input.amount * 100);
+      if (!Number.isFinite(input.amount) || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+        return { ok: false, message: 'Enter a valid refund amount greater than ₹0.' };
+      }
+
+      if (!isValidDateString(input.refundDate)) {
+        return { ok: false, message: 'Select a valid refund date.' };
+      }
+
+      if (!DEPOSIT_PAYMENT_MODE_OPTIONS.includes(input.paymentMode)) {
+        return { ok: false, message: 'Select a valid payment mode.' };
+      }
+
+      const depositBook = computeTenantDepositBook(tenant, financialRecordsRef.current);
+      if (amountPaise > depositBook.remainingHeldPaise) {
+        return {
+          ok: false,
+          message: 'Refund amount cannot exceed the available security deposit balance.',
+        };
+      }
+
+      dueIdCounterRef.current += 1;
+      const refundId = `dep-ref-${Date.now()}-${dueIdCounterRef.current}`;
+      const refundRecord: MockFinancialRecord = {
+        id: refundId,
+        propertyId: tenant.propertyId,
+        tenantId: tenant.id,
+        type: 'deposit_refund',
+        period: determineDuePeriod(input.refundDate),
+        amount: paiseToRupees(amountPaise),
+        amountPaise,
+        category: 'Security Deposit',
+        dueTo: input.refundDate,
+        recordedAt: input.refundDate,
+        createdAt: new Date().toISOString(),
+        receiptNumber: formatReceiptNumber({ id: refundId, type: 'deposit_refund' }),
+        paymentMode: input.paymentMode,
+        recordedBy: input.recordedBy?.trim() || undefined,
+        description: input.note?.trim() || 'Deposit refunded to tenant',
+      };
+
+      const nextRecords = [refundRecord, ...financialRecordsRef.current];
+      financialRecordsRef.current = nextRecords;
+      setFinancialRecords(nextRecords);
+
+      return {
+        ok: true,
+        createdRecords: [refundRecord],
+        remainingHeld: paiseToRupees(Math.max(0, depositBook.remainingHeldPaise - amountPaise)),
+        refundId,
+      };
     },
     []
   );
@@ -1079,9 +1695,14 @@ export function PropertyProvider({
       setActiveFinanceTab,
       financialRecords,
       addMockDue,
+      recordPaymentForDue,
       markDueAsPaid,
       updateMockDue,
       deleteMockDue,
+      updateCollection,
+      deleteCollection,
+      adjustDepositForDues,
+      recordDepositRefund,
     };
   }, [
     demoMode,
@@ -1116,9 +1737,14 @@ export function PropertyProvider({
     setActiveFinanceTab,
     financialRecords,
     addMockDue,
+    recordPaymentForDue,
     markDueAsPaid,
     updateMockDue,
     deleteMockDue,
+    updateCollection,
+    deleteCollection,
+    adjustDepositForDues,
+    recordDepositRefund,
   ]);
 
   return <PropertyContext.Provider value={value}>{children}</PropertyContext.Provider>;

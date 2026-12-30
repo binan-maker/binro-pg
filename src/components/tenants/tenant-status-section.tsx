@@ -1,6 +1,7 @@
-import { Building2, Home, LogOut, User, UserCheck } from 'lucide-react-native';
+import { Building2, Home, LogOut, UserCheck } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import type { TenantStatusListItem } from '@/types/tenants';
 
@@ -63,9 +64,11 @@ export function TenantStatusSection({
               accessibilityRole="button"
               accessibilityLabel={`${item.name}, Room ${item.roomNumber}, ${item.bedLabel}, ${item.propertyName}, ${badgeLabel}`}
               style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-              <View style={[styles.avatar, { backgroundColor: accentBg }]}>
-                <User size={21} color={accentColor} strokeWidth={2} />
-              </View>
+              <TenantAvatar
+                name={item.name}
+                avatarUri={item.avatarUri}
+                size={46}
+              />
 
               <View style={styles.infoWrap}>
                 <View style={styles.nameBadgeRow}>
@@ -169,8 +172,8 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 14,
     paddingVertical: 14,
   },
@@ -238,8 +241,8 @@ const styles = StyleSheet.create({
   emptyCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.four,
     alignItems: 'center',

@@ -2,7 +2,7 @@ import { FileBadge, FileSignature, Files } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 
 export type TenantDocumentSectionKey =
   | 'aadhaar_card'
@@ -113,10 +113,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   sectionHeading: {
-    fontSize: 13,
-    lineHeight: 18,
-    fontWeight: '600',
-    letterSpacing: 0.25,
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   card: {
@@ -126,7 +123,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 16,
     paddingVertical: 16,
   },
@@ -135,8 +132,8 @@ const styles = StyleSheet.create({
     height: 52,
     borderRadius: 12,
     backgroundColor: Colors.light.background,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,

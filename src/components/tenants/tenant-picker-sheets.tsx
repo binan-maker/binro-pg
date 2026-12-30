@@ -26,7 +26,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import {
   OTHER_CITY_LABEL,
   searchCitiesForState,
@@ -1369,9 +1369,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   sheetTitle: {
-    fontSize: 18,
-    lineHeight: 24,
-    fontWeight: '600',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   sheetSubtitle: {
@@ -1384,7 +1382,7 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1464,7 +1462,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: Colors.light.background,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
   },
   searchInput: {
     flex: 1,
@@ -1691,7 +1689,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -1712,7 +1710,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1750,7 +1748,7 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1812,7 +1810,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     backgroundColor: Colors.light.background,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1888,7 +1886,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
   },
   monthEndRowSelected: {
@@ -1916,7 +1914,7 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
     alignItems: 'center',
     justifyContent: 'center',

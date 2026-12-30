@@ -1,11 +1,9 @@
-import { Image } from 'expo-image';
 import {
   BedDouble,
   CalendarRange,
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  FileSearch,
   Home,
   IndianRupee,
   LogOut,
@@ -19,18 +17,18 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
-import { Colors, Spacing } from '@/constants/theme';
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import { formatInrAmount } from '@/lib/room-form';
 import type { MockTenant } from '@/types/home';
 import type { TenantRentCycleEditStatus } from '@/types/tenants';
 import { formatShortDate } from '@/utils/finance';
 import {
-  computeEstimatedMoveOutDate,
   formatStayDuration,
   getTenantBillingCycleSummary,
   getTenantDisplayPhone,
-  getTenantInitials,
   isTenantOnboardingComplete,
+  resolveTenantMoveOutDate,
 } from '@/utils/tenant-details';
 
 type TenantDetailsProfileTabProps = {
@@ -43,7 +41,6 @@ type TenantDetailsProfileTabProps = {
   onWhatsApp: () => void;
   onEditRentalDetails: () => void;
   onEditRentCycle: () => void;
-  onPreviewAgreement: () => void;
   onShiftRooms: () => void;
   onRefundDeposit: () => void;
   onCheckOut: () => void;
@@ -104,7 +101,6 @@ export function TenantDetailsProfileTab({
   onWhatsApp,
   onEditRentalDetails,
   onEditRentCycle,
-  onPreviewAgreement,
   onShiftRooms,
   onRefundDeposit,
   onCheckOut,
@@ -113,11 +109,10 @@ export function TenantDetailsProfileTab({
   const [expanded, setExpanded] = useState(false);
 
   const displayPhone = getTenantDisplayPhone(tenant);
-  const initials = getTenantInitials(tenant.name);
   const onboardingComplete = isTenantOnboardingComplete(tenant);
 
   const rentalRows = useMemo(() => {
-    const moveOutIso = computeEstimatedMoveOutDate(tenant.joiningDate, tenant.agreementPeriod);
+    const moveOutIso = resolveTenantMoveOutDate(tenant);
     return [
       { label: 'Property', value: propertyName || '—' },
       { label: 'Room Number', value: tenant.roomNumber || '—' },
@@ -179,18 +174,12 @@ export function TenantDetailsProfileTab({
       {/* Tenant Profile Card */}
       <View style={styles.profileCard}>
         <View style={styles.profileTopRow}>
-          {tenant.avatarUri ? (
-            <Image
-              source={{ uri: tenant.avatarUri }}
-              contentFit="cover"
-              style={styles.avatarImage}
-              accessibilityLabel={`${tenant.name} profile photo`}
-            />
-          ) : (
-            <View style={styles.avatarFallback}>
-              <Text style={styles.avatarInitials}>{initials}</Text>
-            </View>
-          )}
+          <TenantAvatar
+            name={tenant.name}
+            avatarUri={tenant.avatarUri}
+            size={60}
+            accessibilityLabel={`${tenant.name} profile photo`}
+          />
 
           <View style={styles.profileInfo}>
             <View style={styles.nameAndEditRow}>
@@ -309,12 +298,6 @@ export function TenantDetailsProfileTab({
         />
 
         <ProfileActionRow
-          icon={<FileSearch size={21} color={Colors.light.text} strokeWidth={1.8} />}
-          title="Preview Agreement"
-          onPress={onPreviewAgreement}
-        />
-
-        <ProfileActionRow
           icon={<BedDouble size={21} color={Colors.light.text} strokeWidth={1.8} />}
           title="Shift Rooms"
           onPress={onShiftRooms}
@@ -383,7 +366,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     overflow: 'hidden',
   },
   profileTopRow: {
@@ -501,7 +484,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
   },
   callIconBadge: {
@@ -523,16 +506,14 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   sectionTitle: {
-    fontSize: 15.5,
-    lineHeight: 21,
-    fontWeight: '600',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   detailsCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 18,
     paddingVertical: 18,
     gap: 16,
@@ -570,7 +551,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
   },
   toggleButtonText: {
@@ -590,7 +571,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 16,
     paddingVertical: 14,
     minHeight: 58,

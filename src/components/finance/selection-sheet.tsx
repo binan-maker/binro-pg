@@ -10,7 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 
 export type SelectionOption = {
   value: string;
@@ -156,9 +156,7 @@ const styles = StyleSheet.create({
   },
   heading: {
     flex: 1,
-    fontSize: 18,
-    lineHeight: 24,
-    fontWeight: '600',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   closeButton: {
@@ -167,7 +165,7 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -237,8 +235,8 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: 14,
     backgroundColor: Colors.light.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     alignItems: 'center',
     justifyContent: 'center',
   },

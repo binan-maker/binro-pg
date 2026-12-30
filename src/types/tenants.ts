@@ -28,6 +28,7 @@ export type TenantStatusListItem = {
   name: string;
   roomNumber: string;
   bedLabel: string;
+  avatarUri?: string;
   status: Extract<TenantStatus, 'ready_to_move_out' | 'moved_out'>;
 };
 
@@ -45,7 +46,7 @@ export type TenantStatusSectionsData = {
 
 export type TenantDetailsTab = 'profile' | 'rentbook' | 'documents';
 
-export type TenantRentbookFilter = 'dues' | 'collections' | 'deposit' | 'refunds';
+export type TenantRentbookFilter = 'dues' | 'collections' | 'deposit';
 
 export type TenantRentCycleEditStatus = {
   locked: boolean;
@@ -70,6 +71,7 @@ export type UpdateTenantProfileInput = {
   securityDeposit?: number;
   rentalType?: MockTenant['rentalType'];
   joiningDate?: string;
+  moveOutDate?: string | null;
   lockInPeriod?: MockTenant['lockInPeriod'];
   noticePeriod?: MockTenant['noticePeriod'];
   agreementPeriod?: MockTenant['agreementPeriod'];
@@ -83,5 +85,45 @@ export type UpdateMockDueInput = {
   dueFrom: string;
   dueTo: string;
   description?: string;
+};
+
+export type DepositDueAllocationInput = {
+  dueId: string;
+  amount: number;
+};
+
+export type AdjustDepositForDuesInput = {
+  tenantId: string;
+  allocations: readonly DepositDueAllocationInput[];
+  reason?: string;
+  recordedBy?: string;
+  date?: string;
+};
+
+export type RecordDepositRefundInput = {
+  tenantId: string;
+  amount: number;
+  refundDate: string;
+  paymentMode: import('@/types/home').DepositPaymentMode;
+  note?: string;
+  recordedBy?: string;
+};
+
+export type RecordDuePaymentInput = {
+  dueId: string;
+  amount: number;
+  paymentDate: string;
+  paymentMode: import('@/types/home').DepositPaymentMode;
+  referenceNumber?: string;
+  note?: string;
+  recordedBy?: string;
+};
+
+export type UpdateCollectionInput = {
+  amount: number;
+  paymentDate: string;
+  paymentMode: import('@/types/home').DepositPaymentMode | 'Online';
+  referenceNumber?: string;
+  note?: string;
 };
 

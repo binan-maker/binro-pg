@@ -3,8 +3,17 @@ export const ALL_PROPERTIES_ID = 'all';
 export type FinanceFilter = 'all' | 'due' | 'collection' | 'expenses';
 export type FinanceSection = 'due' | 'collection' | 'expenses';
 export type FinanceTab = 'due' | 'collection' | 'expenses' | 'refunds';
-export type FinancialRecordType = 'due' | 'collection' | 'expense';
+export type FinancialRecordType =
+  | 'due'
+  | 'collection'
+  | 'expense'
+  | 'deposit_adjustment'
+  | 'deposit_refund';
 export type FinancialPeriod = 'today' | 'this_month' | 'previous_month' | 'earlier';
+
+export const DEPOSIT_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Cheque'] as const;
+export type DepositPaymentMode = (typeof DEPOSIT_PAYMENT_MODE_OPTIONS)[number];
+export type DepositTransactionType = 'received' | 'adjustment' | 'refund';
 
 export const DUE_CATEGORY_OPTIONS = [
   'Water',
@@ -159,6 +168,7 @@ export type AddRoomInput = {
 export type MockTenant = {
   id: string;
   propertyId: string;
+  previousPropertyIds?: readonly string[];
   roomId?: string | null;
   name: string;
   roomNumber: string;
@@ -178,6 +188,7 @@ export type MockTenant = {
   isCustomCity?: boolean;
   area?: string;
   joiningDate?: string;
+  moveOutDate?: string | null;
   lockInPeriod?: TenantDuration;
   noticePeriod?: TenantDuration;
   agreementPeriod?: TenantDuration | null;
@@ -206,11 +217,26 @@ export type MockFinancialRecord = {
   period: FinancialPeriod;
   amount: number;
   amountPaise?: number;
+  originalAmount?: number;
+  originalAmountPaise?: number;
   description: string;
   tenantId?: string;
   category?: DueCategory;
   dueFrom?: string;
   dueTo?: string;
+  recordedAt?: string;
+  createdAt?: string;
+  receiptNumber?: string;
+  paymentMode?: DepositPaymentMode | 'Online';
+  recordedBy?: string;
+  referenceNumber?: string;
+  relatedDueId?: string;
+  relatedDueLabel?: string;
+  relatedDueCategory?: DueCategory;
+  relatedCollectionId?: string;
+  remainingDueAfter?: number;
+  remainingDueAfterPaise?: number;
+  paymentStatus?: 'due' | 'partial' | 'paid';
 };
 
 export type AddMockDueInput = {

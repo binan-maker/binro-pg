@@ -69,8 +69,8 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 20,
     padding: Spacing.four,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
   },
   headerRow: {
     flexDirection: 'row',

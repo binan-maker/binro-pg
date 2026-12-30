@@ -26,7 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 
 export type QuickActionId =
   | 'add-tenant'
@@ -58,17 +58,13 @@ const QUICK_ACTIONS: readonly QuickActionItem[] = [
   { id: 'property-details', label: 'Property Details', icon: Building2, tone: 'primary' },
 ];
 
-const ROW_COUNT = 3;
-const GRID_COLUMNS = Math.ceil(QUICK_ACTIONS.length / ROW_COUNT);
-
-const QUICK_ACTION_ROWS: readonly (readonly QuickActionItem[])[] = Array.from(
-  { length: ROW_COUNT },
-  (_, rowIndex) =>
-    QUICK_ACTIONS.slice(
-      rowIndex * GRID_COLUMNS,
-      (rowIndex + 1) * GRID_COLUMNS
-    )
-);
+function formatActionLabelLines(label: string): string {
+  const parts = label.trim().split(/\s+/);
+  if (parts.length === 2) {
+    return `${parts[0]}\n${parts[1]}`;
+  }
+  return label;
+}
 
 type QuickActionsProps = {
   onPressAction: (actionId: QuickActionId, label: string) => void;
@@ -83,14 +79,13 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
   const sheetTileWidth = sheetColumns === 3 ? '31.5%' : '23.2%';
   const sheetMaxHeight = Math.max(400, Math.round(height * 0.72));
 
-  const gridWidth = Math.min(width, MaxContentWidth) - Spacing.three * 2;
-  const colGap = width < 360 ? 10 : 12;
-  const cellWidth = (gridWidth - colGap * (GRID_COLUMNS - 1)) / GRID_COLUMNS;
-  const iconBoxSize = Math.min(62, Math.max(54, Math.floor(cellWidth * 0.6)));
-  const iconBoxRadius = Math.round(iconBoxSize * 0.27);
-  const iconSize = iconBoxSize < 58 ? 24 : 26;
-  const labelFontSize = width < 360 ? 12 : 12.5;
-  const labelLineHeight = width < 360 ? 15.5 : 16.5;
+  const isCompact = width < 360;
+  const itemWidth = isCompact ? 76 : 80;
+  const iconBoxSize = isCompact ? 46 : 50;
+  const iconBoxRadius = isCompact ? 13 : 14;
+  const iconSize = isCompact ? 20 : 21;
+  const labelFontSize = isCompact ? 11.5 : 12;
+  const labelLineHeight = isCompact ? 14.5 : 15.5;
 
   return (
     <View style={styles.section}>
@@ -107,55 +102,53 @@ export function QuickActions({ onPressAction }: QuickActionsProps) {
         </Pressable>
       </View>
 
-      <View style={styles.grid}>
-        {QUICK_ACTION_ROWS.map((row, rowIndex) => {
-          const emptySlots = GRID_COLUMNS - row.length;
-          return (
-            <View key={`row-${rowIndex}`} style={[styles.gridRow, { gap: colGap }]}>
-              {row.map((action) => {
-                const IconComponent = action.icon;
-                const colors = getActionTone(action.tone);
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.scrollView}
+        contentContainerStyle={[
+          styles.scrollContent,
+          isCompact ? styles.scrollContentCompact : styles.scrollContentRegular,
+        ]}>
+        {QUICK_ACTIONS.map((action) => {
+          const IconComponent = action.icon;
+          const colors = getActionTone(action.tone);
+          const displayLabel = formatActionLabelLines(action.label);
 
-                return (
-                  <Pressable
-                    key={action.id}
-                    onPress={() => onPressAction(action.id, action.label)}
-                    accessibilityRole="button"
-                    accessibilityLabel={action.label}
-                    style={({ pressed }) => [styles.gridItem, pressed && styles.tilePressed]}>
-                    <View
-                      style={[
-                        styles.iconBox,
-                        {
-                          width: iconBoxSize,
-                          height: iconBoxSize,
-                          borderRadius: iconBoxRadius,
-                        },
-                      ]}>
-                      <IconComponent size={iconSize} color={colors.accent} strokeWidth={1.75} />
-                    </View>
-                    <Text
-                      style={[
-                        styles.label,
-                        { fontSize: labelFontSize, lineHeight: labelLineHeight },
-                      ]}
-                      numberOfLines={2}
-                      adjustsFontSizeToFit
-                      minimumFontScale={0.85}>
-                      {action.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-              {emptySlots > 0
-                ? Array.from({ length: emptySlots }).map((_, spacerIndex) => (
-                    <View key={`spacer-${rowIndex}-${spacerIndex}`} style={styles.gridSpacer} />
-                  ))
-                : null}
-            </View>
+          return (
+            <Pressable
+              key={action.id}
+              onPress={() => onPressAction(action.id, action.label)}
+              accessibilityRole="button"
+              accessibilityLabel={action.label}
+              style={({ pressed }) => [
+                styles.scrollItem,
+                { width: itemWidth },
+                pressed && styles.tilePressed,
+              ]}>
+              <View
+                style={[
+                  styles.iconBox,
+                  {
+                    width: iconBoxSize,
+                    height: iconBoxSize,
+                    borderRadius: iconBoxRadius,
+                  },
+                ]}>
+                <IconComponent size={iconSize} color={colors.accent} strokeWidth={1.75} />
+              </View>
+              <Text
+                style={[
+                  styles.label,
+                  { fontSize: labelFontSize, lineHeight: labelLineHeight },
+                ]}
+                numberOfLines={2}>
+                {displayLabel}
+              </Text>
+            </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
 
       <SheetOverlayModal
         visible={sheetVisible}
@@ -237,9 +230,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
   },
   heading: {
-    fontSize: 18,
-    lineHeight: 23,
-    fontWeight: '700',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   viewMoreButton: {
@@ -256,53 +247,51 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: Colors.light.text,
   },
-  grid: {
-    paddingHorizontal: Spacing.three,
-    gap: 9,
+  scrollView: {
+    flexGrow: 0,
   },
-  gridRow: {
-    flexDirection: 'row',
+  scrollContent: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 2,
     alignItems: 'flex-start',
   },
-  gridItem: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    paddingVertical: 4,
-    paddingHorizontal: 2,
+  scrollContentCompact: {
     gap: 6,
   },
-  gridSpacer: {
-    flex: 1,
-    minWidth: 0,
+  scrollContentRegular: {
+    gap: 8,
+  },
+  scrollItem: {
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 0,
   },
   iconBox: {
-    width: 60,
-    height: 60,
-    borderRadius: 16,
+    width: 50,
+    height: 50,
+    borderRadius: 14,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     alignItems: 'center',
     justifyContent: 'center',
     ...Platform.select({
       ios: {
-        shadowColor: Colors.light.shadow,
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 6,
+        shadowOpacity: 0,
+        shadowRadius: 0,
       },
       android: {
-        elevation: 1.5,
+        elevation: 0,
       },
       web: {
-        boxShadow: '0 2px 6px rgba(15, 23, 42, 0.05)',
+        boxShadow: 'none',
       },
     }),
   },
   label: {
-    fontSize: 12.5,
-    lineHeight: 16.5,
+    width: '100%',
+    fontSize: 12,
+    lineHeight: 15.5,
     fontWeight: '500',
     color: Colors.light.text,
     textAlign: 'center',
@@ -333,9 +322,7 @@ const styles = StyleSheet.create({
     borderBottomColor: Colors.light.border,
   },
   sheetTitle: {
-    fontSize: 18.5,
-    lineHeight: 24,
-    fontWeight: '600',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   closeButton: {
@@ -364,7 +351,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     backgroundColor: Colors.light.surface,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     alignItems: 'center',
     justifyContent: 'center',
   },

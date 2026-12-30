@@ -1,4 +1,3 @@
-import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ArrowLeft, Camera, ChevronDown, User } from 'lucide-react-native';
@@ -18,6 +17,7 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
 import {
   TenantOptionSheet,
   TenantStateSheet,
@@ -42,10 +42,10 @@ import {
   TENANT_GENDER_OPTIONS,
   sanitizeDigits,
 } from '@/lib/tenant-form';
+import { deleteTenantAvatar, saveTenantAvatar } from '@/lib/tenant-image-storage';
 import type { TenantGender } from '@/types/home';
 import {
   extractIndianPhoneInputDigits,
-  getTenantInitials,
   validateEditTenantProfileInput,
   type EditTenantProfileField,
   type EditTenantProfileFormErrors,
@@ -201,7 +201,7 @@ export default function EditTenantProfileScreen() {
     [clearFieldError]
   );
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     if (!tenant || savingRef.current) return;
     Keyboard.dismiss();
 
@@ -237,9 +237,24 @@ export default function EditTenantProfileScreen() {
     setIsSaving(true);
     setErrors({});
 
+    let newlySavedAvatarPath: string | undefined;
     try {
-      const result = updateTenant(tenant.id, validation.patch);
+      let persistedAvatarUri = validation.patch.avatarUri;
+      if (persistedAvatarUri && persistedAvatarUri !== tenant.avatarUri) {
+        persistedAvatarUri = await saveTenantAvatar(tenant.id, persistedAvatarUri);
+        if (persistedAvatarUri !== tenant.avatarUri) {
+          newlySavedAvatarPath = persistedAvatarUri;
+        }
+      }
+
+      const result = updateTenant(tenant.id, {
+        ...validation.patch,
+        avatarUri: persistedAvatarUri,
+      });
       if (!result.ok) {
+        if (newlySavedAvatarPath) {
+          deleteTenantAvatar(newlySavedAvatarPath);
+        }
         setNotice({
           title: 'Could Not Save Profile',
           message: result.message || 'Unable to update tenant profile. Please try again.',
@@ -251,6 +266,9 @@ export default function EditTenantProfileScreen() {
 
       router.back();
     } catch {
+      if (newlySavedAvatarPath) {
+        deleteTenantAvatar(newlySavedAvatarPath);
+      }
       setNotice({
         title: 'Could Not Save Profile',
         message: 'An unexpected error occurred while saving your changes. Please try again.',
@@ -309,7 +327,6 @@ export default function EditTenantProfileScreen() {
     );
   }
 
-  const displayInitials = getTenantInitials(fullName.trim() || tenant.name);
   const displayedState = stateName || (stateCode ? getIndianStateByCode(stateCode)?.name : '') || '';
   const bottomBarPadding = Math.max(insets.bottom, 12);
 
@@ -350,18 +367,12 @@ export default function EditTenantProfileScreen() {
                   (pressed || isPickingPhoto) && styles.avatarPressed,
                 ]}>
                 <View style={styles.avatarRing}>
-                  {avatarUri ? (
-                    <Image
-                      source={{ uri: avatarUri }}
-                      contentFit="cover"
-                      style={styles.avatarImage}
-                      accessibilityLabel={`${fullName || tenant.name} profile photo`}
-                    />
-                  ) : (
-                    <View style={styles.avatarFallback}>
-                      <Text style={styles.avatarInitials}>{displayInitials}</Text>
-                    </View>
-                  )}
+                  <TenantAvatar
+                    name={fullName.trim() || tenant.name}
+                    avatarUri={avatarUri}
+                    size={97}
+                    accessibilityLabel={`${fullName || tenant.name} profile photo`}
+                  />
                 </View>
 
                 <View style={styles.cameraBadge}>

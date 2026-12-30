@@ -121,20 +121,18 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.light.primaryBorder,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 14,
     ...Platform.select({
       ios: {
-        shadowColor: Colors.light.shadow,
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.05,
-        shadowRadius: 8,
+        shadowOpacity: 0,
+        shadowRadius: 0,
       },
       android: {
-        elevation: 1,
+        elevation: 0,
       },
       web: {
-        boxShadow: '0 2px 8px rgba(15, 23, 42, 0.05)',
+        boxShadow: 'none',
       },
     }),
   },
@@ -155,8 +153,8 @@ const styles = StyleSheet.create({
   resultsCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     overflow: 'hidden',
   },
   resultsHeader: {

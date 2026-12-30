@@ -35,7 +35,8 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
+import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_ROOMS, MOCK_TENANTS } from '@/data/mock-home-data';
 import { formatInrAmount, formatTenantBlockingDeleteMessage } from '@/lib/room-form';
@@ -500,7 +501,6 @@ export default function RoomDetailsScreen() {
                 {snapshot.assignedTenants.length > 0 ? (
                   <View style={styles.tenantsList}>
                     {snapshot.assignedTenants.map((tenant) => {
-                      const initial = tenant.name.trim().charAt(0).toUpperCase() || 'T';
                       const badgeBg = tenant.isUnderNotice
                         ? Colors.light.dueMuted
                         : Colors.light.successMuted;
@@ -511,17 +511,11 @@ export default function RoomDetailsScreen() {
                       return (
                         <View key={tenant.id} style={styles.tenantCard}>
                           <View style={styles.tenantTopRow}>
-                            {tenant.avatarUri ? (
-                              <Image
-                                source={{ uri: tenant.avatarUri }}
-                                contentFit="cover"
-                                style={styles.tenantAvatar}
-                              />
-                            ) : (
-                              <View style={styles.tenantAvatarFallback}>
-                                <Text style={styles.tenantAvatarInitial}>{initial}</Text>
-                              </View>
-                            )}
+                            <TenantAvatar
+                              name={tenant.name}
+                              avatarUri={tenant.avatarUri}
+                              size={42}
+                            />
 
                             <View style={styles.tenantInfo}>
                               <View style={styles.tenantNameRow}>
@@ -748,8 +742,8 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 19,
     backgroundColor: Colors.light.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -930,9 +924,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   sectionTitle: {
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '600',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   chipsWrap: {
@@ -946,7 +938,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: Colors.light.background,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
   },
   amenityChipText: {
     fontSize: 13.5,
@@ -979,7 +971,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     padding: 14,
     gap: 12,
   },
@@ -1071,7 +1063,7 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1083,8 +1075,8 @@ const styles = StyleSheet.create({
   emptyTenantsCard: {
     backgroundColor: Colors.light.background,
     borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingVertical: Spacing.four,
     paddingHorizontal: Spacing.three,
     alignItems: 'center',
@@ -1224,7 +1216,7 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
     alignItems: 'center',
     justifyContent: 'center',

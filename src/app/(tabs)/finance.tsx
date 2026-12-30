@@ -573,8 +573,8 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 16,
     backgroundColor: Colors.light.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
   },
   actionIconWrap: {
     width: 38,
@@ -592,8 +592,8 @@ const styles = StyleSheet.create({
   emptyCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.five,
     alignItems: 'center',
@@ -638,8 +638,8 @@ const styles = StyleSheet.create({
   refundsCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.five,
     alignItems: 'center',

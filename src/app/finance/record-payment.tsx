@@ -1,5 +1,5 @@
 import { useRouter } from 'expo-router';
-import { Info, User, Users } from 'lucide-react-native';
+import { Info, Users } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
   Pressable,
@@ -12,7 +12,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FinanceFormScreenHeader } from '@/components/finance/finance-form-screen-header';
 import { FinanceSearchBar } from '@/components/finance/finance-search-bar';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
+import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { filterByProperty } from '@/utils/finance';
 
@@ -94,17 +95,11 @@ export default function RecordPaymentScreen() {
                         selected && styles.tenantCardSelected,
                         pressed && styles.pressed,
                       ]}>
-                      <View
-                        style={[
-                          styles.avatar,
-                          selected && styles.avatarSelected,
-                        ]}>
-                        <User
-                          size={20}
-                          color={selected ? Colors.light.surface : Colors.light.primary}
-                          strokeWidth={2}
-                        />
-                      </View>
+                      <TenantAvatar
+                        name={tenant.name}
+                        avatarUri={tenant.avatarUri}
+                        size={44}
+                      />
                       <View style={styles.tenantInfo}>
                         <Text
                           style={[styles.tenantName, selected && styles.tenantNameSelected]}
@@ -201,9 +196,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two + 2,
   },
   sectionTitle: {
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '600',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   listStack: {
@@ -215,8 +208,8 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: 14,
     paddingVertical: 13,
   },
@@ -279,8 +272,8 @@ const styles = StyleSheet.create({
   emptyCard: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     padding: Spacing.four,
     alignItems: 'center',
     gap: Spacing.two,
@@ -308,8 +301,8 @@ const styles = StyleSheet.create({
   paymentPanel: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     padding: Spacing.three + 2,
     gap: Spacing.three,
   },
@@ -344,8 +337,8 @@ const styles = StyleSheet.create({
   specNotice: {
     backgroundColor: Colors.light.background,
     borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     padding: Spacing.three,
     gap: 4,
   },

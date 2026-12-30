@@ -1,5 +1,13 @@
-import { AlertTriangle, BedSingle, FileText, IndianRupee, X } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  BedSingle,
+  Building2,
+  Check,
+  ChevronDown,
+  X,
+} from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -15,31 +23,32 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { DateInputField } from '@/components/finance/date-input-field';
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
-import { formatInrAmount } from '@/lib/room-form';
+import { Colors, Spacing, Typography } from '@/constants/theme';
 import {
   AGREEMENT_PERIOD_PRESETS,
   LOCK_IN_PERIOD_PRESETS,
   NOTICE_PERIOD_PRESETS,
   TENANT_RENTAL_TYPE_OPTIONS,
+  getAvailableRoomsForProperty,
 } from '@/lib/tenant-form';
 import {
   DUE_CATEGORY_OPTIONS,
   type DueCategory,
   type MockFinancialRecord,
+  type MockProperty,
   type MockRoom,
   type MockTenant,
   type TenantDuration,
   type TenantRentalType,
 } from '@/types/home';
-import type { UpdateMockDueInput, UpdateTenantProfileInput } from '@/types/tenants';
-import { formatShortDate, isValidDateString } from '@/utils/finance';
-import {
-  computeEstimatedMoveOutDate,
-  getTenantBillingCycleSummary,
-  getTenantDisplayPhone,
-} from '@/utils/tenant-details';
+import type {
+  MovedOutTenantRecord,
+  UpdateMockDueInput,
+  UpdateTenantProfileInput,
+} from '@/types/tenants';
+import { isValidDateString } from '@/utils/finance';
 
 /* -------------------------------------------------------------------------- */
 /*                          Reusable Confirm Modal                            */
@@ -336,243 +345,397 @@ export function EditRentalDetailsSheet({
 /*                              Shift Room Sheet                              */
 /* -------------------------------------------------------------------------- */
 
+const SHIFT_SHEET_BG = '#EBF2FF';
+const SHIFT_DISABLED_BTN = '#B8BAC0';
+
 export function ShiftTenantRoomSheet({
   visible,
   tenant,
+  properties,
   rooms,
+  tenants,
+  movedOutTenants,
+  excludedTenantIds,
   propertyNames,
   onClose,
-  onSelectRoom,
+  onShiftRoom,
 }: {
   visible: boolean;
   tenant: MockTenant;
+  properties: readonly MockProperty[];
   rooms: readonly MockRoom[];
+  tenants: readonly MockTenant[];
+  movedOutTenants?: readonly MovedOutTenantRecord[];
+  excludedTenantIds?: ReadonlySet<string>;
   propertyNames: ReadonlyMap<string, string>;
   onClose: () => void;
-  onSelectRoom: (targetRoomId: string) => void;
+  onShiftRoom: (targetRoomId: string) => { ok: boolean; message?: string };
 }) {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const [selectedPropertyId, setSelectedPropertyId] = useState('');
+  const [selectedRoomId, setSelectedRoomId] = useState('');
+  const [propertyPickerOpen, setPropertyPickerOpen] = useState(false);
+  const [roomPickerOpen, setRoomPickerOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
-  const availableRooms = useMemo(
-    () =>
-      rooms.filter(
-        (room) =>
-          room.id !== tenant.roomId &&
-          room.occupiedBeds < room.totalBeds
-      ),
-    [rooms, tenant.roomId]
+  useEffect(() => {
+    if (!visible) {
+      setPropertyPickerOpen(false);
+      setRoomPickerOpen(false);
+      submittingRef.current = false;
+      return;
+    }
+    const defaultPropId = properties.some((prop) => prop.id === tenant.propertyId)
+      ? tenant.propertyId
+      : (properties[0]?.id ?? '');
+    setSelectedPropertyId(defaultPropId);
+    setSelectedRoomId('');
+    setPropertyPickerOpen(false);
+    setRoomPickerOpen(false);
+    setError(null);
+    submittingRef.current = false;
+  }, [visible, properties, tenant.propertyId]);
+
+  const currentPropertyName = propertyNames.get(tenant.propertyId) ?? 'Property';
+
+  const selectedProperty = useMemo(
+    () => properties.find((prop) => prop.id === selectedPropertyId) ?? null,
+    [properties, selectedPropertyId]
   );
+
+  const availableRooms = useMemo(() => {
+    if (!selectedPropertyId) return [];
+    return getAvailableRoomsForProperty({
+      propertyId: selectedPropertyId,
+      rooms,
+      tenants,
+      movedOutTenants,
+      excludedTenantIds,
+    }).filter(
+      (item) => !(item.room.propertyId === tenant.propertyId && item.room.id === tenant.roomId)
+    );
+  }, [
+    selectedPropertyId,
+    rooms,
+    tenants,
+    movedOutTenants,
+    excludedTenantIds,
+    tenant.propertyId,
+    tenant.roomId,
+  ]);
+
+  const selectedRoomOption = useMemo(
+    () => availableRooms.find((item) => item.room.id === selectedRoomId) ?? null,
+    [availableRooms, selectedRoomId]
+  );
+
+  const canShift = Boolean(selectedProperty && selectedRoomOption);
+
+  const handleSelectProperty = (propertyId: string) => {
+    if (propertyId !== selectedPropertyId) {
+      setSelectedPropertyId(propertyId);
+      setSelectedRoomId('');
+    }
+    setError(null);
+    setPropertyPickerOpen(false);
+  };
+
+  const handleSelectRoom = (roomId: string) => {
+    setSelectedRoomId(roomId);
+    setError(null);
+    setRoomPickerOpen(false);
+  };
+
+  const handleSubmit = () => {
+    if (!canShift || !selectedRoomOption || submittingRef.current) return;
+    submittingRef.current = true;
+    setError(null);
+    const result = onShiftRoom(selectedRoomOption.room.id);
+    if (!result.ok) {
+      submittingRef.current = false;
+      setError(result.message ?? 'Could not shift tenant to the selected room.');
+      return;
+    }
+    submittingRef.current = false;
+    onClose();
+  };
 
   return (
     <SheetOverlayModal
       visible={visible}
       onRequestClose={onClose}
-      backdropAccessibilityLabel="Close shift rooms"
+      backdropAccessibilityLabel="Close shift room"
       sheetStyle={[
-        styles.sheet,
+        styles.shiftSheet,
         {
-          maxHeight: Math.round(height * 0.72),
-          paddingBottom: Math.max(insets.bottom, Spacing.three),
+          maxHeight: Math.round(height * 0.88),
+          paddingBottom: Math.max(insets.bottom, Spacing.three) + 8,
         },
       ]}>
-      <View style={styles.handle} />
-      <View style={styles.sheetHeader}>
+      <View style={styles.shiftHandle} />
+
+      <View style={styles.shiftHeader}>
         <View style={styles.headerText}>
-          <Text style={styles.sheetTitle}>Shift Rooms</Text>
-          <Text style={styles.sheetSubtitle}>
-            Currently in Room {tenant.roomNumber} · {tenant.bedLabel}
+          <Text style={styles.shiftTitle}>Shift Room</Text>
+          <Text style={styles.shiftSubtitle}>
+            Move this tenant to a room with a free bed.
           </Text>
         </View>
         <Pressable
           onPress={onClose}
           hitSlop={10}
-          style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}>
+          accessibilityRole="button"
+          accessibilityLabel="Close Shift Room"
+          style={({ pressed }) => [styles.shiftCloseBtn, pressed && styles.pressed]}>
           <X size={16} color={Colors.light.text} strokeWidth={2.2} />
         </Pressable>
       </View>
 
-      {availableRooms.length > 0 ? (
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
-          {availableRooms.map((room) => {
-            const freeBeds = Math.max(0, room.totalBeds - room.occupiedBeds);
-            const propName = propertyNames.get(room.propertyId) ?? 'Property';
-            return (
-              <Pressable
-                key={room.id}
-                onPress={() => {
-                  onSelectRoom(room.id);
-                  onClose();
-                }}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.roomRow, pressed && styles.pressed]}>
-                <View style={styles.roomIconWrap}>
-                  <BedSingle size={19} color={Colors.light.primary} strokeWidth={2} />
-                </View>
-                <View style={styles.flexOne}>
-                  <Text style={styles.roomRowTitle}>Room {room.roomNumber}</Text>
-                  <Text style={styles.roomRowMeta}>
-                    {propName} · {room.floor} · {freeBeds} {freeBeds === 1 ? 'bed' : 'beds'} free
-                  </Text>
-                </View>
-                <Text style={styles.shiftLinkText}>Shift</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      ) : (
-        <View style={styles.emptyBlock}>
-          <BedSingle size={26} color={Colors.light.textMuted} strokeWidth={1.7} />
-          <Text style={styles.emptyTitle}>No vacant rooms available</Text>
-          <Text style={styles.emptyMessage}>
-            Add a room or free up a bed before shifting {tenant.name}.
-          </Text>
-        </View>
-      )}
-    </SheetOverlayModal>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/*                          Preview Agreement Sheet                           */
-/* -------------------------------------------------------------------------- */
-
-export function PreviewAgreementSheet({
-  visible,
-  tenant,
-  propertyName,
-  onClose,
-}: {
-  visible: boolean;
-  tenant: MockTenant;
-  propertyName: string;
-  onClose: () => void;
-}) {
-  const { height } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const moveOutIso = computeEstimatedMoveOutDate(tenant.joiningDate, tenant.agreementPeriod);
-  const phone = getTenantDisplayPhone(tenant);
-
-  const rows = [
-    { label: 'Tenant Name', value: tenant.name },
-    { label: 'Phone', value: phone ?? 'Not provided' },
-    { label: 'Property', value: propertyName },
-    { label: 'Room & Bed', value: `Room ${tenant.roomNumber} · ${tenant.bedLabel}` },
-    { label: 'Move-in Date', value: tenant.joiningDate ? formatShortDate(tenant.joiningDate) : 'Not set' },
-    { label: 'Agreement Period', value: tenant.agreementPeriod?.label ?? 'Not set' },
-    { label: 'Estimated Move-out', value: moveOutIso ? formatShortDate(moveOutIso) : 'Not set' },
-    { label: 'Lock-in Period', value: tenant.lockInPeriod?.label ?? 'Not set' },
-    { label: 'Notice Period', value: tenant.noticePeriod?.label ?? 'Not set' },
-    {
-      label: 'Monthly Rent',
-      value: tenant.rentAmount !== undefined ? formatInrAmount(tenant.rentAmount) : 'Not set',
-    },
-    {
-      label: 'Security Deposit',
-      value:
-        tenant.securityDeposit !== undefined ? formatInrAmount(tenant.securityDeposit) : 'Not set',
-    },
-    { label: 'Billing Cycle', value: getTenantBillingCycleSummary(tenant) },
-  ];
-
-  return (
-    <SheetOverlayModal
-      visible={visible}
-      onRequestClose={onClose}
-      backdropAccessibilityLabel="Close agreement preview"
-      sheetStyle={[
-        styles.sheet,
-        {
-          maxHeight: Math.round(height * 0.84),
-          paddingBottom: Math.max(insets.bottom, Spacing.three),
-        },
-      ]}>
-      <View style={styles.handle} />
-      <View style={styles.sheetHeader}>
-        <View style={styles.headerText}>
-          <Text style={styles.sheetTitle}>Agreement Summary</Text>
-          <Text style={styles.sheetSubtitle}>Generated from recorded tenant details</Text>
-        </View>
-        <Pressable
-          onPress={onClose}
-          hitSlop={10}
-          style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}>
-          <X size={16} color={Colors.light.text} strokeWidth={2.2} />
-        </Pressable>
-      </View>
-
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.formScroll}>
-        <View style={styles.summaryBox}>
-          <View style={styles.summaryBanner}>
-            <FileText size={18} color={Colors.light.primary} strokeWidth={2} />
-            <Text style={styles.summaryBannerText}>Rental Agreement Preview</Text>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.shiftContent}>
+        {/* Tenant Info Card */}
+        <View style={styles.shiftTenantCard}>
+          <TenantAvatar
+            name={tenant.name}
+            avatarUri={tenant.avatarUri}
+            size={48}
+            accessibilityLabel={`${tenant.name} photo`}
+          />
+          <View style={styles.shiftTenantInfo}>
+            <Text style={styles.shiftTenantName} numberOfLines={1}>
+              {tenant.name}
+            </Text>
+            <Text style={styles.shiftTenantMeta} numberOfLines={1}>
+              Now in Room {tenant.roomNumber} · {currentPropertyName}
+            </Text>
           </View>
-          {rows.map((row) => (
-            <View key={row.label} style={styles.summaryRow}>
-              <Text style={styles.summaryRowLabel}>{row.label}</Text>
-              <Text style={styles.summaryRowValue}>{row.value}</Text>
-            </View>
-          ))}
         </View>
-        <Text style={styles.infraHint}>
-          Exporting signed PDF agreements requires backend PDF generation and Supabase Storage configuration.
-        </Text>
-        <Pressable
-          onPress={onClose}
-          style={({ pressed }) => [styles.submitBtn, pressed && styles.pressed]}>
-          <Text style={styles.primaryBtnText}>Close Preview</Text>
-        </Pressable>
-      </ScrollView>
-    </SheetOverlayModal>
-  );
-}
 
-/* -------------------------------------------------------------------------- */
-/*                           Refund Deposit Modal                             */
-/* -------------------------------------------------------------------------- */
-
-export function RefundDepositModal({
-  visible,
-  tenantName,
-  securityDepositTotal,
-  securityDepositPaid,
-  onClose,
-}: {
-  visible: boolean;
-  tenantName: string;
-  securityDepositTotal: number;
-  securityDepositPaid: number;
-  onClose: () => void;
-}) {
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}>
-      <View style={styles.centerBackdrop}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={styles.dialogCard} accessibilityViewIsModal>
-          <View style={[styles.dialogIconWrap, styles.dialogIconPrimary]}>
-            <IndianRupee size={22} color={Colors.light.primary} strokeWidth={2} />
+        {/* Direction Indicator */}
+        <View style={styles.shiftArrowWrap}>
+          <View style={styles.shiftArrowCircle}>
+            <ArrowDown size={19} color={Colors.light.primary} strokeWidth={2.2} />
           </View>
-          <Text style={styles.dialogTitle}>Refund Deposit</Text>
-          <Text style={styles.dialogMessage}>
-            {tenantName} — Recorded security deposit: {formatInrAmount(securityDepositPaid)} collected of{' '}
-            {formatInrAmount(securityDepositTotal)}.
-          </Text>
-          <Text style={styles.dialogInfoBox}>
-            Persistent refund payouts require adding a refund ledger record type and backend database table before recording refunds.
-          </Text>
+        </View>
+
+        {/* New Property Dropdown */}
+        <View style={styles.shiftField}>
+          <Text style={styles.shiftLabel}>New Property</Text>
           <Pressable
-            onPress={onClose}
-            style={({ pressed }) => [styles.singleBtn, pressed && styles.pressed]}>
-            <Text style={styles.primaryBtnText}>Got it</Text>
+            onPress={() => {
+              if (properties.length === 0) return;
+              setPropertyPickerOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Select new property"
+            accessibilityState={{ disabled: properties.length === 0 }}
+            style={({ pressed }) => [
+              styles.shiftDropdown,
+              properties.length === 0 && styles.shiftDropdownDisabled,
+              pressed && properties.length > 0 && styles.pressed,
+            ]}>
+            <Text
+              style={[
+                styles.shiftDropdownText,
+                !selectedProperty && styles.shiftDropdownPlaceholder,
+              ]}
+              numberOfLines={1}>
+              {selectedProperty ? selectedProperty.name : 'No properties available'}
+            </Text>
+            <ChevronDown size={19} color={Colors.light.textSecondary} strokeWidth={2} />
           </Pressable>
         </View>
-      </View>
-    </Modal>
+
+        {/* New Room Dropdown */}
+        <View style={styles.shiftField}>
+          <Text style={styles.shiftLabel}>New Room</Text>
+          <Pressable
+            onPress={() => {
+              if (!selectedPropertyId) return;
+              setRoomPickerOpen(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Select new room"
+            accessibilityState={{ disabled: !selectedPropertyId }}
+            style={({ pressed }) => [
+              styles.shiftDropdown,
+              !selectedPropertyId && styles.shiftDropdownDisabled,
+              pressed && selectedPropertyId && styles.pressed,
+            ]}>
+            <Text
+              style={[
+                styles.shiftDropdownText,
+                !selectedRoomOption && styles.shiftDropdownPlaceholder,
+              ]}
+              numberOfLines={1}>
+              {selectedRoomOption
+                ? `Room ${selectedRoomOption.room.roomNumber} · ${selectedRoomOption.freeBeds} ${selectedRoomOption.freeBeds === 1 ? 'bed' : 'beds'} free`
+                : 'Select room'}
+            </Text>
+            <ChevronDown size={19} color={Colors.light.textSecondary} strokeWidth={2} />
+          </Pressable>
+
+          {selectedPropertyId && availableRooms.length === 0 ? (
+            <Text style={styles.shiftHelperMuted}>
+              No rooms with a free bed are available in {selectedProperty?.name ?? 'this property'}.
+            </Text>
+          ) : null}
+        </View>
+
+        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+
+        <Pressable
+          onPress={handleSubmit}
+          disabled={!canShift}
+          accessibilityRole="button"
+          accessibilityLabel="Shift Tenant"
+          accessibilityState={{ disabled: !canShift }}
+          style={({ pressed }) => [
+            styles.shiftSubmitBtn,
+            !canShift && styles.shiftSubmitBtnDisabled,
+            pressed && canShift && styles.pressed,
+          ]}>
+          <Text
+            style={[
+              styles.shiftSubmitText,
+              !canShift && styles.shiftSubmitTextDisabled,
+            ]}>
+            Shift Tenant
+          </Text>
+        </Pressable>
+      </ScrollView>
+
+      {/* Nested Property Picker (owner properties only — no Add Property) */}
+      <SheetOverlayModal
+        visible={propertyPickerOpen}
+        onRequestClose={() => setPropertyPickerOpen(false)}
+        backdropAccessibilityLabel="Close property selector"
+        sheetStyle={[
+          styles.sheet,
+          {
+            maxHeight: Math.round(height * 0.62),
+            paddingBottom: Math.max(insets.bottom, Spacing.three),
+          },
+        ]}>
+        <View style={styles.handle} />
+        <View style={styles.sheetHeader}>
+          <Text style={styles.sheetTitle}>Select New Property</Text>
+          <Pressable
+            onPress={() => setPropertyPickerOpen(false)}
+            hitSlop={10}
+            style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}>
+            <X size={16} color={Colors.light.text} strokeWidth={2.2} />
+          </Pressable>
+        </View>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
+          {properties.length > 0 ? (
+            properties.map((property) => {
+              const isSelected = property.id === selectedPropertyId;
+              return (
+                <Pressable
+                  key={property.id}
+                  onPress={() => handleSelectProperty(property.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  style={({ pressed }) => [
+                    styles.pickerRow,
+                    isSelected && styles.pickerRowSelected,
+                    pressed && styles.pressed,
+                  ]}>
+                  <View style={styles.roomIconWrap}>
+                    <Building2 size={18} color={Colors.light.primary} strokeWidth={2} />
+                  </View>
+                  <Text style={styles.pickerRowTitle} numberOfLines={1}>
+                    {property.name}
+                  </Text>
+                  {isSelected ? (
+                    <Check size={18} color={Colors.light.primary} strokeWidth={2.4} />
+                  ) : null}
+                </Pressable>
+              );
+            })
+          ) : (
+            <View style={styles.emptyBlock}>
+              <Building2 size={26} color={Colors.light.textMuted} strokeWidth={1.7} />
+              <Text style={styles.emptyTitle}>No properties found</Text>
+            </View>
+          )}
+        </ScrollView>
+      </SheetOverlayModal>
+
+      {/* Nested Room Picker (only genuinely free beds, excluding current room) */}
+      <SheetOverlayModal
+        visible={roomPickerOpen}
+        onRequestClose={() => setRoomPickerOpen(false)}
+        backdropAccessibilityLabel="Close room selector"
+        sheetStyle={[
+          styles.sheet,
+          {
+            maxHeight: Math.round(height * 0.65),
+            paddingBottom: Math.max(insets.bottom, Spacing.three),
+          },
+        ]}>
+        <View style={styles.handle} />
+        <View style={styles.sheetHeader}>
+          <View style={styles.headerText}>
+            <Text style={styles.sheetTitle}>Select New Room</Text>
+            {selectedProperty ? (
+              <Text style={styles.sheetSubtitle}>{selectedProperty.name}</Text>
+            ) : null}
+          </View>
+          <Pressable
+            onPress={() => setRoomPickerOpen(false)}
+            hitSlop={10}
+            style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}>
+            <X size={16} color={Colors.light.text} strokeWidth={2.2} />
+          </Pressable>
+        </View>
+        {availableRooms.length > 0 ? (
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
+            {availableRooms.map((item) => {
+              const isSelected = item.room.id === selectedRoomId;
+              return (
+                <Pressable
+                  key={item.room.id}
+                  onPress={() => handleSelectRoom(item.room.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
+                  style={({ pressed }) => [
+                    styles.pickerRow,
+                    isSelected && styles.pickerRowSelected,
+                    pressed && styles.pressed,
+                  ]}>
+                  <View style={styles.roomIconWrap}>
+                    <BedSingle size={19} color={Colors.light.primary} strokeWidth={2} />
+                  </View>
+                  <View style={styles.flexOne}>
+                    <Text style={styles.roomRowTitle}>Room {item.room.roomNumber}</Text>
+                    <Text style={styles.roomRowMeta}>
+                      {item.room.floor} · {item.freeBeds} {item.freeBeds === 1 ? 'bed' : 'beds'} free of {item.totalBeds}
+                    </Text>
+                  </View>
+                  {isSelected ? (
+                    <Check size={18} color={Colors.light.primary} strokeWidth={2.4} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : (
+          <View style={styles.emptyBlock}>
+            <BedSingle size={26} color={Colors.light.textMuted} strokeWidth={1.7} />
+            <Text style={styles.emptyTitle}>No available rooms</Text>
+            <Text style={styles.emptyMessage}>
+              All rooms in {selectedProperty?.name ?? 'this property'} are currently full or occupied by {tenant.name}.
+            </Text>
+          </View>
+        )}
+      </SheetOverlayModal>
+    </SheetOverlayModal>
   );
 }
 
@@ -817,7 +980,7 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
     alignItems: 'center',
     justifyContent: 'center',
@@ -883,9 +1046,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   sheetTitle: {
-    fontSize: 18,
-    lineHeight: 23,
-    fontWeight: '600',
+    ...Typography.sectionHeading,
     color: Colors.light.text,
   },
   sheetSubtitle: {
@@ -898,7 +1059,7 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
     alignItems: 'center',
     justifyContent: 'center',
@@ -922,7 +1083,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.background,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -949,7 +1110,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
   },
   chipSelected: {
@@ -987,7 +1148,7 @@ const styles = StyleSheet.create({
     gap: 12,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: Colors.light.border,
+    borderColor: Colors.light.outline,
     backgroundColor: Colors.light.surface,
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -1030,48 +1191,201 @@ const styles = StyleSheet.create({
     color: Colors.light.textSecondary,
     textAlign: 'center',
   },
-  summaryBox: {
-    backgroundColor: Colors.light.background,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    padding: 14,
-    gap: 10,
+  shiftSheet: {
+    width: '100%',
+    backgroundColor: SHIFT_SHEET_BG,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 18,
+    paddingTop: 12,
   },
-  summaryBanner: {
+  shiftHandle: {
+    alignSelf: 'center',
+    width: 52,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#3B82F6',
+    marginBottom: 14,
+  },
+  shiftHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingBottom: 16,
+  },
+  shiftTitle: {
+    fontSize: 19,
+    lineHeight: 24,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  shiftSubtitle: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: Colors.light.textSecondary,
+    marginTop: 2,
+  },
+  shiftCloseBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1.5,
+    borderColor: Colors.light.text,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  shiftContent: {
+    paddingBottom: 8,
+    gap: 14,
+  },
+  shiftTenantCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingBottom: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    gap: 14,
+    backgroundColor: Colors.light.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
   },
-  summaryBannerText: {
-    fontSize: 14.5,
+  shiftAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.light.backgroundElement,
+    flexShrink: 0,
+  },
+  shiftAvatarFallback: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.light.primaryMuted,
+    borderWidth: 1,
+    borderColor: Colors.light.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  shiftAvatarInitials: {
+    fontSize: 17,
     fontWeight: '600',
     color: Colors.light.primary,
   },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 12,
+  shiftTenantInfo: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
   },
-  summaryRowLabel: {
-    fontSize: 13,
+  shiftTenantName: {
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '700',
+    color: Colors.light.text,
+  },
+  shiftTenantMeta: {
+    fontSize: 13.5,
+    lineHeight: 18,
     color: Colors.light.textSecondary,
   },
-  summaryRowValue: {
-    flexShrink: 1,
-    fontSize: 13,
-    fontWeight: '500',
-    color: Colors.light.text,
-    textAlign: 'right',
+  shiftArrowWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: -2,
   },
-  infraHint: {
-    fontSize: 12,
-    lineHeight: 17,
+  shiftArrowCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.light.surface,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shiftField: {
+    gap: 8,
+  },
+  shiftLabel: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  shiftDropdown: {
+    minHeight: 54,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  shiftDropdownDisabled: {
+    backgroundColor: '#F1F5F9',
+  },
+  shiftDropdownText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 15,
+    lineHeight: 20,
+    color: Colors.light.text,
+  },
+  shiftDropdownPlaceholder: {
     color: Colors.light.textMuted,
-    textAlign: 'center',
+  },
+  shiftHelperMuted: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: Colors.light.textSecondary,
+  },
+  shiftSubmitBtn: {
+    minHeight: 54,
+    borderRadius: 14,
+    backgroundColor: Colors.light.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 8,
+  },
+  shiftSubmitBtnDisabled: {
+    backgroundColor: SHIFT_DISABLED_BTN,
+  },
+  shiftSubmitText: {
+    fontSize: 15.5,
+    lineHeight: 20,
+    fontWeight: '600',
+    color: Colors.light.surface,
+  },
+  shiftSubmitTextDisabled: {
+    color: '#F1F5F9',
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  pickerRowSelected: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primaryMuted,
+  },
+  pickerRowTitle: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.light.text,
   },
   pressed: {
     opacity: 0.74,

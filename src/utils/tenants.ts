@@ -73,6 +73,7 @@ export function buildTenantStatusSections(
       name: tenant.name,
       roomNumber: tenant.roomNumber,
       bedLabel: tenant.bedLabel,
+      avatarUri: tenant.avatarUri,
       status: 'ready_to_move_out',
     });
   }
@@ -91,6 +92,7 @@ export function buildTenantStatusSections(
       name: record.name,
       roomNumber: record.roomNumber,
       bedLabel: record.bedLabel,
+      avatarUri: record.avatarUri,
       status: 'moved_out',
     });
   }

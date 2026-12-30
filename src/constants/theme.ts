@@ -30,6 +30,7 @@ const lightPalette = {
 
   // Borders
   border: '#E5E7EB',
+  outline: '#BFC5CE',
   borderStrong: '#CBD5E1',
 
   // Success / Green
@@ -107,10 +108,16 @@ export const Radius = {
   pill: 999,
 } as const;
 
+/** Shared outer border standard matching the Home Screen This Month Due card. */
+export const SurfaceOutline = {
+  borderWidth: 1,
+  borderColor: lightPalette.outline,
+} as const;
+
 export const Typography = {
   screenHeading: { fontSize: 22, lineHeight: 28, fontWeight: '600' as const, letterSpacing: -0.25 },
   pageTitle: { fontSize: 20, lineHeight: 25, fontWeight: '600' as const, letterSpacing: -0.2 },
-  sectionHeading: { fontSize: 17, lineHeight: 22, fontWeight: '600' as const },
+  sectionHeading: { fontSize: 18, lineHeight: 23, fontWeight: '500' as const },
   cardHeading: { fontSize: 15, lineHeight: 20, fontWeight: '600' as const },
   body: { fontSize: 14.5, lineHeight: 21, fontWeight: '400' as const },
   metricValue: { fontSize: 19, lineHeight: 23, fontWeight: '600' as const, fontVariant: ['tabular-nums'] as ('tabular-nums')[] },

@@ -12,6 +12,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
@@ -22,11 +23,11 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
+import { DepositAdjustmentDetailsSheet } from '@/components/tenants/details/deposit-adjustment-details-sheet';
+import { RecordDuePaymentSheet } from '@/components/tenants/details/record-due-payment-sheet';
+import { RefundToTenantSheet } from '@/components/tenants/details/refund-to-tenant-sheet';
 import {
-  EditRentalDetailsSheet,
   EditTenantDueSheet,
-  PreviewAgreementSheet,
-  RefundDepositModal,
   ShiftTenantRoomSheet,
   TenantConfirmModal,
 } from '@/components/tenants/details/tenant-details-modals';
@@ -37,23 +38,34 @@ import {
 import { TenantDetailsProfileTab } from '@/components/tenants/details/tenant-details-profile-tab';
 import { TenantDetailsRentbookTab } from '@/components/tenants/details/tenant-details-rentbook-tab';
 import { TenantDueActionSheet } from '@/components/tenants/details/tenant-due-action-sheet';
+import { UseDepositSheet } from '@/components/tenants/details/use-deposit-sheet';
 import { BillingCycleSheet } from '@/components/tenants/tenant-picker-sheets';
 import { SectionTabs, type SectionTabOption } from '@/components/ui/section-tabs';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
 import { formatInrAmount } from '@/lib/room-form';
-import type { MockFinancialRecord } from '@/types/home';
-import type { TenantDetailsTab, TenantRentbookFilter } from '@/types/tenants';
+import type { DepositPaymentMode, MockFinancialRecord } from '@/types/home';
+import type {
+  DepositDueAllocationInput,
+  TenantDetailsTab,
+  TenantRentbookFilter,
+} from '@/types/tenants';
 import { formatShortDate } from '@/utils/finance';
 import {
+  buildCollectionReceiptText,
   buildWhatsAppOnboardingReminderUrl,
   buildWhatsAppPaymentReminderUrl,
+  computeTenantDepositBook,
   computeTenantRentbookData,
+  formatDatePeriodRange,
+  formatReceiptNumber,
   getRentCycleEditStatus,
   getTenantDisplayPhone,
   sanitizePhoneForDial,
   sanitizePhoneForWhatsApp,
+  type DepositHistoryEntry,
 } from '@/utils/tenant-details';
 
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
@@ -74,19 +86,23 @@ export default function TenantDetailsScreen() {
       ? params.tab
       : 'profile';
 
+  const { profile, user } = useAuth();
   const {
     isDemoMode,
     properties,
     rooms,
     tenants,
+    movedOutTenants,
     financialRecords,
     updateTenant,
     deleteTenant,
     checkOutTenant,
     moveTenantToRoom,
-    markDueAsPaid,
+    recordPaymentForDue,
     updateMockDue,
     deleteMockDue,
+    adjustDepositForDues,
+    recordDepositRefund,
   } = usePropertySelection();
 
   const [activeTab, setActiveTab] = useState<TenantDetailsTab>(initialTab);
@@ -94,21 +110,41 @@ export default function TenantDetailsScreen() {
   const [notice, setNotice] = useState<ActionNotice | null>(null);
 
   // Modal & sheet states
-  const [editRentalOpen, setEditRentalOpen] = useState(false);
   const [rentCycleOpen, setRentCycleOpen] = useState(false);
-  const [previewAgreementOpen, setPreviewAgreementOpen] = useState(false);
   const [shiftRoomOpen, setShiftRoomOpen] = useState(false);
-  const [refundModalOpen, setRefundModalOpen] = useState(false);
   const [confirmCheckOutOpen, setConfirmCheckOutOpen] = useState(false);
   const [confirmDeleteTenantOpen, setConfirmDeleteTenantOpen] = useState(false);
 
-  // Rentbook due sheets & confirmations
+  // Rentbook & Deposit sheets & confirmations
   const [selectedDueId, setSelectedDueId] = useState<string | null>(null);
   const [editingDueId, setEditingDueId] = useState<string | null>(null);
-  const [confirmPayDueId, setConfirmPayDueId] = useState<string | null>(null);
+  const [recordPayDueId, setRecordPayDueId] = useState<string | null>(null);
   const [confirmDeleteDueId, setConfirmDeleteDueId] = useState<string | null>(null);
+  const [useDepositOpen, setUseDepositOpen] = useState(false);
+  const [refundSheetOpen, setRefundSheetOpen] = useState(false);
+  const [selectedAdjustment, setSelectedAdjustment] = useState<DepositHistoryEntry | null>(null);
 
   const actionBusyRef = useRef(false);
+
+  const ownerName = useMemo(() => {
+    const profileName = [profile?.first_name, profile?.middle_name, profile?.last_name]
+      .filter((part): part is string => Boolean(part && part.trim()))
+      .map((part) => part.trim())
+      .join(' ');
+    if (profileName) return profileName;
+    const metaName =
+      typeof user?.user_metadata?.full_name === 'string'
+        ? user.user_metadata.full_name.trim()
+        : '';
+    if (metaName) return metaName;
+    return user?.email?.split('@')[0]?.trim() || undefined;
+  }, [
+    profile?.first_name,
+    profile?.last_name,
+    profile?.middle_name,
+    user?.email,
+    user?.user_metadata,
+  ]);
 
   const tenant = useMemo(() => {
     if (!tenantId) return null;
@@ -131,12 +167,22 @@ export default function TenantDetailsScreen() {
             dueRecords: [],
             collectionRecords: [],
             depositRecords: [],
+            adjustmentRecords: [],
+            refundRecords: [],
             duesPendingTotal: 0,
             collectionsTotal: 0,
             securityDepositPaid: 0,
             securityDepositTotal: 0,
+            securityDepositStillDue: 0,
+            depositAdjustedTotal: 0,
+            depositRemainingHeld: 0,
             refundsTotal: 0,
           },
+    [financialRecords, tenant]
+  );
+
+  const depositBook = useMemo(
+    () => (tenant ? computeTenantDepositBook(tenant, financialRecords) : null),
     [financialRecords, tenant]
   );
 
@@ -161,12 +207,12 @@ export default function TenantDetailsScreen() {
     [editingDueId, rentbook.dueRecords]
   );
 
-  const confirmPayDue = useMemo(
+  const recordPayDue = useMemo(
     () =>
-      confirmPayDueId
-        ? (rentbook.dueRecords.find((record) => record.id === confirmPayDueId) ?? null)
+      recordPayDueId
+        ? (rentbook.dueRecords.find((record) => record.id === recordPayDueId) ?? null)
         : null,
-    [confirmPayDueId, rentbook.dueRecords]
+    [recordPayDueId, rentbook.dueRecords]
   );
 
   const confirmDeleteDue = useMemo(
@@ -317,8 +363,7 @@ export default function TenantDetailsScreen() {
     if (docKey === 'agreement_pdf') {
       setNotice({
         title: 'Agreement Storage Required',
-        message:
-          'Uploading signed PDF agreements is not connected yet. You can preview the current agreement summary from the Profile tab.',
+        message: 'Uploading signed PDF agreements is not connected yet.',
         note: 'Requires a Supabase Storage bucket, tenant_documents table, and expo-document-picker for PDF selection.',
       });
       return;
@@ -331,14 +376,128 @@ export default function TenantDetailsScreen() {
     });
   };
 
-  const handleConfirmMarkPaid = () => {
-    if (!confirmPayDue) return;
-    const result = markDueAsPaid(confirmPayDue.id);
-    setConfirmPayDueId(null);
-    setSelectedDueId(null);
+  const handleSaveDuePayment = (payload: {
+    dueId: string;
+    amount: number;
+    paymentDate: string;
+    paymentMode: DepositPaymentMode;
+    referenceNumber: string;
+    note: string;
+  }) => {
+    const result = recordPaymentForDue({
+      ...payload,
+      recordedBy: ownerName,
+    });
     if (!result.ok) {
-      setNotice({ title: 'Could Not Mark Paid', message: result.message });
+      return { ok: false, message: result.message };
     }
+    setNotice({
+      title: 'Payment Recorded',
+      message: `${formatInrAmount(payload.amount)} recorded via ${payload.paymentMode}.`,
+    });
+    return { ok: true };
+  };
+
+  const handleShareCollectionReceipt = async (record: MockFinancialRecord) => {
+    try {
+      const receiptNumber = formatReceiptNumber(record);
+      const message = buildCollectionReceiptText({
+        receiptNumber,
+        amount: record.amount,
+        category: record.category,
+        paidOn: record.recordedAt || record.dueTo,
+        tenantName: tenant.name,
+        roomNumber: tenant.roomNumber,
+        propertyName,
+        paymentMode: record.paymentMode,
+        referenceNumber: record.referenceNumber,
+        collectedBy: record.recordedBy,
+        billingPeriod:
+          record.dueFrom || record.dueTo
+            ? formatDatePeriodRange(record.dueFrom, record.dueTo)
+            : undefined,
+        remainingDueAfter: record.remainingDueAfter,
+        note: record.description,
+      });
+      await Share.share({
+        title: `Receipt ${receiptNumber}`,
+        message,
+      });
+    } catch {
+      setNotice({
+        title: 'Could Not Share Receipt',
+        message: 'Unable to open the share menu right now. Please try again.',
+      });
+    }
+  };
+
+  const handleApplyDepositAdjustment = (payload: {
+    allocations: readonly DepositDueAllocationInput[];
+    reason: string;
+  }) => {
+    const result = adjustDepositForDues({
+      tenantId: tenant.id,
+      allocations: payload.allocations,
+      reason: payload.reason,
+      recordedBy: ownerName,
+    });
+    if (!result.ok) {
+      return { ok: false, message: result.message };
+    }
+    setNotice({
+      title: 'Deposit Adjusted',
+      message: `Security deposit adjusted on selected dues. Remaining held: ${formatInrAmount(result.remainingHeld)}.`,
+    });
+    return { ok: true };
+  };
+
+  const handleSaveRefund = (payload: {
+    amount: number;
+    refundDate: string;
+    paymentMode: DepositPaymentMode;
+    note: string;
+  }) => {
+    const result = recordDepositRefund({
+      tenantId: tenant.id,
+      amount: payload.amount,
+      refundDate: payload.refundDate,
+      paymentMode: payload.paymentMode,
+      note: payload.note,
+      recordedBy: ownerName,
+    });
+    if (!result.ok) {
+      return { ok: false, message: result.message };
+    }
+    if (result.refundId) {
+      router.push({
+        pathname: '/tenants/refund-details/[refundId]',
+        params: { refundId: result.refundId },
+      });
+    } else {
+      setNotice({
+        title: 'Refund Recorded',
+        message: `${formatInrAmount(payload.amount)} refunded to ${tenant.name} via ${payload.paymentMode}.`,
+      });
+    }
+    return { ok: true, refundId: result.refundId };
+  };
+
+  const handlePressDepositHistoryEntry = (entry: DepositHistoryEntry) => {
+    if (entry.type === 'refund') {
+      router.push({
+        pathname: '/tenants/refund-details/[refundId]',
+        params: { refundId: entry.id },
+      });
+      return;
+    }
+    if (entry.type === 'received') {
+      router.push({
+        pathname: '/tenants/collection-details/[collectionId]',
+        params: { collectionId: entry.id },
+      });
+      return;
+    }
+    setSelectedAdjustment(entry);
   };
 
   const handleConfirmDeleteDue = () => {
@@ -444,25 +603,71 @@ export default function TenantDetailsScreen() {
                 }
                 onCall={handleCall}
                 onWhatsApp={handleWhatsApp}
-                onEditRentalDetails={() => setEditRentalOpen(true)}
+                onEditRentalDetails={() =>
+                  router.push({
+                    pathname: '/tenants/edit-rental-details/[tenantId]',
+                    params: { tenantId: tenant.id },
+                  })
+                }
                 onEditRentCycle={handlePressEditRentCycle}
-                onPreviewAgreement={() => setPreviewAgreementOpen(true)}
                 onShiftRooms={() => setShiftRoomOpen(true)}
-                onRefundDeposit={() => setRefundModalOpen(true)}
+                onRefundDeposit={() =>
+                  router.push({
+                    pathname: '/tenants/deposit-book/[tenantId]',
+                    params: { tenantId: tenant.id },
+                  })
+                }
                 onCheckOut={() => setConfirmCheckOutOpen(true)}
                 onDeleteTenant={() => setConfirmDeleteTenantOpen(true)}
               />
             ) : null}
 
-            {activeTab === 'rentbook' ? (
+            {activeTab === 'rentbook' && depositBook ? (
               <TenantDetailsRentbookTab
                 tenant={tenant}
                 rentbook={rentbook}
+                depositBook={depositBook}
                 activeFilter={rentbookFilter}
                 onChangeFilter={setRentbookFilter}
                 onOpenDueActions={(record) => setSelectedDueId(record.id)}
-                onMarkAsPaid={(record) => setConfirmPayDueId(record.id)}
+                onRecordPayment={(record) => setRecordPayDueId(record.id)}
                 onSendReminder={handleSendDueReminder}
+                onOpenCollectionDetails={(collectionId) =>
+                  router.push({
+                    pathname: '/tenants/collection-details/[collectionId]',
+                    params: { collectionId },
+                  })
+                }
+                onShareCollectionReceipt={(record) => {
+                  void handleShareCollectionReceipt(record);
+                }}
+                onOpenAdjustDeposit={() => {
+                  if (depositBook.remainingHeldPaise <= 0) {
+                    setNotice({
+                      title: 'No Deposit Available',
+                      message: `${tenant.name} has no available security deposit balance to adjust.`,
+                    });
+                    return;
+                  }
+                  setUseDepositOpen(true);
+                }}
+                onOpenRefundDeposit={() => {
+                  if (depositBook.remainingHeldPaise <= 0) {
+                    setNotice({
+                      title: 'No Deposit Available',
+                      message: `${tenant.name} has no remaining security deposit balance to refund.`,
+                    });
+                    return;
+                  }
+                  setRefundSheetOpen(true);
+                }}
+                onOpenDepositBook={() =>
+                  router.push({
+                    pathname: '/tenants/deposit-book/[tenantId]',
+                    params: { tenantId: tenant.id },
+                  })
+                }
+                onPressDepositHistoryEntry={handlePressDepositHistoryEntry}
               />
             ) : null}
 
@@ -500,7 +705,7 @@ export default function TenantDetailsScreen() {
         onClose={() => setSelectedDueId(null)}
         onRecordPayment={(record) => {
           setSelectedDueId(null);
-          setConfirmPayDueId(record.id);
+          setRecordPayDueId(record.id);
         }}
         onViewDetails={(record) => {
           setSelectedDueId(null);
@@ -522,18 +727,6 @@ export default function TenantDetailsScreen() {
       />
 
       {/* Rental / Room / Agreement / Refund Modals */}
-      <EditRentalDetailsSheet
-        visible={editRentalOpen}
-        tenant={tenant}
-        onClose={() => setEditRentalOpen(false)}
-        onSave={(patch) => {
-          const result = updateTenant(tenant.id, patch);
-          if (!result.ok) {
-            setNotice({ title: 'Update Failed', message: result.message });
-          }
-        }}
-      />
-
       <BillingCycleSheet
         visible={rentCycleOpen}
         cycleType={tenant.rentBillingCycleType ?? ''}
@@ -554,38 +747,29 @@ export default function TenantDetailsScreen() {
         onClose={() => setRentCycleOpen(false)}
       />
 
-      <PreviewAgreementSheet
-        visible={previewAgreementOpen}
-        tenant={tenant}
-        propertyName={propertyName}
-        onClose={() => setPreviewAgreementOpen(false)}
-      />
-
       <ShiftTenantRoomSheet
         visible={shiftRoomOpen}
         tenant={tenant}
+        properties={properties}
         rooms={rooms}
+        tenants={tenants}
+        movedOutTenants={movedOutTenants}
+        excludedTenantIds={isDemoMode ? undefined : MOCK_TENANT_IDS}
         propertyNames={propertyMap}
         onClose={() => setShiftRoomOpen(false)}
-        onSelectRoom={(targetRoomId) => {
+        onShiftRoom={(targetRoomId) => {
           const result = moveTenantToRoom(tenant.id, targetRoomId);
           if (!result.ok) {
-            setNotice({ title: 'Could Not Shift Room', message: result.message });
-          } else {
-            setNotice({
-              title: 'Room Updated',
-              message: `${tenant.name} has been shifted to Room ${result.tenant.roomNumber} (${result.tenant.bedLabel}).`,
-            });
+            return { ok: false, message: result.message };
           }
+          const destinationPropertyName =
+            propertyMap.get(result.tenant.propertyId) ?? 'Property';
+          setNotice({
+            title: 'Tenant Shifted',
+            message: `${tenant.name} has been moved to Room ${result.tenant.roomNumber} · ${destinationPropertyName} (${result.tenant.bedLabel}).`,
+          });
+          return { ok: true };
         }}
-      />
-
-      <RefundDepositModal
-        visible={refundModalOpen}
-        tenantName={tenant.name}
-        securityDepositTotal={rentbook.securityDepositTotal}
-        securityDepositPaid={rentbook.securityDepositPaid}
-        onClose={() => setRefundModalOpen(false)}
       />
 
       <EditTenantDueSheet
@@ -600,19 +784,44 @@ export default function TenantDetailsScreen() {
         }}
       />
 
-      {/* Confirmation Dialogs */}
-      <TenantConfirmModal
-        visible={confirmPayDue !== null}
-        title="Mark Due as Paid?"
-        message={
-          confirmPayDue
-            ? `Record ${formatInrAmount(confirmPayDue.amount)} (${confirmPayDue.category ?? 'Due'}) as paid for ${tenant.name}? This will move it from Dues Pending to Collections.`
-            : ''
-        }
-        confirmLabel="Mark as Paid"
-        onCancel={() => setConfirmPayDueId(null)}
-        onConfirm={handleConfirmMarkPaid}
+      <RecordDuePaymentSheet
+        visible={recordPayDue !== null}
+        tenant={tenant}
+        due={recordPayDue}
+        onClose={() => setRecordPayDueId(null)}
+        onSavePayment={handleSaveDuePayment}
       />
+
+      {depositBook ? (
+        <UseDepositSheet
+          visible={useDepositOpen}
+          tenantName={tenant.name}
+          availableDeposit={depositBook.remainingHeld}
+          pendingDues={depositBook.pendingDues}
+          onClose={() => setUseDepositOpen(false)}
+          onApplyAdjustment={handleApplyDepositAdjustment}
+        />
+      ) : null}
+
+      {depositBook ? (
+        <RefundToTenantSheet
+          visible={refundSheetOpen}
+          tenantName={tenant.name}
+          availableDeposit={depositBook.remainingHeld}
+          onClose={() => setRefundSheetOpen(false)}
+          onSaveRefund={handleSaveRefund}
+        />
+      ) : null}
+
+      <DepositAdjustmentDetailsSheet
+        visible={selectedAdjustment !== null}
+        tenant={tenant}
+        propertyName={propertyName}
+        entry={selectedAdjustment}
+        onClose={() => setSelectedAdjustment(null)}
+      />
+
+      {/* Confirmation Dialogs */}
 
       <TenantConfirmModal
         visible={confirmDeleteDue !== null}

@@ -49,8 +49,8 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     overflow: 'hidden',
   },
   row: {

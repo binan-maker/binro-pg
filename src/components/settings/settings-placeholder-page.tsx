@@ -76,8 +76,8 @@ const styles = StyleSheet.create({
   card: {
     backgroundColor: Colors.light.surface,
     borderRadius: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.light.border,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.five,
     alignItems: 'center',
