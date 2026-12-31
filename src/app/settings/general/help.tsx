@@ -1,14 +1,5 @@
-import { HelpCircle } from 'lucide-react-native';
+import { Redirect } from 'expo-router';
 
-import { SettingsPlaceholderPage } from '@/components/settings/settings-placeholder-page';
-
-export default function HelpScreen() {
-  return (
-    <SettingsPlaceholderPage
-      title="Help"
-      icon={HelpCircle}
-      backLabel="Back to General Settings"
-      description="Help content and interactions are awaiting their detailed specification in PLAN.md."
-    />
-  );
+export default function LegacyHelpRedirect() {
+  return <Redirect href="/settings/support/faqs" />;
 }

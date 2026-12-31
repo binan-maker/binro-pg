@@ -23,7 +23,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing, Typography } from '@/constants/theme';
 import {
   BED_OPTIONS,
   BUILT_IN_AMENITIES,
@@ -905,7 +905,7 @@ export function PhotoSourceSheet({
 const styles = StyleSheet.create({
   sheet: {
     width: '100%',
-    backgroundColor: SHEET_THEME.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 20,

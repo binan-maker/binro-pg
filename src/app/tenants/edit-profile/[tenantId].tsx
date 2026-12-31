@@ -29,7 +29,8 @@ import {
   useKeyboardAwareForm,
   type FocusableInputRef,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
 import { getIndianStateByCode, type LocationState } from '@/lib/locations';
@@ -295,6 +296,7 @@ export default function EditTenantProfileScreen() {
   if (!tenant) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="editTenantProfileEmptyBgGrad" />
         <View style={styles.header}>
           <View style={styles.headerInner}>
             <Pressable
@@ -332,6 +334,7 @@ export default function EditTenantProfileScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="editTenantProfileBgGrad" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
           <Pressable
@@ -682,12 +685,12 @@ export default function EditTenantProfileScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   header: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     alignItems: 'center',
   },
   headerInner: {
@@ -719,7 +722,7 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     alignItems: 'center',
@@ -923,7 +926,7 @@ const styles = StyleSheet.create({
   },
   missingBody: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: Spacing.four,

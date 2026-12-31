@@ -62,6 +62,21 @@ export const Colors = {
 
 export type ThemeColor = keyof typeof Colors.light;
 
+/**
+ * Shared BinRo PG branded translucent background tokens (single source of truth).
+ * Derived directly from the Home Screen gradient: Colors.light.primaryAccent (#3974E8)
+ * at 0.28 opacity transitioning smoothly into pure white (#FFFFFF).
+ */
+export const BrandedBackground = {
+  color: lightPalette.primaryAccent,
+  baseColor: lightPalette.surface,
+  topOpacity: 0.28,
+  joinOpacity: 0.28 * 0.35,
+  bodyFadeHeight: 112,
+  screenFadeHeight: 260,
+  scrolledEdgeHeight: 18,
+} as const;
+
 export const Fonts = Platform.select({
   ios: {
     /** iOS `UIFontDescriptorSystemDesignDefault` */

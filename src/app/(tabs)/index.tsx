@@ -12,7 +12,6 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
   ActionNoticeModal,
@@ -36,13 +35,20 @@ import { QuickSummary } from '@/components/home/quick-summary';
 import { QuickView } from '@/components/home/quick-view';
 import { TenantUpdates } from '@/components/home/tenant-updates';
 import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
+import {
+  BrandedBodyFade,
+  BrandedHeaderGradient,
+  BrandedScrolledEdgeFade,
+  BrandedTopSafeAreaTint,
+} from '@/components/ui/branded-screen-background';
 import { BINRO_WHATSAPP_SUPPORT_URL } from '@/constants/support';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
-import { useAuth } from '@/context/auth-context';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
+import { useOwnerProfileSettings } from '@/hooks/use-owner-profile-settings';
 import { getVerifiedFirstName } from '@/lib/onboarding';
 import { getVacantBeds } from '@/lib/room-form';
 import { getStaffAssignedPropertyIds, evaluateStaffPropertyAccess } from '@/lib/staff';
+import { resolveTenantAvatarUri } from '@/lib/tenant-image-storage';
 import type {
   FinanceFilter,
   FinanceSection,
@@ -59,12 +65,6 @@ import { searchHomeRecords } from '@/utils/search';
 import { computeTenantDepositBook } from '@/utils/tenant-details';
 import { buildTenantStatusSections, computeTenantsSummary } from '@/utils/tenants';
 
-// Home Screen top background gradient controls (matches This Month Due rupee colour: Colors.light.primaryAccent).
-// Adjust HOME_GRADIENT_OPACITY up to darken or down to lighten (0 = white, 1 = solid blue).
-const HOME_GRADIENT_START = Colors.light.primaryAccent; // '#3974E8'
-const HOME_GRADIENT_OPACITY = 0.28;
-const HOME_GRADIENT_JOIN_OPACITY = HOME_GRADIENT_OPACITY * 0.35;
-const HOME_BODY_FADE_HEIGHT = 112;
 
 const MISSING_ROUTE_MESSAGES: Partial<Record<QuickActionId, ActionNotice>> = {
   'add-tenant': {
@@ -77,26 +77,31 @@ const MISSING_ROUTE_MESSAGES: Partial<Record<QuickActionId, ActionNotice>> = {
     message:
       'The Record Payment screen route has not been created yet. It will be connected once Finance sub-screens are built.',
   },
-  agreements: {
-    title: 'Agreements',
-    message:
-      'The Agreements screen route has not been created yet.',
-    note: 'Agreements functionality and workflow remain subject to product-scope confirmation (PLAN.md §3.7).',
-  },
-  'property-details': {
-    title: 'Property Details',
-    message:
-      'The Property Details screen route has not been created yet. It will be connected once property sub-screens are added.',
-  },
 };
 
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user, profile } = useAuth();
-  const verifiedFirstName = useMemo(
-    () => getVerifiedFirstName(profile, user?.id),
-    [profile, user?.id]
+  const {
+    ownerId,
+    profile,
+    overrides,
+    effectiveFullName,
+    effectiveAvatarRef,
+  } = useOwnerProfileSettings();
+  const displayFirstName = useMemo(() => {
+    if (!ownerId) return null;
+    const overrideFirst = overrides?.fullName?.trim().split(/\s+/)[0];
+    if (overrideFirst) return overrideFirst;
+    const verified = getVerifiedFirstName(profile, ownerId);
+    if (verified) return verified;
+    const trimmed = effectiveFullName.trim();
+    if (!trimmed || trimmed === 'Owner') return null;
+    return trimmed.split(/\s+/)[0] || null;
+  }, [ownerId, overrides?.fullName, profile, effectiveFullName]);
+  const ownerAvatarUri = useMemo(
+    () => (ownerId ? resolveTenantAvatarUri(effectiveAvatarRef) : null),
+    [ownerId, effectiveAvatarRef]
   );
 
   const {
@@ -373,6 +378,15 @@ export default function HomeScreen() {
       navigateToFinanceSection('collection');
       return;
     }
+    if (actionId === 'property-details') {
+      if (!requirePermission('viewProperties', 'view properties')) return;
+      router.navigate('/(tabs)/property');
+      return;
+    }
+    if (actionId === 'agreements') {
+      router.push('/agreements');
+      return;
+    }
 
     const pendingNotice = MISSING_ROUTE_MESSAGES[actionId];
     if (pendingNotice) {
@@ -382,38 +396,14 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      {insets.top > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.safeAreaTint,
-            {
-              height: insets.top,
-              backgroundColor: HOME_GRADIENT_START,
-              opacity: HOME_GRADIENT_OPACITY,
-            },
-          ]}
-        />
-      ) : null}
+      <BrandedTopSafeAreaTint />
       <View style={styles.homeHeaderWrapper}>
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <Svg width="100%" height="100%" preserveAspectRatio="none">
-            <Defs>
-              <LinearGradient id="homeTopGradient" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY} />
-                <Stop offset="0.25" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY * 0.8} />
-                <Stop offset="0.5" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY * 0.625} />
-                <Stop offset="0.75" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_OPACITY * 0.475} />
-                <Stop offset="1" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY} />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeTopGradient)" />
-          </Svg>
-        </View>
+        <BrandedHeaderGradient gradientId="homeTopGradient" />
 
         <View style={styles.homeHeaderInner}>
           <HomeHeader
-            firstName={verifiedFirstName}
+            firstName={displayFirstName}
+            avatarUri={ownerAvatarUri}
             propertySelector={
               <PropertySelector
                 selectedLabel={
@@ -424,13 +414,7 @@ export default function HomeScreen() {
               />
             }
             onPressProfile={() => router.navigate('/settings')}
-            onPressNotifications={() =>
-              setNotice({
-                title: 'Notifications',
-                message:
-                  'The Notifications screen route has not been created yet. It will be connected in an upcoming phase.',
-              })
-            }
+            onPressNotifications={() => router.push('/notifications')}
           />
 
           <GlobalSearchBar
@@ -453,20 +437,7 @@ export default function HomeScreen() {
           scrollEventThrottle={32}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
-          <View style={styles.scrollContentBackdrop} pointerEvents="none">
-            <Svg width="100%" height="100%" preserveAspectRatio="none">
-              <Defs>
-                <LinearGradient id="homeBodyTopGradient" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY} />
-                  <Stop offset="0.25" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.68} />
-                  <Stop offset="0.5" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.4} />
-                  <Stop offset="0.75" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.17} />
-                  <Stop offset="1" stopColor={HOME_GRADIENT_START} stopOpacity="0" />
-                </LinearGradient>
-              </Defs>
-              <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeBodyTopGradient)" />
-            </Svg>
-          </View>
+          <BrandedBodyFade gradientId="homeBodyTopGradient" />
 
           <View style={styles.bodyInner}>
             {isLoading ? (
@@ -578,20 +549,7 @@ export default function HomeScreen() {
           </View>
         </ScrollView>
 
-        {isScrolled ? (
-          <View style={styles.scrolledEdgeFade} pointerEvents="none">
-            <Svg width="100%" height="100%" preserveAspectRatio="none">
-              <Defs>
-                <LinearGradient id="homeScrolledEdgeFade" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY} />
-                  <Stop offset="0.5" stopColor={HOME_GRADIENT_START} stopOpacity={HOME_GRADIENT_JOIN_OPACITY * 0.35} />
-                  <Stop offset="1" stopColor={HOME_GRADIENT_START} stopOpacity="0" />
-                </LinearGradient>
-              </Defs>
-              <Rect x="0" y="0" width="100%" height="100%" fill="url(#homeScrolledEdgeFade)" />
-            </Svg>
-          </View>
-        ) : null}
+        {isScrolled ? <BrandedScrolledEdgeFade gradientId="homeScrolledEdgeFade" /> : null}
       </View>
 
       <Pressable
@@ -624,19 +582,13 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
-  safeAreaTint: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
+    backgroundColor: BrandedBackground.baseColor,
   },
   homeHeaderWrapper: {
     width: '100%',
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: BrandedBackground.baseColor,
     zIndex: 10,
   },
   homeHeaderInner: {
@@ -648,26 +600,11 @@ const styles = StyleSheet.create({
   scrollArea: {
     flex: 1,
     position: 'relative',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollView: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
-  scrollContentBackdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: HOME_BODY_FADE_HEIGHT,
-  },
-  scrolledEdgeFade: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 18,
-    zIndex: 5,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollContent: {
     paddingBottom: 118,

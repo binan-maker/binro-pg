@@ -29,11 +29,15 @@ import { RoomList } from '@/components/property/room-list';
 import { RoomTabs } from '@/components/property/room-tabs';
 import { RoomsSummaryRow } from '@/components/property/rooms-summary-row';
 import {
+  BrandedBodyFade,
+  BrandedTopSafeAreaTint,
+} from '@/components/ui/branded-screen-background';
+import {
   STICKY_HEADER_TOP_COLOR,
   StickyHeaderBottomFade,
   StickyHeaderSurface,
 } from '@/components/ui/sticky-header-surface';
-import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_ROOMS } from '@/data/mock-home-data';
 import { buildRoomShareMessage } from '@/lib/room-form';
@@ -129,6 +133,7 @@ export default function PropertyScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedTopSafeAreaTint />
       <View style={styles.container}>
         <StickyHeaderSurface
           gradientId="propertyHeaderGrad"
@@ -179,6 +184,7 @@ export default function PropertyScreen() {
             scrollEventThrottle={32}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}>
+            <BrandedBodyFade gradientId="propertyBodyTopGradient" />
             <View style={styles.inner}>
 
             {isLoading ? (
@@ -263,15 +269,16 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     position: 'relative',
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollArea: {
     flex: 1,
     position: 'relative',
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollView: {
     flex: 1,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollContent: {
     flexGrow: 1,

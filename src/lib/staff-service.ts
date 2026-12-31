@@ -75,6 +75,8 @@ export function hasDuplicatePendingInvitation(
   });
 }
 
+export const DEMO_OWNER_ID = 'demo-owner';
+
 export function buildInvitationAndStaffRecords(params: {
   input: CreateStaffInvitationInput;
   existingInvitations: readonly StaffInvitation[];
@@ -82,6 +84,7 @@ export function buildInvitationAndStaffRecords(params: {
   allPropertyIds: readonly string[];
   invitationId: string;
   staffMemberId: string;
+  expectedOwnerId?: string;
   nowIso?: string;
 }): StaffActionResult<{ invitation: StaffInvitation; staffMember: MockStaffMember }> {
   const {
@@ -91,6 +94,24 @@ export function buildInvitationAndStaffRecords(params: {
     invitationId,
     staffMemberId,
   } = params;
+  const normalizedOwnerId = typeof input.ownerId === 'string' ? input.ownerId.trim() : '';
+  if (!normalizedOwnerId || normalizedOwnerId === 'local-owner') {
+    return {
+      ok: false,
+      code: 'owner_auth_required',
+      message: 'Please sign in as the property owner before creating a staff invitation.',
+    };
+  }
+  const normalizedExpectedOwnerId =
+    typeof params.expectedOwnerId === 'string' ? params.expectedOwnerId.trim() : '';
+  if (normalizedExpectedOwnerId && normalizedOwnerId !== normalizedExpectedOwnerId) {
+    return {
+      ok: false,
+      code: 'owner_mismatch',
+      message: 'Invitation owner does not match the active workspace account.',
+    };
+  }
+
   const nowIso = params.nowIso ?? new Date().toISOString();
   const nowMs = Date.parse(nowIso);
   const normalized = normalizeEmail(input.email);

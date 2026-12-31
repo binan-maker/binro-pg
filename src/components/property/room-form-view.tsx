@@ -39,7 +39,8 @@ import {
   KeyboardAwareScrollView,
   useKeyboardAwareForm,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
   BUILT_IN_FLOORS,
@@ -83,6 +84,7 @@ export function RoomFormView(props: RoomFormViewProps) {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="roomFormBgGrad" />
       <KeyboardAwareForm bottomSafeAreaInset={insets.bottom}>
         <RoomFormBody {...props} />
       </KeyboardAwareForm>
@@ -922,11 +924,11 @@ function RoomFormBody({ mode, initialRoom }: RoomFormViewProps) {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   screen: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
   },
   header: {
     flexDirection: 'row',
@@ -935,9 +937,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.two + 2,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
   },
   backButton: {
     width: 38,

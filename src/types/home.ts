@@ -108,6 +108,7 @@ export type AddTenantInput = {
 
 export type MockProperty = {
   id: string;
+  ownerId?: string;
   name: string;
   type?: PropertyType | LegacyPropertyType;
   ownerName?: string;
@@ -140,6 +141,7 @@ export type AddPropertyInput = {
 
 export type MockRoom = {
   id: string;
+  ownerId?: string;
   propertyId: string;
   roomNumber: string;
   floor: string;
@@ -166,8 +168,17 @@ export type AddRoomInput = {
   photos: readonly string[];
 };
 
+/**
+ * Single canonical tenant record.
+ * Relationship mapping:
+ * - id -> tenant_id (permanent UUID v4 for new tenants; legacy unique IDs preserved)
+ * - ownerId -> owner_id (optional authenticated owner ID; never reassigned silently)
+ * - propertyId -> property_id
+ * - roomId -> room_id
+ */
 export type MockTenant = {
   id: string;
+  ownerId?: string;
   propertyId: string;
   previousPropertyIds?: readonly string[];
   roomId?: string | null;
@@ -411,6 +422,7 @@ export type UpdateStaffInput = Partial<AddStaffInput> & {
 
 export type MockFinancialRecord = {
   id: string;
+  ownerId?: string;
   propertyId: string;
   type: FinancialRecordType;
   period: FinancialPeriod;
@@ -521,6 +533,7 @@ export type HomeDataset = {
   properties: readonly MockProperty[];
   rooms: readonly MockRoom[];
   tenants: readonly MockTenant[];
+  movedOutTenants?: readonly (MockTenant & { status: 'moved_out' })[];
   staff: readonly MockStaffMember[];
   financialRecords: readonly MockFinancialRecord[];
 };

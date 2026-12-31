@@ -16,7 +16,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { GoogleLogo } from '@/components/auth/google-logo';
 import { LoginTransformationIllustration } from '@/components/auth/login-transformation-illustration';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, Radius, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import APP_ICON_ASSET from '../../../assets/images/icon.png';
 
@@ -77,6 +78,7 @@ export function LoginScreen() {
 
   return (
     <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="loginScreenBgGrad" />
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={[
@@ -265,7 +267,7 @@ export function LoginScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollView: {
     flex: 1,

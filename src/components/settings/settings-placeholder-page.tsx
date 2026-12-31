@@ -4,7 +4,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FinanceFormScreenHeader } from '@/components/finance/finance-form-screen-header';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 
 type SettingsPlaceholderPageProps = {
   title: string;
@@ -21,8 +22,11 @@ export function SettingsPlaceholderPage({
 }: SettingsPlaceholderPageProps) {
   const router = useRouter();
 
+  const gradientId = `settingsPlaceholder-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
   return (
     <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId={gradientId} />
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
@@ -58,7 +62,7 @@ export function SettingsPlaceholderPage({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollView: {
     flex: 1,

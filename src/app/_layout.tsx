@@ -17,7 +17,7 @@ import { LoginScreen } from '@/components/auth/login-screen';
 import { OnboardingScreen } from '@/components/auth/onboarding-screen';
 import { ProfileErrorScreen } from '@/components/auth/profile-error-screen';
 import { AddPropertyModalHost } from '@/components/property/add-property-modal';
-import { Colors } from '@/constants/theme';
+import { BrandedBackground, Colors } from '@/constants/theme';
 import { AuthProvider, useAuth } from '@/context/auth-context';
 import { PropertyProvider } from '@/context/property-context';
 import { ONBOARDING_ROUTE_PATH, resolveAppGateState } from '@/lib/onboarding';
@@ -33,7 +33,7 @@ const binroLightTheme: Theme = {
   colors: {
     ...DefaultTheme.colors,
     primary: Colors.light.primary,
-    background: Colors.light.background,
+    background: BrandedBackground.baseColor,
     card: Colors.light.surface,
     text: Colors.light.text,
     border: Colors.light.border,
@@ -90,12 +90,15 @@ function RootNavigator() {
       <Stack
         screenOptions={{
           headerShown: false,
-          contentStyle: { backgroundColor: Colors.light.background },
+          contentStyle: { backgroundColor: BrandedBackground.baseColor },
         }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="finance" />
         <Stack.Screen name="tenants" />
         <Stack.Screen name="property" />
+        <Stack.Screen name="bookings" />
+        <Stack.Screen name="agreements" />
+        <Stack.Screen name="notifications" />
         <Stack.Screen name="staff" />
         <Stack.Screen name="settings" />
       </Stack>

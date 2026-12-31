@@ -4,7 +4,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { RoomFormView } from '@/components/property/room-form-view';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_ROOMS } from '@/data/mock-home-data';
 
@@ -21,6 +22,7 @@ export default function EditRoomScreen() {
   if (!room) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="editRoomEmptyBgGrad" />
         <View style={styles.missingWrap}>
           <DoorOpen size={36} color={Colors.light.primary} strokeWidth={1.6} />
           <Text style={styles.missingTitle}>Room not found</Text>
@@ -44,7 +46,7 @@ export default function EditRoomScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   missingWrap: {
     flex: 1,

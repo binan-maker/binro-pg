@@ -27,7 +27,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing, Typography } from '@/constants/theme';
 import {
   OTHER_CITY_LABEL,
   searchCitiesForState,
@@ -54,7 +54,7 @@ const SHEET_HANDOFF_DELAY_MS = 220;
 
 const PROPERTY_SHEET_COLORS = {
   scrim: Colors.light.scrim,
-  background: Colors.light.surface,
+  background: BrandedBackground.baseColor,
   handle: Colors.light.primaryLight,
   title: Colors.light.text,
   closeStroke: Colors.light.text,
@@ -1343,7 +1343,7 @@ export function ConfirmDeleteDueModal({
 const styles = StyleSheet.create({
   sheet: {
     width: '100%',
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 20,

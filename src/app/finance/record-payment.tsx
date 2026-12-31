@@ -30,11 +30,12 @@ import {
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
 import { HEADER_SUBTLE_BLUE_BG } from '@/components/home/home-header';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { getSecurityDepositDueId } from '@/lib/financial-ledger';
@@ -702,6 +703,7 @@ export default function RecordPaymentScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="recordPaymentBgGrad" />
       <View style={styles.container}>
         {/* Header */}
         <View
@@ -1061,16 +1063,16 @@ function RecordPaymentFooter({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   container: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
   },
   headerWrap: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
@@ -1209,7 +1211,7 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     flexGrow: 1,

@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import { formatInrAmount } from '@/lib/room-form';
 import type { MockTenant } from '@/types/home';
 import { formatShortDate } from '@/utils/finance';
@@ -116,7 +116,7 @@ export function DepositAdjustmentDetailsSheet({
 const styles = StyleSheet.create({
   sheet: {
     width: '100%',
-    backgroundColor: '#F2F6FE',
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 18,

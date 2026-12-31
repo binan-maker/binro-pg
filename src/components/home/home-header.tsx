@@ -34,8 +34,8 @@ export function HomeHeader({
 
   const showProfileImage = Boolean(safeAvatarUri && failedAvatarUri !== safeAvatarUri);
   const greetingLabel = safeFirstName
-    ? `${safeFirstName}. Open Settings`
-    : 'Open Settings';
+    ? `${safeFirstName}. Open Profile`
+    : 'Open Profile';
 
   return (
     <View style={styles.container}>
@@ -44,7 +44,7 @@ export function HomeHeader({
           onPress={onPressProfile}
           hitSlop={4}
           accessibilityRole="button"
-          accessibilityLabel="Open Settings"
+          accessibilityLabel="Open Profile"
           style={({ pressed }) => [
             styles.avatarButton,
             showProfileImage ? styles.avatarButtonWithImage : styles.headerIconTint,

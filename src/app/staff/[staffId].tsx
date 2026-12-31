@@ -35,7 +35,8 @@ import {
   RemoveStaffModal,
 } from '@/components/staff/staff-sheets';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
   computeStaffMoneyHandled,
@@ -189,6 +190,7 @@ export default function StaffDetailsScreen() {
   if (!member) {
     return (
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="staffDetailEmptyBgGrad" />
         <View style={styles.header}>
           <View style={styles.headerInner}>
             <Pressable
@@ -250,6 +252,7 @@ export default function StaffDetailsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="staffDetailBgGrad" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
           <Pressable
@@ -640,12 +643,12 @@ function DetailRow({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   header: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
   },
@@ -672,7 +675,7 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     paddingHorizontal: Spacing.three,

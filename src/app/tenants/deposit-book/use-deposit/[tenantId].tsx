@@ -28,7 +28,8 @@ import {
   KeyboardAwareScrollView,
   KeyboardAwareTextInput,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
@@ -42,7 +43,7 @@ import {
 } from '@/utils/tenant-details';
 
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
-const PAGE_BG = '#F2F6FE';
+const PAGE_BG = 'transparent';
 
 function sanitizeDecimalInput(raw: string): string {
   const cleaned = raw.replace(/[^0-9.]/g, '');
@@ -179,6 +180,7 @@ export default function UseDepositForDuesScreen() {
   if (!tenant || !depositBook) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="useDepositEmptyBgGrad" />
         <View style={styles.header}>
           <Pressable
             onPress={() => router.back()}
@@ -303,6 +305,7 @@ export default function UseDepositForDuesScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="useDepositBgGrad" />
       <KeyboardAwareForm bottomSafeAreaInset={0}>
         <View style={styles.headerOuter}>
           <View style={styles.header}>
@@ -529,7 +532,7 @@ export default function UseDepositForDuesScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: PAGE_BG,
+    backgroundColor: BrandedBackground.baseColor,
   },
   flexOne: {
     flex: 1,

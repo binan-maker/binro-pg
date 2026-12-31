@@ -26,12 +26,13 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
   KeyboardAwareTextInput,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import type { PaymentThroughOption } from '@/types/home';
 import { getTodayDateString, isValidDateString } from '@/utils/finance';
@@ -154,6 +155,7 @@ export default function AddNewExpenseScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="addExpenseBgGrad" />
       <KeyboardAwareForm bottomSafeAreaInset={0}>
         <View style={styles.container}>
           <FinanceFormScreenHeader
@@ -421,7 +423,7 @@ export default function AddNewExpenseScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
     alignItems: 'center',
   },
   flex: {
@@ -627,7 +629,7 @@ const styles = StyleSheet.create({
     paddingTop: Spacing.two + 2,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: Colors.light.border,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   submitButton: {
     flexDirection: 'row',

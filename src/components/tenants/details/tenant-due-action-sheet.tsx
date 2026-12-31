@@ -1,11 +1,10 @@
 import { FileText, SquarePen, Trash2, Wallet, X } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import { formatInrAmount } from '@/lib/room-form';
 import type { MockFinancialRecord, MockTenant } from '@/types/home';
 
@@ -50,21 +49,6 @@ export function TenantDueActionSheet({
           paddingBottom: Math.max(insets.bottom, Spacing.three) + 6,
         },
       ]}>
-      {/* Soft blue top gradient wash matching Screenshot 3 */}
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <Svg width="100%" height="100%" preserveAspectRatio="none">
-          <Defs>
-            <LinearGradient id="tenantDueSheetGrad" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#DCE9FD" stopOpacity="1" />
-              <Stop offset="0.32" stopColor="#F2F7FF" stopOpacity="1" />
-              <Stop offset="0.65" stopColor="#FFFFFF" stopOpacity="1" />
-              <Stop offset="1" stopColor="#FFFFFF" stopOpacity="1" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="100%" fill="url(#tenantDueSheetGrad)" />
-        </Svg>
-      </View>
-
       <View style={styles.handle} />
 
       <View style={styles.header}>
@@ -165,7 +149,7 @@ export function TenantDueActionSheet({
 const styles = StyleSheet.create({
   sheet: {
     width: '100%',
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 18,

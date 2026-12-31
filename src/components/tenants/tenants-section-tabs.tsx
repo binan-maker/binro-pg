@@ -5,7 +5,7 @@ import type { TenantsSectionTab } from '@/types/tenants';
 
 const TENANTS_TAB_OPTIONS: readonly SectionTabOption<TenantsSectionTab>[] = [
   { id: 'tenants', label: 'Tenants', icon: Users },
-  { id: 'next_booking', label: 'Next Booking', icon: CalendarCheck },
+  { id: 'next_booking', label: 'Bookings', icon: CalendarCheck },
 ];
 
 type TenantsSectionTabsProps = {

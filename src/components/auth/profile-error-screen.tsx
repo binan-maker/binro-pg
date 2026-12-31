@@ -2,7 +2,8 @@ import { AlertTriangle, LogOut, RefreshCw } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 
 /**
@@ -15,6 +16,7 @@ export function ProfileErrorScreen() {
 
   return (
     <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="profileErrorBgGrad" />
       <View style={styles.container}>
         <View style={styles.card}>
           <View style={styles.iconWrap}>
@@ -62,7 +64,7 @@ export function ProfileErrorScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   container: {
     flex: 1,

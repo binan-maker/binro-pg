@@ -26,7 +26,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import { formatInrAmount } from '@/lib/room-form';
 import {
   DEPOSIT_PAYMENT_MODE_OPTIONS,
@@ -54,7 +54,6 @@ const MONTH_NAMES = [
   'December',
 ] as const;
 
-const REFUND_SHEET_BG = '#EBF2FF';
 const REFUND_FIELD_BG = '#F4F8FF';
 
 function sanitizeDecimalInput(raw: string): string {
@@ -497,7 +496,7 @@ export function RefundToTenantSheet({
 const styles = StyleSheet.create({
   sheet: {
     width: '100%',
-    backgroundColor: REFUND_SHEET_BG,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 18,

@@ -23,12 +23,13 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
   KeyboardAwareTextInput,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
   clearPendingAddDueTenantSelection,
@@ -421,6 +422,7 @@ export default function AddDuesScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="addDueBgGrad" />
       {/* Clean Header matching Screenshot 1 & 3 */}
       <View style={styles.header}>
         <View style={styles.headerInner}>
@@ -695,12 +697,12 @@ export default function AddDuesScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   header: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
   },
@@ -727,7 +729,7 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     paddingHorizontal: Spacing.three,

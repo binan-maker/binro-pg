@@ -25,7 +25,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import {
   DEPOSIT_PAYMENT_MODE_OPTIONS,
   type DepositPaymentMode,
@@ -368,7 +368,7 @@ export function EditCollectionSheet({
 const styles = StyleSheet.create({
   sheet: {
     width: '100%',
-    backgroundColor: '#EBF2FF',
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 18,

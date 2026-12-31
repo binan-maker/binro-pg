@@ -36,7 +36,8 @@ import {
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
-import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_ROOMS, MOCK_TENANTS } from '@/data/mock-home-data';
 import { formatInrAmount, formatTenantBlockingDeleteMessage } from '@/lib/room-form';
@@ -138,6 +139,7 @@ export default function RoomDetailsScreen() {
   if (!room || !snapshot) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="roomDetailEmptyBgGrad" />
         <View style={styles.missingWrap}>
           <DoorOpen size={38} color={Colors.light.primary} strokeWidth={1.6} />
           <Text style={styles.missingTitle}>Room not found</Text>
@@ -274,6 +276,7 @@ export default function RoomDetailsScreen() {
 
   return (
     <SafeAreaView edges={['left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="roomDetailBgGrad" />
       <View style={styles.container}>
         <ScrollView
           style={styles.scrollView}
@@ -688,7 +691,7 @@ export default function RoomDetailsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   container: {
     flex: 1,

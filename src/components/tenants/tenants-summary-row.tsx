@@ -12,7 +12,6 @@ type SummaryCardItem = {
   label: string;
   value: string;
   accentColor: string;
-  sublabel?: string;
 };
 
 export function TenantsSummaryRow({ summary }: TenantsSummaryRowProps) {
@@ -24,11 +23,10 @@ export function TenantsSummaryRow({ summary }: TenantsSummaryRowProps) {
       accentColor: Colors.light.primary,
     },
     {
-      id: 'notice',
-      label: 'Notice',
+      id: 'under-notice',
+      label: 'Under Notice',
       value: String(summary.noticeCount),
       accentColor: Colors.light.due,
-      sublabel: 'On notice',
     },
     {
       id: 'pending-dues',
@@ -36,19 +34,21 @@ export function TenantsSummaryRow({ summary }: TenantsSummaryRowProps) {
       value: String(summary.pendingDuesTenantsCount),
       accentColor: Colors.light.expenseText,
     },
+    {
+      id: 'upcoming-check-ins',
+      label: 'Upcoming Check-ins',
+      value: String(summary.upcomingCheckInsCount),
+      accentColor: Colors.light.successText,
+    },
   ];
 
   return (
-    <View style={styles.row}>
+    <View style={styles.grid}>
       {cards.map((card) => (
         <View
           key={card.id}
           accessible
-          accessibilityLabel={
-            card.sublabel
-              ? `${card.label}: ${card.value}. ${card.sublabel}`
-              : `${card.label}: ${card.value}`
-          }
+          accessibilityLabel={`${card.label}: ${card.value}`}
           style={styles.card}>
           <Text
             style={[styles.value, { color: card.accentColor }]}
@@ -57,17 +57,9 @@ export function TenantsSummaryRow({ summary }: TenantsSummaryRowProps) {
             minimumFontScale={0.78}>
             {card.value}
           </Text>
-
-          <View style={styles.textBlock}>
-            <Text style={styles.label} numberOfLines={2}>
-              {card.label}
-            </Text>
-            {card.sublabel ? (
-              <Text style={styles.sublabel} numberOfLines={1} adjustsFontSizeToFit>
-                {card.sublabel}
-              </Text>
-            ) : null}
-          </View>
+          <Text style={styles.label} numberOfLines={2}>
+            {card.label}
+          </Text>
         </View>
       ))}
     </View>
@@ -75,41 +67,34 @@ export function TenantsSummaryRow({ summary }: TenantsSummaryRowProps) {
 }
 
 const styles = StyleSheet.create({
-  row: {
+  grid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: Spacing.two,
   },
   card: {
-    flex: 1,
-    minWidth: 0,
+    width: '48.5%',
+    flexGrow: 1,
+    minWidth: 140,
     backgroundColor: Colors.light.surface,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: Colors.light.outline,
-    paddingHorizontal: 10,
-    paddingVertical: 12,
-    justifyContent: 'flex-start',
-    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    justifyContent: 'center',
+    gap: 5,
   },
   value: {
-    fontSize: 17,
-    lineHeight: 21,
-    fontWeight: '600',
+    fontSize: 20,
+    lineHeight: 24,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
-  },
-  textBlock: {
-    gap: 2,
   },
   label: {
-    fontSize: 12.5,
-    lineHeight: 16.5,
-    fontWeight: '400',
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: '500',
     color: Colors.light.text,
-  },
-  sublabel: {
-    fontSize: 12,
-    lineHeight: 16,
-    color: Colors.light.textSecondary,
-    fontVariant: ['tabular-nums'],
   },
 });

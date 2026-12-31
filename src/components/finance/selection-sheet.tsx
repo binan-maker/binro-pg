@@ -10,7 +10,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing, Typography } from '@/constants/theme';
 
 export type SelectionOption = {
   value: string;
@@ -130,7 +130,7 @@ export function SelectionSheet({
 const styles = StyleSheet.create({
   sheet: {
     width: '100%',
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: Spacing.four,

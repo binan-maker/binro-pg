@@ -49,7 +49,8 @@ import {
   KeyboardAwareScrollView,
   useKeyboardAwareForm,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_ROOMS, MOCK_TENANTS } from '@/data/mock-home-data';
 import { getIndianStateByCode } from '@/lib/locations';
@@ -431,7 +432,11 @@ export default function AddTenantScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
-  const params = useLocalSearchParams<{ propertyId?: string; roomId?: string }>();
+  const params = useLocalSearchParams<{
+    propertyId?: string;
+    roomId?: string;
+    bookingId?: string;
+  }>();
 
   const {
     isDemoMode,
@@ -439,9 +444,19 @@ export default function AddTenantScreen() {
     rooms,
     tenants,
     movedOutTenants,
+    bookings,
     openAddPropertyModal,
     addTenant,
   } = usePropertySelection();
+
+  const linkedBookingId =
+    typeof params.bookingId === 'string' && params.bookingId.trim()
+      ? params.bookingId.trim()
+      : undefined;
+  const linkedBooking = useMemo(
+    () => (linkedBookingId ? bookings.find((b) => b.id === linkedBookingId) ?? null : null),
+    [bookings, linkedBookingId]
+  );
 
   const excludedTenantIds = useMemo(
     () => (isDemoMode ? undefined : MOCK_TENANT_IDS),
@@ -498,9 +513,40 @@ export default function AddTenantScreen() {
   }, []);
 
   const [step, setStep] = useState<TenantFormStep>(1);
-  const [form, setForm] = useState<AddTenantInput>(() =>
-    createEmptyTenantForm(initialDefaults)
-  );
+  const [form, setForm] = useState<AddTenantInput>(() => {
+    const base = createEmptyTenantForm(initialDefaults);
+    if (linkedBooking && linkedBooking.status === 'accepted' && !linkedBooking.linkedTenantId) {
+      const matchedRoom = usableRooms.find((r) => r.id === linkedBooking.roomId);
+      const roomValid = matchedRoom && matchedRoom.propertyId === linkedBooking.propertyId;
+      return {
+        ...base,
+        fullName: linkedBooking.fullName,
+        phoneCountryCode: linkedBooking.phoneCountryCode || base.phoneCountryCode,
+        phoneNumber: linkedBooking.phoneNumber,
+        email: linkedBooking.email ?? '',
+        gender: linkedBooking.gender ?? '',
+        rentalType: linkedBooking.rentalType ?? '',
+        propertyId: properties.some((p) => p.id === linkedBooking.propertyId)
+          ? linkedBooking.propertyId
+          : base.propertyId,
+        roomId: roomValid ? matchedRoom.id : base.roomId,
+        joiningDate:
+          linkedBooking.expectedMoveInDate && isValidDateString(linkedBooking.expectedMoveInDate)
+            ? linkedBooking.expectedMoveInDate
+            : base.joiningDate,
+        rentAmount:
+          linkedBooking.expectedRentAmount !== undefined && linkedBooking.expectedRentAmount > 0
+            ? String(linkedBooking.expectedRentAmount)
+            : base.rentAmount,
+        securityDeposit:
+          linkedBooking.expectedDepositAmount !== undefined &&
+          linkedBooking.expectedDepositAmount > 0
+            ? String(linkedBooking.expectedDepositAmount)
+            : base.securityDeposit,
+      };
+    }
+    return base;
+  });
   const [errors, setErrors] = useState<TenantFormErrors>({});
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -765,7 +811,10 @@ export default function AddTenantScreen() {
     savingRef.current = true;
     setIsSubmitting(true);
 
-    const result = addTenant(form);
+    const result = addTenant(
+      form,
+      linkedBookingId ? { bookingId: linkedBookingId } : undefined
+    );
     if (!result.ok) {
       savingRef.current = false;
       setIsSubmitting(false);
@@ -829,6 +878,7 @@ export default function AddTenantScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="addTenantBgGrad" />
       <KeyboardAwareForm bottomSafeAreaInset={0}>
         {/* Header */}
         <View style={styles.headerWrap}>
@@ -1927,12 +1977,12 @@ export default function AddTenantScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   headerWrap: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
@@ -2067,7 +2117,7 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     flexGrow: 1,

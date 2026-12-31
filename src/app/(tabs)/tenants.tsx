@@ -1,14 +1,17 @@
 import { useRouter } from 'expo-router';
 import {
+  ArrowRightCircle,
   Building2,
-  CalendarClock,
+  CalendarPlus,
   ChevronDown,
   Home,
   MessageCircle,
   Phone,
   SearchX,
+  SlidersHorizontal,
   UserPlus,
   Users,
+  Zap,
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
@@ -24,6 +27,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BookingsFilterSheet } from '@/components/bookings/bookings-filter-sheets';
 import { FinanceSearchBar } from '@/components/finance/finance-search-bar';
 import {
   ActionNoticeModal,
@@ -31,6 +35,7 @@ import {
 } from '@/components/home/action-notice-modal';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
+import { TenantsFilterSheet } from '@/components/tenants/tenants-filter-sheet';
 import { TenantsSectionTabs } from '@/components/tenants/tenants-section-tabs';
 import {
   TenantsErrorState,
@@ -38,21 +43,34 @@ import {
 } from '@/components/tenants/tenants-state-views';
 import { TenantsSummaryRow } from '@/components/tenants/tenants-summary-row';
 import {
+  BrandedBodyFade,
+  BrandedTopSafeAreaTint,
+} from '@/components/ui/branded-screen-background';
+import {
   STICKY_HEADER_TOP_COLOR,
   StickyHeaderBottomFade,
   StickyHeaderSurface,
 } from '@/components/ui/sticky-header-surface';
-import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
+import {
+  computeBookingsSummary,
+  countActiveBookingFilters,
+  createDefaultBookingFilters,
+  filterAndSortBookings,
+} from '@/lib/bookings';
 import { formatInrAmount } from '@/lib/room-form';
 import { formatTenantPhone } from '@/lib/tenant-form';
+import type { BookingFilterState } from '@/types/bookings';
 import { ALL_PROPERTIES_ID } from '@/types/home';
-import type { TenantsSectionTab } from '@/types/tenants';
-import { filterByProperty } from '@/utils/finance';
+import type { TenantsFilterState, TenantsSectionTab } from '@/types/tenants';
+import { filterByProperty, formatShortDate } from '@/utils/finance';
 import {
   computeTenantsSummary,
-  matchesTenantSearch,
+  countActiveTenantFilters,
+  createDefaultTenantFilters,
+  filterAndSortTenants,
 } from '@/utils/tenants';
 
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
@@ -82,6 +100,7 @@ export default function TenantsScreen() {
     rooms,
     tenants,
     staff,
+    bookings,
     activeTenantStatuses,
     selectedPropertyId,
     selectedPropertyLabel,
@@ -92,11 +111,29 @@ export default function TenantsScreen() {
 
   const [activeSection, setActiveSection] = useState<TenantsSectionTab>('tenants');
   const [searchQuery, setSearchQuery] = useState('');
+  const [bookingSearchQuery, setBookingSearchQuery] = useState('');
+  const [tenantFilters, setTenantFilters] = useState<TenantsFilterState>(() =>
+    createDefaultTenantFilters()
+  );
+  const [bookingFilters, setBookingFilters] = useState<BookingFilterState>(() =>
+    createDefaultBookingFilters()
+  );
+  const [tenantFilterSheetVisible, setTenantFilterSheetVisible] = useState(false);
+  const [bookingFilterSheetVisible, setBookingFilterSheetVisible] = useState(false);
   const [propertySheetVisible, setPropertySheetVisible] = useState(false);
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
+
+  const activeTenantFilterCount = useMemo(
+    () => countActiveTenantFilters(tenantFilters),
+    [tenantFilters]
+  );
+  const activeBookingFilterCount = useMemo(
+    () => countActiveBookingFilters(bookingFilters),
+    [bookingFilters]
+  );
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const next = event.nativeEvent.contentOffset.y > 4;
@@ -121,10 +158,24 @@ export default function TenantsScreen() {
       computeTenantsSummary(
         activeDataset,
         activeTenantStatuses,
-        selectedPropertyId
+        selectedPropertyId,
+        bookings
       ),
-    [activeDataset, activeTenantStatuses, selectedPropertyId]
+    [activeDataset, activeTenantStatuses, selectedPropertyId, bookings]
   );
+
+  const bookingsSummary = useMemo(
+    () => computeBookingsSummary(bookings, selectedPropertyId),
+    [bookings, selectedPropertyId]
+  );
+
+  const availableRoomNumbers = useMemo(() => {
+    const set = new Set<string>();
+    for (const room of activeDataset.rooms) {
+      if (room.roomNumber?.trim()) set.add(room.roomNumber.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [activeDataset.rooms]);
 
   const activeTenantsList = useMemo(() => {
     const propertyMap = new Map(properties.map((p) => [p.id, p.name]));
@@ -132,11 +183,14 @@ export default function TenantsScreen() {
     const dueByTenant = new Map<string, number>();
 
     for (const record of activeDataset.financialRecords) {
-      if (record.type !== 'due' || !record.tenantId) continue;
+      if (record.type !== 'due' || record.paymentStatus === 'paid' || !record.tenantId) continue;
       dueByTenant.set(record.tenantId, (dueByTenant.get(record.tenantId) ?? 0) + record.amount);
     }
 
-    return filterByProperty(activeDataset.tenants, selectedPropertyId).map((tenant) => {
+    const baseScope =
+      tenantFilters.propertyIds.length > 0 ? ALL_PROPERTIES_ID : selectedPropertyId;
+
+    return filterByProperty(activeDataset.tenants, baseScope).map((tenant) => {
       const status = statusMap.get(tenant.id);
       const displayPhone =
         tenant.phone ||
@@ -157,17 +211,39 @@ export default function TenantsScreen() {
         isNotice: status === 'notice' || status === 'ready_to_move_out',
       };
     });
-  }, [activeDataset.financialRecords, activeDataset.tenants, activeTenantStatuses, properties, selectedPropertyId]);
+  }, [
+    activeDataset.financialRecords,
+    activeDataset.tenants,
+    activeTenantStatuses,
+    properties,
+    selectedPropertyId,
+    tenantFilters.propertyIds.length,
+  ]);
 
   const trimmedSearchQuery = searchQuery.trim();
   const isSearching = trimmedSearchQuery.length > 0;
 
   const filteredActiveTenants = useMemo(
     () =>
-      isSearching
-        ? activeTenantsList.filter((item) => matchesTenantSearch(item.tenant, searchQuery))
-        : activeTenantsList,
-    [activeTenantsList, isSearching, searchQuery]
+      filterAndSortTenants({
+        items: activeTenantsList,
+        statusAssignments: activeTenantStatuses,
+        financialRecords: activeDataset.financialRecords,
+        searchQuery,
+        filters: tenantFilters,
+      }),
+    [activeTenantsList, activeTenantStatuses, activeDataset.financialRecords, searchQuery, tenantFilters]
+  );
+
+  const filteredBookings = useMemo(
+    () =>
+      filterAndSortBookings({
+        bookings,
+        selectedPropertyId,
+        searchQuery: bookingSearchQuery,
+        filters: bookingFilters,
+      }),
+    [bookings, selectedPropertyId, bookingSearchQuery, bookingFilters]
   );
 
   const totalSearchMatches = filteredActiveTenants.length;
@@ -228,15 +304,6 @@ export default function TenantsScreen() {
     }
   };
 
-  const handlePressSearch = () => {
-    setNotice({
-      title: 'Search — Specification Pending',
-      message:
-        'Search fields and filtering behaviour for Tenants and Next Booking will be finalized during detailed UI planning.',
-      note: 'No search criteria have been invented or enabled yet.',
-    });
-  };
-
   const handleAddNewProperty = () => {
     openAddPropertyModal();
   };
@@ -252,10 +319,22 @@ export default function TenantsScreen() {
     router.push('/tenants/add-tenant');
   };
 
+  const handlePressNewBooking = () => {
+    if (selectedPropertyId && selectedPropertyId !== ALL_PROPERTIES_ID) {
+      router.push({
+        pathname: '/bookings/new',
+        params: { propertyId: selectedPropertyId },
+      });
+      return;
+    }
+    router.push('/bookings/new');
+  };
+
   const hasProperties = properties.length > 0;
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedTopSafeAreaTint />
       <View style={styles.container}>
         <StickyHeaderSurface gradientId="tenantsHeaderGrad" paddingBottom={12} gap={10}>
           <View style={styles.topHeader}>
@@ -287,27 +366,67 @@ export default function TenantsScreen() {
           />
 
           {activeSection === 'tenants' ? (
-            <FinanceSearchBar
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder='Search "Ahmed" or "Room 101"'
-              accessibilityLabel='Search "Ahmed" or "Room 101"'
-            />
-          ) : (
-            <Pressable
-              onPress={handlePressSearch}
-              accessibilityRole="button"
-              accessibilityLabel="Search next bookings — specification pending"
-              style={({ pressed }) => [pressed && styles.pressed]}>
-              <View pointerEvents="none">
+            <View style={styles.searchFilterRow}>
+              <View style={styles.searchFlex}>
                 <FinanceSearchBar
-                  value=""
-                  onChangeText={() => {}}
-                  placeholder="Search next bookings (coming soon)..."
-                  accessibilityLabel="Search input placeholder"
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  placeholder='Search "Raghav" or "Room 101"'
+                  accessibilityLabel='Search tenants by name or room'
                 />
               </View>
-            </Pressable>
+              <Pressable
+                onPress={() => setTenantFilterSheetVisible(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Filter tenants"
+                style={({ pressed }) => [
+                  styles.filterIconBtn,
+                  activeTenantFilterCount > 0 && styles.filterIconBtnActive,
+                  pressed && styles.pressed,
+                ]}>
+                <SlidersHorizontal
+                  size={18}
+                  color={activeTenantFilterCount > 0 ? Colors.light.primary : Colors.light.text}
+                  strokeWidth={2}
+                />
+                {activeTenantFilterCount > 0 ? (
+                  <View style={styles.filterBadge}>
+                    <Text style={styles.filterBadgeText}>{activeTenantFilterCount}</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
+          ) : (
+            <View style={styles.searchFilterRow}>
+              <View style={styles.searchFlex}>
+                <FinanceSearchBar
+                  value={bookingSearchQuery}
+                  onChangeText={setBookingSearchQuery}
+                  placeholder='Search "Raghav" or "Room 101"'
+                  accessibilityLabel='Search bookings by name, phone, or room'
+                />
+              </View>
+              <Pressable
+                onPress={() => setBookingFilterSheetVisible(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Filter bookings"
+                style={({ pressed }) => [
+                  styles.filterIconBtn,
+                  activeBookingFilterCount > 0 && styles.filterIconBtnActive,
+                  pressed && styles.pressed,
+                ]}>
+                <SlidersHorizontal
+                  size={18}
+                  color={activeBookingFilterCount > 0 ? Colors.light.primary : Colors.light.text}
+                  strokeWidth={2}
+                />
+                {activeBookingFilterCount > 0 ? (
+                  <View style={styles.filterBadge}>
+                    <Text style={styles.filterBadgeText}>{activeBookingFilterCount}</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
           )}
         </StickyHeaderSurface>
 
@@ -322,6 +441,7 @@ export default function TenantsScreen() {
             scrollEventThrottle={32}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}>
+            <BrandedBodyFade gradientId="tenantsBodyTopGradient" />
             <View style={styles.bodyInner}>
 
             {isLoading ? (
@@ -345,24 +465,27 @@ export default function TenantsScreen() {
               <View style={styles.sectionBody}>
                 <TenantsSummaryRow summary={summary} />
 
-                {isSearching && totalSearchMatches === 0 ? (
+                {(isSearching || activeTenantFilterCount > 0) && totalSearchMatches === 0 ? (
                   <View style={styles.emptyCard}>
                     <View style={styles.emptyIconWrap}>
                       <SearchX size={22} color={Colors.light.primary} strokeWidth={1.9} />
                     </View>
                     <Text style={styles.emptyTitle}>No matching tenants</Text>
                     <Text style={styles.emptyMessage}>
-                      No tenants match &ldquo;{trimmedSearchQuery}&rdquo; in {selectedPropertyLabel}.
+                      No tenants match your current search or filters in {selectedPropertyLabel}.
                     </Text>
                     <Pressable
-                      onPress={() => setSearchQuery('')}
+                      onPress={() => {
+                        setSearchQuery('');
+                        setTenantFilters(createDefaultTenantFilters());
+                      }}
                       accessibilityRole="button"
-                      accessibilityLabel="Clear search"
+                      accessibilityLabel="Clear search and filters"
                       style={({ pressed }) => [
                         styles.clearSearchButton,
                         pressed && styles.pressed,
                       ]}>
-                      <Text style={styles.clearSearchButtonText}>Clear search</Text>
+                      <Text style={styles.clearSearchButtonText}>Reset search & filters</Text>
                     </Pressable>
                   </View>
                 ) : (
@@ -492,15 +615,159 @@ export default function TenantsScreen() {
               </View>
             ) : (
               <View style={styles.sectionBody}>
-                <View style={styles.pendingCard}>
-                  <View style={styles.pendingIconWrap}>
-                    <CalendarClock size={24} color={Colors.light.primary} strokeWidth={1.9} />
+                {/* 3 Booking Summary Cards */}
+                <View style={styles.bookingSummaryRow}>
+                  <View style={styles.bookingSummaryCard}>
+                    <Text style={[styles.bookingSummaryValue, { color: Colors.light.primary }]}>
+                      {bookingsSummary.todayCount}
+                    </Text>
+                    <Text style={styles.bookingSummaryLabel}>Today Booking</Text>
                   </View>
-                  <Text style={styles.pendingTitle}>Next Booking — Specification Pending</Text>
-                  <Text style={styles.pendingMessage}>
-                    Booking fields, summary figures, and booking workflows have not yet been specified in PLAN.md. No placeholder bookings or unapproved actions are shown here.
-                  </Text>
+                  <View style={styles.bookingSummaryCard}>
+                    <Text style={[styles.bookingSummaryValue, { color: Colors.light.primary }]}>
+                      {bookingsSummary.yesterdayCount}
+                    </Text>
+                    <Text style={styles.bookingSummaryLabel}>Yesterday Booking</Text>
+                  </View>
+                  <View style={styles.bookingSummaryCard}>
+                    <Text style={[styles.bookingSummaryValue, { color: Colors.light.primary }]}>
+                      {bookingsSummary.last7DaysCount}
+                    </Text>
+                    <Text style={styles.bookingSummaryLabel}>7 Day Booking</Text>
+                  </View>
                 </View>
+
+                {/* Move-In History Banner */}
+                <Pressable
+                  onPress={() => router.push('/bookings/history')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Move-In History"
+                  style={({ pressed }) => [styles.historyBanner, pressed && styles.pressed]}>
+                  <View style={styles.historyBannerLeft}>
+                    <Zap size={16} color={Colors.light.due} strokeWidth={2.4} />
+                    <Text style={styles.historyBannerText}>Move-In History</Text>
+                  </View>
+                  <ArrowRightCircle size={18} color={Colors.light.due} strokeWidth={2.1} />
+                </Pressable>
+
+                {filteredBookings.length === 0 ? (
+                  <View style={styles.emptyCard}>
+                    <View style={styles.emptyIconWrap}>
+                      <CalendarPlus size={22} color={Colors.light.primary} strokeWidth={1.9} />
+                    </View>
+                    <Text style={styles.emptyTitle}>No bookings found</Text>
+                    <Text style={styles.emptyMessage}>
+                      {bookingSearchQuery.trim() || activeBookingFilterCount > 0
+                        ? 'Try clearing your booking search or filters.'
+                        : 'Tap New Booking to reserve a bed and manage move-ins.'}
+                    </Text>
+                    {bookingSearchQuery.trim() || activeBookingFilterCount > 0 ? (
+                      <Pressable
+                        onPress={() => {
+                          setBookingSearchQuery('');
+                          setBookingFilters(createDefaultBookingFilters());
+                        }}
+                        style={({ pressed }) => [
+                          styles.clearSearchButton,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text style={styles.clearSearchButtonText}>Reset search & filters</Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : (
+                  <View style={styles.activeList}>
+                    {filteredBookings.map((booking) => {
+                      const isMovedIn = Boolean(booking.linkedTenantId);
+                      const statusLabel = isMovedIn
+                        ? 'Moved In'
+                        : booking.status === 'accepted'
+                          ? 'Accepted'
+                          : booking.status === 'cancelled'
+                            ? 'Cancelled'
+                            : 'Waiting';
+                      return (
+                        <View key={booking.id} style={styles.bookingCard}>
+                          <View style={styles.bookingCardTop}>
+                            <TenantAvatar name={booking.fullName} size={46} />
+                            <View style={styles.bookingCardInfo}>
+                              <View style={styles.bookingCardHeaderRow}>
+                                <Text style={styles.bookingName} numberOfLines={1}>
+                                  {booking.fullName}
+                                </Text>
+                                <View
+                                  style={[
+                                    styles.bookingStatusPill,
+                                    isMovedIn
+                                      ? styles.badgeOk
+                                      : booking.status === 'accepted'
+                                        ? styles.bookingBadgeAccepted
+                                        : booking.status === 'cancelled'
+                                          ? styles.bookingBadgeCancelled
+                                          : styles.badgeDue,
+                                  ]}>
+                                  <Text
+                                    style={[
+                                      styles.bookingStatusText,
+                                      isMovedIn
+                                        ? styles.badgeOkText
+                                        : booking.status === 'accepted'
+                                          ? styles.bookingBadgeAcceptedText
+                                          : booking.status === 'cancelled'
+                                            ? styles.bookingBadgeCancelledText
+                                            : styles.badgeDueText,
+                                    ]}>
+                                    {statusLabel}
+                                  </Text>
+                                </View>
+                              </View>
+                              <View style={styles.bookingMetaInline}>
+                                <Phone size={12.5} color={Colors.light.primary} />
+                                <Text style={styles.bookingMetaText}>{booking.phone}</Text>
+                                <Home size={12.5} color={Colors.light.primary} />
+                                <Text style={styles.bookingMetaText}>Room {booking.roomNumber}</Text>
+                              </View>
+                            </View>
+                          </View>
+
+                          <View style={styles.bookingCardBottom}>
+                            <View style={styles.bookingDateCol}>
+                              <Text style={styles.bookingDateLabel}>Booking Date :</Text>
+                              <Text style={styles.bookingDateValue}>
+                                {formatShortDate(booking.bookingDate)}
+                              </Text>
+                            </View>
+                            <View style={styles.bookingDateCol}>
+                              <Text style={styles.bookingDateLabel}>Joining Date :</Text>
+                              <Text style={styles.bookingDateValue}>
+                                {formatShortDate(booking.expectedMoveInDate)}
+                              </Text>
+                            </View>
+                            <Pressable
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/bookings/[bookingId]',
+                                  params: { bookingId: booking.id },
+                                })
+                              }
+                              accessibilityRole="button"
+                              accessibilityLabel={`Review booking for ${booking.fullName}`}
+                              style={({ pressed }) => [
+                                styles.reviewBtn,
+                                pressed && styles.pressed,
+                              ]}>
+                              <Text style={styles.reviewBtnText}>Review</Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      );
+                    })}
+                    <Text style={styles.bookingCountFooter}>
+                      Showing all {filteredBookings.length}{' '}
+                      {filteredBookings.length === 1 ? 'item' : 'items'}
+                    </Text>
+                  </View>
+                )}
               </View>
             )}
 
@@ -516,16 +783,22 @@ export default function TenantsScreen() {
         </View>
 
         <Pressable
-          onPress={handlePressAddTenant}
+          onPress={activeSection === 'tenants' ? handlePressAddTenant : handlePressNewBooking}
           accessibilityRole="button"
-          accessibilityLabel="Add Tenant"
+          accessibilityLabel={activeSection === 'tenants' ? 'Add Tenant' : 'New Booking'}
           style={({ pressed }) => [
             styles.fab,
             { bottom: fabBottomOffset },
             pressed && styles.fabPressed,
           ]}>
-          <UserPlus size={19} color={Colors.light.surface} strokeWidth={2.2} />
-          <Text style={styles.fabLabel}>Add Tenant</Text>
+          {activeSection === 'tenants' ? (
+            <UserPlus size={19} color={Colors.light.surface} strokeWidth={2.2} />
+          ) : (
+            <CalendarPlus size={19} color={Colors.light.surface} strokeWidth={2.2} />
+          )}
+          <Text style={styles.fabLabel}>
+            {activeSection === 'tenants' ? 'Add Tenant' : 'New Booking'}
+          </Text>
         </Pressable>
       </View>
 
@@ -536,6 +809,24 @@ export default function TenantsScreen() {
         onClose={() => setPropertySheetVisible(false)}
         onSelect={selectProperty}
         onAddNewProperty={handleAddNewProperty}
+      />
+
+      <TenantsFilterSheet
+        visible={tenantFilterSheetVisible}
+        filters={tenantFilters}
+        properties={properties}
+        availableRooms={availableRoomNumbers}
+        onApply={setTenantFilters}
+        onClose={() => setTenantFilterSheetVisible(false)}
+      />
+
+      <BookingsFilterSheet
+        visible={bookingFilterSheetVisible}
+        filters={bookingFilters}
+        properties={properties}
+        availableRooms={availableRoomNumbers}
+        onApply={setBookingFilters}
+        onClose={() => setBookingFilterSheetVisible(false)}
       />
 
       <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
@@ -551,15 +842,16 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     position: 'relative',
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollArea: {
     flex: 1,
     position: 'relative',
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollView: {
     flex: 1,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollContent: {
     paddingBottom: 118,
@@ -863,5 +1155,191 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.74,
+  },
+  searchFilterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  searchFlex: {
+    flex: 1,
+  },
+  filterIconBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: Colors.light.surface,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterIconBtnActive: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primaryMuted,
+  },
+  filterBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: Colors.light.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  filterBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: Colors.light.surface,
+  },
+  bookingSummaryRow: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  bookingSummaryCard: {
+    flex: 1,
+    backgroundColor: Colors.light.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    gap: 5,
+  },
+  bookingSummaryValue: {
+    fontSize: 18,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  bookingSummaryLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: Colors.light.text,
+  },
+  historyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FEF6E4',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#F3D28A',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  historyBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  historyBannerText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#9A6300',
+  },
+  bookingCard: {
+    backgroundColor: Colors.light.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    padding: 14,
+    gap: 12,
+  },
+  bookingCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  bookingCardInfo: {
+    flex: 1,
+    gap: 6,
+  },
+  bookingCardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  bookingName: {
+    flex: 1,
+    fontSize: 15.5,
+    fontWeight: '700',
+    color: Colors.light.text,
+  },
+  bookingStatusPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  bookingBadgeAccepted: {
+    backgroundColor: Colors.light.primaryMuted,
+  },
+  bookingBadgeCancelled: {
+    backgroundColor: Colors.light.expenseMuted,
+  },
+  bookingStatusText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  bookingBadgeAcceptedText: {
+    color: Colors.light.primary,
+  },
+  bookingBadgeCancelledText: {
+    color: Colors.light.expense,
+  },
+  bookingMetaInline: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bookingMetaText: {
+    fontSize: 12.5,
+    color: Colors.light.textSecondary,
+    marginRight: 4,
+  },
+  bookingCardBottom: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.light.border,
+    gap: 8,
+  },
+  bookingDateCol: {
+    gap: 2,
+  },
+  bookingDateLabel: {
+    fontSize: 11.5,
+    color: Colors.light.textMuted,
+    fontWeight: '500',
+  },
+  bookingDateValue: {
+    fontSize: 13,
+    color: Colors.light.text,
+    fontWeight: '600',
+  },
+  reviewBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.surface,
+  },
+  reviewBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: Colors.light.primary,
+  },
+  bookingCountFooter: {
+    fontSize: 12.5,
+    color: Colors.light.textMuted,
+    textAlign: 'center',
+    marginTop: 4,
   },
 });

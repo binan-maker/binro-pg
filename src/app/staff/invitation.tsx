@@ -26,7 +26,8 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import {
@@ -75,6 +76,7 @@ export default function StaffInvitationScreen() {
   if (!invitation) {
     return (
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="staffInviteEmptyBgGrad" />
         <View style={styles.header}>
           <View style={styles.headerInner}>
             <Pressable
@@ -146,6 +148,7 @@ export default function StaffInvitationScreen() {
   if (acceptedMembership) {
     return (
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="staffInviteAcceptedBgGrad" />
         <View style={styles.header}>
           <View style={styles.headerInner}>
             <Text style={styles.headerTitle}>Welcome to BinRo PG</Text>
@@ -199,6 +202,7 @@ export default function StaffInvitationScreen() {
   if (declinedDone) {
     return (
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="staffInviteDeclinedBgGrad" />
         <View style={styles.header}>
           <View style={styles.headerInner}>
             <Pressable
@@ -234,6 +238,7 @@ export default function StaffInvitationScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="staffInviteBgGrad" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
           <Pressable
@@ -393,12 +398,12 @@ function InfoRow({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   header: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
   },
@@ -425,7 +430,7 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     paddingHorizontal: Spacing.three,
@@ -625,7 +630,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: Spacing.four,
     gap: 12,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   centerTitle: {
     fontSize: 18,

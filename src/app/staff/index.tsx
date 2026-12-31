@@ -22,7 +22,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
   ActionNoticeModal,
@@ -36,7 +35,8 @@ import {
   type StaffStatusFilter,
 } from '@/components/staff/staff-sheets';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
   formatStaffWorksInLabel,
@@ -51,7 +51,6 @@ import {
 import { ALL_PROPERTIES_ID, type MockStaffMember, type StaffStatus, type StaffType } from '@/types/home';
 import { sanitizePhoneForDial, sanitizePhoneForWhatsApp } from '@/utils/tenant-details';
 
-const HEADER_BLUE_START = '#CFE2FF';
 
 export default function ManageStaffScreen() {
   const router = useRouter();
@@ -237,30 +236,9 @@ export default function ManageStaffScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      {insets.top > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.safeAreaTint,
-            { height: insets.top, backgroundColor: HEADER_BLUE_START },
-          ]}
-        />
-      ) : null}
+      <BrandedScreenBackground gradientId="manageStaffBgGrad" />
 
-      {/* Soft blue gradient header + tabs matching image_660b4ddd.png */}
       <View style={styles.heroHeaderWrap}>
-        <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <Svg width="100%" height="100%" preserveAspectRatio="none">
-            <Defs>
-              <LinearGradient id="manageStaffGrad" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={HEADER_BLUE_START} stopOpacity={1} />
-                <Stop offset="0.58" stopColor="#E6F0FF" stopOpacity={0.95} />
-                <Stop offset="1" stopColor="#FFFFFF" stopOpacity={1} />
-              </LinearGradient>
-            </Defs>
-            <Rect x="0" y="0" width="100%" height="100%" fill="url(#manageStaffGrad)" />
-          </Svg>
-        </View>
 
         <View style={styles.headerInner}>
           <View style={styles.topRow}>
@@ -620,14 +598,7 @@ export default function ManageStaffScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
-  },
-  safeAreaTint: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 0,
+    backgroundColor: BrandedBackground.baseColor,
   },
   heroHeaderWrap: {
     paddingHorizontal: Spacing.three,
@@ -718,7 +689,7 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     paddingHorizontal: Spacing.three,

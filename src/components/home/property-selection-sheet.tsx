@@ -11,7 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors } from '@/constants/theme';
+import { BrandedBackground, Colors } from '@/constants/theme';
 import { ALL_PROPERTIES_ID, type MockProperty } from '@/types/home';
 
 type PropertySelectionSheetProps = {
@@ -26,7 +26,7 @@ type PropertySelectionSheetProps = {
 const SHEET_DISMISS_DELAY_MS = 220;
 
 const SHEET_COLORS = {
-  background: Colors.light.surface,
+  background: BrandedBackground.baseColor,
   handle: Colors.light.primaryLight,
   title: Colors.light.text,
   closeStroke: Colors.light.text,

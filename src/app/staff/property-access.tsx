@@ -17,7 +17,8 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
   computePropertyAccessDiff,
@@ -105,6 +106,7 @@ export default function StaffPropertyAccessScreen() {
   if (!member) {
     return (
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="staffAccessEmptyBgGrad" />
         <View style={styles.header}>
           <View style={styles.headerInner}>
             <Pressable
@@ -127,6 +129,7 @@ export default function StaffPropertyAccessScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="staffAccessBgGrad" />
       {/* Header matching image_70281c47.png & image_08349840.png */}
       <View style={styles.header}>
         <View style={styles.headerInner}>
@@ -316,12 +319,12 @@ export default function StaffPropertyAccessScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   header: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingVertical: 12,
   },
@@ -358,7 +361,7 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: 'transparent',
   },
   topControls: {
     paddingHorizontal: Spacing.three,

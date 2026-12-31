@@ -3,7 +3,8 @@ import { useEffect, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 
 /**
@@ -34,6 +35,7 @@ export default function AuthCallbackScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="authCallbackBgGrad" />
       <View style={styles.container}>
         <ActivityIndicator size="large" color={Colors.light.primary} />
         <Text style={styles.statusText}>Completing sign-in…</Text>
@@ -45,7 +47,7 @@ export default function AuthCallbackScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   container: {
     flex: 1,

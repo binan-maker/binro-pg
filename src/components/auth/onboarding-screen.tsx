@@ -11,12 +11,13 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
   useKeyboardAwareForm,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import {
   INDIA_COUNTRY_CODE,
@@ -43,6 +44,7 @@ export function OnboardingScreen() {
 
   return (
     <SafeAreaView edges={['top', 'right', 'bottom', 'left']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="onboardingScreenBgGrad" />
       <KeyboardAwareForm bottomSafeAreaInset={insets.bottom}>
         <OnboardingFormContent />
       </KeyboardAwareForm>
@@ -409,7 +411,7 @@ function OnboardingFormContent() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollView: {
     flex: 1,

@@ -49,11 +49,15 @@ import {
 } from '@/components/home/home-state-views';
 import { PropertySelectionSheet } from '@/components/home/property-selection-sheet';
 import {
+  BrandedBodyFade,
+  BrandedTopSafeAreaTint,
+} from '@/components/ui/branded-screen-background';
+import {
   STICKY_HEADER_TOP_COLOR,
   StickyHeaderBottomFade,
   StickyHeaderSurface,
 } from '@/components/ui/sticky-header-surface';
-import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import type { FinanceTab, PendingDueTenantItem } from '@/types/home';
 import {
@@ -96,6 +100,7 @@ export default function FinanceScreen() {
     properties,
     rooms,
     tenants,
+    movedOutTenants,
     staff,
     selectedPropertyId,
     selectedPropertyLabel,
@@ -154,10 +159,15 @@ export default function FinanceScreen() {
       properties,
       rooms: rooms.filter((r) => propertyIds.has(r.propertyId)),
       tenants: tenants.filter((t) => propertyIds.has(t.propertyId)),
+      movedOutTenants: movedOutTenants.filter(
+        (t) =>
+          propertyIds.has(t.propertyId) ||
+          (t.previousPropertyIds?.some((prevId) => propertyIds.has(prevId)) ?? false)
+      ),
       staff: staff.filter((s) => propertyIds.has(s.propertyId)),
       financialRecords: financialRecords.filter((f) => propertyIds.has(f.propertyId)),
     };
-  }, [properties, rooms, tenants, staff, financialRecords]);
+  }, [properties, rooms, tenants, movedOutTenants, staff, financialRecords]);
 
   const metrics = useMemo(
     () => computeFinanceMetrics(activeDataset.financialRecords, selectedPropertyId),
@@ -453,6 +463,7 @@ export default function FinanceScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedTopSafeAreaTint />
       <StickyHeaderSurface gradientId="financeHeaderGrad" paddingBottom={12} gap={10}>
         <View style={styles.topHeader}>
           <Text style={styles.title}>Finance</Text>
@@ -498,6 +509,7 @@ export default function FinanceScreen() {
           scrollEventThrottle={32}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
+          <BrandedBodyFade gradientId="financeBodyTopGradient" />
           <View style={styles.bodyInner}>
             {isLoading ? (
               <HomeLoadingState />
@@ -641,11 +653,11 @@ const styles = StyleSheet.create({
   scrollArea: {
     flex: 1,
     position: 'relative',
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollView: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: BrandedBackground.baseColor,
   },
   scrollContent: {
     paddingBottom: 118,

@@ -41,7 +41,8 @@ import { TenantDueActionSheet } from '@/components/tenants/details/tenant-due-ac
 import { UseDepositSheet } from '@/components/tenants/details/use-deposit-sheet';
 import { BillingCycleSheet } from '@/components/tenants/tenant-picker-sheets';
 import { SectionTabs, type SectionTabOption } from '@/components/ui/section-tabs';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
@@ -239,6 +240,7 @@ export default function TenantDetailsScreen() {
   if (!tenant) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="tenantDetailsEmptyBgGrad" />
         <View style={styles.missingHeader}>
           <Pressable
             onPress={() => router.back()}
@@ -552,6 +554,7 @@ export default function TenantDetailsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="tenantDetailsBgGrad" />
       <View style={styles.container}>
         {/* Sticky White Header & 4-Tab Bar */}
         <View style={styles.stickyHeader}>
@@ -778,8 +781,8 @@ export default function TenantDetailsScreen() {
         excludedTenantIds={isDemoMode ? undefined : MOCK_TENANT_IDS}
         propertyNames={propertyMap}
         onClose={() => setShiftRoomOpen(false)}
-        onShiftRoom={(targetRoomId) => {
-          const result = moveTenantToRoom(tenant.id, targetRoomId);
+        onShiftRoom={(targetRoomId, targetPropertyId) => {
+          const result = moveTenantToRoom(tenant.id, targetRoomId, targetPropertyId);
           if (!result.ok) {
             return { ok: false, message: result.message };
           }
@@ -886,17 +889,17 @@ export default function TenantDetailsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   container: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
     position: 'relative',
   },
   stickyHeader: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     alignItems: 'center',
     zIndex: 10,
   },
@@ -932,7 +935,7 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     alignItems: 'center',
@@ -982,13 +985,13 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: Spacing.three,
     paddingVertical: 12,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
   },
   missingBody: {
     flex: 1,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: Spacing.four,

@@ -15,14 +15,12 @@ import {
   KeyboardAwareTextInput,
 } from '@/components/ui/keyboard-aware-form';
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing, Typography } from '@/constants/theme';
 import { formatInrAmount } from '@/lib/room-form';
 import type { MockFinancialRecord } from '@/types/home';
 import type { DepositDueAllocationInput } from '@/types/tenants';
 import { formatShortDate } from '@/utils/finance';
 import { getRecordAmountPaise, paiseToRupees } from '@/utils/tenant-details';
-
-const PAGE_BG = '#F2F6FE';
 
 function sanitizeDecimalInput(raw: string): string {
   const cleaned = raw.replace(/[^0-9.]/g, '');
@@ -432,7 +430,7 @@ const styles = StyleSheet.create({
   },
   sheet: {
     width: '100%',
-    backgroundColor: PAGE_BG,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     overflow: 'hidden',
@@ -684,7 +682,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   footer: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#E2E8F0',
     paddingHorizontal: 18,

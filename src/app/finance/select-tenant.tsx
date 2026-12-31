@@ -21,7 +21,8 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
   filterTenantsForSelectedRoomProperty,
@@ -203,6 +204,7 @@ export default function SelectAddDueTenantScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="selectTenantBgGrad" />
       {/* Standard full-screen stack header */}
       <View style={styles.header}>
         <View style={styles.headerInner}>
@@ -498,12 +500,12 @@ export default function SelectAddDueTenantScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   header: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingVertical: 12,
   },
@@ -540,7 +542,7 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-    backgroundColor: '#F3F7FD',
+    backgroundColor: 'transparent',
   },
   controlsWrap: {
     paddingHorizontal: Spacing.three,

@@ -1,48 +1,69 @@
 import { Platform } from 'react-native';
 
-import type {
-  MockFinancialRecord,
-  MockProperty,
-  MockRoom,
-  MockStaffMember,
-  MockTenant,
-  StaffInvitation,
-  StaffMembership,
-  StaffRoleConfig,
-} from '@/types/home';
-import type {
-  ActiveTenantStatusAssignment,
-  MovedOutTenantRecord,
-} from '@/types/tenants';
+import {
+  DEMO_SCOPE_KEY,
+  LEGACY_LIVE_SCOPE_KEY,
+  OWNER_SCOPE_PREFIX,
+  STORAGE_VERSION,
+  canWriteSnapshotToScope,
+  createWorkspaceWriteGuard,
+  evaluateLegacyWorkspaceMigration,
+  extractOwnerIdFromScopeKey,
+  getWorkspaceStorageFileName,
+  isOwnerScopeKey,
+  isValidWorkspaceSnapshot,
+  loadOrMigrateOwnerWorkspace,
+  normalizeOwnerScopeId,
+  resolveOwnerScopeKey,
+  resolveWorkspaceScopeKey,
+  sanitizeLoadedWorkspaceSnapshot,
+  type LegacyCollectionUnownedCounts,
+  type LegacyMigrationStatus,
+  type LegacyWorkspaceMigrationEvaluation,
+  type LegacyWorkspaceMigrationMetadata,
+  type LoadOrMigrateOwnerWorkspaceResult,
+  type PersistedWorkspaceSnapshot,
+  type WorkspaceScopeToken,
+  type WorkspaceSnapshotPayload,
+  type WorkspaceWriteGuard,
+} from '@/lib/workspace-isolation';
+
+export {
+  DEMO_SCOPE_KEY,
+  LEGACY_LIVE_SCOPE_KEY,
+  OWNER_SCOPE_PREFIX,
+  STORAGE_VERSION,
+  canWriteSnapshotToScope,
+  createWorkspaceWriteGuard,
+  evaluateLegacyWorkspaceMigration,
+  extractOwnerIdFromScopeKey,
+  getWorkspaceStorageFileName,
+  isOwnerScopeKey,
+  isValidWorkspaceSnapshot,
+  loadOrMigrateOwnerWorkspace,
+  normalizeOwnerScopeId,
+  resolveOwnerScopeKey,
+  resolveWorkspaceScopeKey,
+  sanitizeLoadedWorkspaceSnapshot,
+  type LegacyCollectionUnownedCounts,
+  type LegacyMigrationStatus,
+  type LegacyWorkspaceMigrationEvaluation,
+  type LegacyWorkspaceMigrationMetadata,
+  type LoadOrMigrateOwnerWorkspaceResult,
+  type PersistedWorkspaceSnapshot,
+  type WorkspaceScopeToken,
+  type WorkspaceSnapshotPayload,
+  type WorkspaceWriteGuard,
+};
 
 /**
  * Device-local workspace persistence layer for BinRo PG.
  *
  * NOTE: This persists data on the user's device only (app document directory JSON
- * file on Android/iOS, `localStorage` on web). It does NOT sync with Supabase.
- * Replace this adapter once cloud tables for properties, rooms, tenants, and
- * financial ledger records are provisioned.
+ * file on Android/iOS, `localStorage` on web). Each authenticated owner uses an
+ * isolated file (`binro-workspace-owner-{authenticatedUserId}-v1.json`).
+ * It does NOT sync with Supabase.
  */
-
-const STORAGE_VERSION = 1;
-
-export type PersistedWorkspaceSnapshot = {
-  version: number;
-  updatedAt: string;
-  properties: readonly MockProperty[];
-  rooms: readonly MockRoom[];
-  tenants: readonly MockTenant[];
-  staff?: readonly MockStaffMember[];
-  staffInvitations?: readonly StaffInvitation[];
-  staffMemberships?: readonly StaffMembership[];
-  customStaffRoles?: readonly StaffRoleConfig[];
-  activeTenantStatuses: readonly ActiveTenantStatusAssignment[];
-  movedOutTenants: readonly MovedOutTenantRecord[];
-  financialRecords: readonly MockFinancialRecord[];
-  customFloorByProperty: Readonly<Record<string, string>>;
-  customAmenitiesByProperty: Readonly<Record<string, readonly string[]>>;
-  selectedPropertyId: string;
-};
 
 type ExpoFsModule = typeof import('expo-file-system');
 
@@ -60,25 +81,9 @@ function getFileSystem(): ExpoFsModule | null {
   }
 }
 
-function getStorageFileName(scopeKey: string): string {
-  const safe = scopeKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || 'default';
-  return `binro-workspace-${safe}-v${STORAGE_VERSION}.json`;
-}
-
-function isValidSnapshot(value: unknown): value is PersistedWorkspaceSnapshot {
-  if (!value || typeof value !== 'object') return false;
-  const candidate = value as Record<string, unknown>;
-  return (
-    candidate.version === STORAGE_VERSION &&
-    Array.isArray(candidate.properties) &&
-    Array.isArray(candidate.rooms) &&
-    Array.isArray(candidate.tenants) &&
-    Array.isArray(candidate.financialRecords)
-  );
-}
-
 export function loadWorkspaceSnapshot(scopeKey: string): PersistedWorkspaceSnapshot | null {
-  const fileName = getStorageFileName(scopeKey);
+  if (!scopeKey) return null;
+  const fileName = getWorkspaceStorageFileName(scopeKey);
 
   if (Platform.OS === 'web') {
     try {
@@ -86,7 +91,7 @@ export function loadWorkspaceSnapshot(scopeKey: string): PersistedWorkspaceSnaps
       const raw = globalThis.localStorage.getItem(fileName);
       if (!raw) return null;
       const parsed: unknown = JSON.parse(raw);
-      return isValidSnapshot(parsed) ? parsed : null;
+      return sanitizeLoadedWorkspaceSnapshot(parsed, scopeKey);
     } catch {
       return null;
     }
@@ -101,7 +106,7 @@ export function loadWorkspaceSnapshot(scopeKey: string): PersistedWorkspaceSnaps
     const raw = file.textSync();
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return isValidSnapshot(parsed) ? parsed : null;
+    return sanitizeLoadedWorkspaceSnapshot(parsed, scopeKey);
   } catch {
     return null;
   }
@@ -109,13 +114,19 @@ export function loadWorkspaceSnapshot(scopeKey: string): PersistedWorkspaceSnaps
 
 export function saveWorkspaceSnapshot(
   scopeKey: string,
-  snapshot: Omit<PersistedWorkspaceSnapshot, 'version' | 'updatedAt'>
+  snapshot: WorkspaceSnapshotPayload
 ): boolean {
-  const fileName = getStorageFileName(scopeKey);
+  if (!canWriteSnapshotToScope(scopeKey, snapshot)) {
+    return false;
+  }
+
+  const expectedOwnerId = extractOwnerIdFromScopeKey(scopeKey);
+  const fileName = getWorkspaceStorageFileName(scopeKey);
   const payload: PersistedWorkspaceSnapshot = {
     version: STORAGE_VERSION,
     updatedAt: new Date().toISOString(),
     ...snapshot,
+    ...(expectedOwnerId ? { ownerId: expectedOwnerId } : {}),
   };
   const serialized = JSON.stringify(payload);
 
@@ -142,4 +153,18 @@ export function saveWorkspaceSnapshot(
   } catch {
     return false;
   }
+}
+
+/**
+ * Convenience wrapper loading (or safely migrating from legacy `'live'`) the authenticated
+ * owner's isolated workspace using the device-local storage adapter.
+ */
+export function loadOwnerWorkspace(
+  authenticatedOwnerId: string
+): LoadOrMigrateOwnerWorkspaceResult {
+  return loadOrMigrateOwnerWorkspace({
+    authenticatedOwnerId,
+    loadSnapshot: loadWorkspaceSnapshot,
+    saveSnapshot: saveWorkspaceSnapshot,
+  });
 }

@@ -7,11 +7,27 @@ import {
   type FinancialPeriod,
   type HomeDataset,
   type MockFinancialRecord,
+  type MockTenant,
   type PendingDueTenantItem,
   type QuickSummaryData,
   type QuickViewData,
   type QuickViewUnpaidTenant,
 } from '@/types/home';
+
+/**
+ * Builds a deduplicated tenant lookup map across moved-out and active tenants.
+ * Active tenants take precedence if an ID is ever present in both lists.
+ */
+export function buildFinanceTenantMap(dataset: HomeDataset): Map<string, MockTenant> {
+  const map = new Map<string, MockTenant>();
+  for (const movedOut of dataset.movedOutTenants ?? []) {
+    map.set(movedOut.id, movedOut);
+  }
+  for (const active of dataset.tenants) {
+    map.set(active.id, active);
+  }
+  return map;
+}
 
 /**
  * Strictly scopes Finance Overview cards/records to a single selected category
@@ -173,6 +189,7 @@ export function computeQuickViewSummary(
   const scopedRecords = filterByProperty(dataset.financialRecords, selectedPropertyId);
 
   const tenantMap = new Map(tenants.map((t) => [t.id, t]));
+  const allActiveTenantMap = new Map(dataset.tenants.map((t) => [t.id, t]));
   const propertyMap = new Map(dataset.properties.map((p) => [p.id, p]));
   const dueById = new Map<string, MockFinancialRecord>();
 
@@ -192,13 +209,20 @@ export function computeQuickViewSummary(
 
   for (const record of scopedRecords) {
     if (!isCurrentPeriod(record) || !record.tenantId) continue;
-    const tenant = tenantMap.get(record.tenantId);
+    const directTenant = tenantMap.get(record.tenantId);
+    const candidateTenant = directTenant ?? allActiveTenantMap.get(record.tenantId);
+    const tenant =
+      directTenant ??
+      (candidateTenant &&
+      candidateTenant.previousPropertyIds?.includes(record.propertyId)
+        ? candidateTenant
+        : undefined);
     if (!tenant) continue;
 
     if (record.type === 'due') {
       const amountPaise = getRecordPaise(record);
       if (amountPaise > 0 && record.paymentStatus !== 'paid') {
-        const propertyName = propertyMap.get(tenant.propertyId)?.name ?? 'Property';
+        const propertyName = propertyMap.get(record.propertyId)?.name ?? 'Property';
         const existing = unpaidMap.get(tenant.id);
         if (existing) {
           existing.totalAmount = toRupeesFromPaise(
@@ -220,7 +244,7 @@ export function computeQuickViewSummary(
             roomNumber: tenant.roomNumber,
             bedLabel: tenant.bedLabel,
             phone: tenant.phone || tenant.phoneNumber || undefined,
-            propertyId: tenant.propertyId,
+            propertyId: record.propertyId,
             propertyName,
             totalAmount: toRupeesFromPaise(amountPaise),
             categories: record.category ? [record.category] : [],
@@ -307,7 +331,7 @@ export function buildPendingDueTenants(
     if (!tenant) continue;
 
     const amountPaise = getRecordPaise(record);
-    const propertyName = propertyMap.get(tenant.propertyId)?.name ?? 'Property';
+    const propertyName = propertyMap.get(record.propertyId)?.name ?? 'Property';
     const rawTenantPhone = tenant.phone || tenant.phoneNumber || undefined;
     const rawTenantWhatsApp = (tenant as { whatsappNumber?: string }).whatsappNumber || undefined;
     const dueDaysOverdue =
@@ -348,7 +372,7 @@ export function buildPendingDueTenants(
         tenantName: tenant.name,
         roomNumber: tenant.roomNumber,
         bedLabel: tenant.bedLabel,
-        propertyId: tenant.propertyId,
+        propertyId: record.propertyId,
         propertyName,
         totalAmount: toRupeesFromPaise(amountPaise),
         dueCount: 1,
@@ -849,7 +873,7 @@ export function buildCollectionRecordsList(
   const hasPropertyFilter = Boolean(filters && filters.propertyIds.length > 0);
   const propertyFilterSet = new Set(filters?.propertyIds ?? []);
 
-  const tenantMap = new Map(dataset.tenants.map((t) => [t.id, t]));
+  const tenantMap = buildFinanceTenantMap(dataset);
   const propertyMap = new Map(dataset.properties.map((p) => [p.id, p]));
 
   const items: FinanceCollectionListItem[] = [];
@@ -973,7 +997,7 @@ export function buildRefundRecordsList(
   const hasPropertyFilter = Boolean(filters && filters.propertyIds.length > 0);
   const propertyFilterSet = new Set(filters?.propertyIds ?? []);
 
-  const tenantMap = new Map(dataset.tenants.map((t) => [t.id, t]));
+  const tenantMap = buildFinanceTenantMap(dataset);
   const propertyMap = new Map(dataset.properties.map((p) => [p.id, p]));
 
   const items: FinanceRefundListItem[] = [];

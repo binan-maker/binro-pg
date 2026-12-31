@@ -21,6 +21,35 @@ export type MovedOutTenantRecord = MockTenant & {
   status: 'moved_out';
 };
 
+export type TenancyHistoryEventType =
+  | 'move_in'
+  | 'room_transfer'
+  | 'property_transfer'
+  | 'checkout';
+
+/**
+ * Structured occupancy history entry linked to a tenant's permanent ID (`tenantId`).
+ * Preserves previous property, room, bed, and occupancy dates across transfers and checkout.
+ */
+export type TenancyHistoryEntry = {
+  id: string;
+  tenantId: string;
+  ownerId?: string;
+  propertyId: string;
+  roomId: string | null;
+  roomNumber: string;
+  bedLabel: string;
+  eventType: TenancyHistoryEventType;
+  startDate: string;
+  endDate: string | null;
+  previousPropertyId?: string | null;
+  previousRoomId?: string | null;
+  previousRoomNumber?: string | null;
+  previousBedLabel?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+};
+
 export type TenantStatusListItem = {
   id: string;
   propertyId: string;
@@ -37,6 +66,7 @@ export type TenantsSummaryData = {
   noticeCount: number;
   pendingDuesTenantsCount: number;
   pendingDuesAmount: number;
+  upcomingCheckInsCount: number;
 };
 
 export type TenantStatusSectionsData = {
@@ -127,3 +157,27 @@ export type UpdateCollectionInput = {
   note?: string;
 };
 
+export type TenantStatusFilter = 'all' | 'active' | 'notice' | 'ready_to_move_out';
+export type TenantDueFilter = 'all' | 'has_dues' | 'no_dues';
+export type TenantDepositFilter = 'all' | 'has_held' | 'pending_collection' | 'settled_zero';
+export type TenantMoveOutFilter = 'all' | 'has_scheduled_date' | 'no_scheduled_date';
+export type TenantSortBy =
+  | 'name_asc'
+  | 'name_desc'
+  | 'joining_newest'
+  | 'joining_oldest'
+  | 'rent_high'
+  | 'rent_low'
+  | 'dues_high';
+
+export type TenantsFilterState = {
+  propertyIds: string[];
+  roomNumbers: string[];
+  status: TenantStatusFilter;
+  dueStatus: TenantDueFilter;
+  depositStatus: TenantDepositFilter;
+  moveOut: TenantMoveOutFilter;
+  genders: import('@/types/home').TenantGender[];
+  rentalTypes: import('@/types/home').TenantRentalType[];
+  sortBy: TenantSortBy;
+};

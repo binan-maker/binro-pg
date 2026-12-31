@@ -28,7 +28,8 @@ import { EditCollectionSheet } from '@/components/tenants/details/edit-collectio
 import { RefundToTenantSheet } from '@/components/tenants/details/refund-to-tenant-sheet';
 import { TenantConfirmModal } from '@/components/tenants/details/tenant-details-modals';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
@@ -46,7 +47,7 @@ import {
 } from '@/utils/tenant-details';
 
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
-const PAGE_BG = '#F4F7FC';
+const PAGE_BG = 'transparent';
 const GREEN_SOFT_BG = '#E8F8EE';
 const GREEN_TEXT = '#15803D';
 
@@ -132,6 +133,7 @@ export default function CollectionDetailsScreen() {
     isDemoMode,
     properties,
     tenants,
+    movedOutTenants,
     financialRecords,
     updateCollection,
     deleteCollection,
@@ -154,10 +156,14 @@ export default function CollectionDetailsScreen() {
   }, [collectionId, financialRecords]);
 
   const tenant = useMemo(() => {
-    if (!collection) return null;
+    if (!collection?.tenantId) return null;
     if (!isDemoMode && MOCK_TENANT_IDS.has(collection.tenantId)) return null;
-    return tenants.find((item) => item.id === collection.tenantId) ?? null;
-  }, [collection, isDemoMode, tenants]);
+    return (
+      tenants.find((item) => item.id === collection.tenantId) ??
+      movedOutTenants.find((item) => item.id === collection.tenantId) ??
+      null
+    );
+  }, [collection, isDemoMode, movedOutTenants, tenants]);
 
   const propertyName = useMemo(() => {
     if (!collection) return 'Property';
@@ -196,6 +202,7 @@ export default function CollectionDetailsScreen() {
   if (!collection || !tenant) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="collectionDetailEmptyBgGrad" />
         <View style={styles.headerOuter}>
           <View style={styles.header}>
             <Pressable
@@ -363,6 +370,7 @@ export default function CollectionDetailsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="collectionDetailBgGrad" />
       <View style={styles.headerOuter}>
         <View style={styles.header}>
           <Pressable
@@ -677,7 +685,7 @@ export default function CollectionDetailsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: PAGE_BG,
+    backgroundColor: BrandedBackground.baseColor,
   },
   headerOuter: {
     alignItems: 'center',

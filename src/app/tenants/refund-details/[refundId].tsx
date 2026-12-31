@@ -16,7 +16,8 @@ import {
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
 import { formatInrAmount } from '@/lib/room-form';
@@ -29,7 +30,7 @@ import {
 } from '@/utils/tenant-details';
 
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
-const PAGE_BG = '#F4F7FC';
+const PAGE_BG = 'transparent';
 const TEAL_PRIMARY = '#0D9488';
 const TEAL_SOFT_BG = '#E6F7F5';
 const GREEN_SOFT_BG = '#E8F8EE';
@@ -41,7 +42,8 @@ export default function RefundDetailsScreen() {
   const params = useLocalSearchParams<{ refundId?: string }>();
   const refundId = typeof params.refundId === 'string' ? params.refundId : '';
 
-  const { isDemoMode, properties, tenants, financialRecords } = usePropertySelection();
+  const { isDemoMode, properties, tenants, movedOutTenants, financialRecords } =
+    usePropertySelection();
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isSharing, setIsSharing] = useState(false);
 
@@ -55,10 +57,14 @@ export default function RefundDetailsScreen() {
   }, [financialRecords, refundId]);
 
   const tenant = useMemo(() => {
-    if (!refundRecord) return null;
+    if (!refundRecord?.tenantId) return null;
     if (!isDemoMode && MOCK_TENANT_IDS.has(refundRecord.tenantId)) return null;
-    return tenants.find((item) => item.id === refundRecord.tenantId) ?? null;
-  }, [isDemoMode, refundRecord, tenants]);
+    return (
+      tenants.find((item) => item.id === refundRecord.tenantId) ??
+      movedOutTenants.find((item) => item.id === refundRecord.tenantId) ??
+      null
+    );
+  }, [isDemoMode, movedOutTenants, refundRecord, tenants]);
 
   const propertyName = useMemo(() => {
     if (!refundRecord) return 'Property';
@@ -71,6 +77,7 @@ export default function RefundDetailsScreen() {
   if (!refundRecord || !tenant) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="refundDetailEmptyBgGrad" />
         <View style={styles.headerOuter}>
           <View style={styles.header}>
             <Pressable
@@ -153,6 +160,7 @@ export default function RefundDetailsScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="refundDetailBgGrad" />
       <View style={styles.headerOuter}>
         <View style={styles.header}>
           <Pressable
@@ -304,7 +312,7 @@ export default function RefundDetailsScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: PAGE_BG,
+    backgroundColor: BrandedBackground.baseColor,
   },
   headerOuter: {
     alignItems: 'center',

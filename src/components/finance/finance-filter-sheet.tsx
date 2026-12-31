@@ -12,7 +12,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CollectionDatePickerModal } from '@/components/finance/record-payment-steps';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedSheetBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import type { MockProperty } from '@/types/home';
 import {
   createDefaultFinanceFilters,
@@ -214,6 +215,7 @@ export function FinanceFilterSheet({
         />
 
         <View style={[styles.sheet, { paddingBottom: bottomPadding }]}>
+          <BrandedSheetBackground gradientId="financeFilterSheetBgGrad" />
           <View style={styles.handleWrap}>
             <View style={styles.handle} />
           </View>
@@ -539,7 +541,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.42)',
   },
   sheet: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: '82%',
@@ -600,7 +602,7 @@ const styles = StyleSheet.create({
   },
   leftRail: {
     width: 126,
-    backgroundColor: Colors.light.background,
+    backgroundColor: 'rgba(255, 255, 255, 0.48)',
     borderRightWidth: StyleSheet.hairlineWidth,
     borderRightColor: Colors.light.outline,
     paddingVertical: 6,
@@ -615,7 +617,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   railItemActive: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
   },
   railIndicator: {
     position: 'absolute',
@@ -647,7 +649,7 @@ const styles = StyleSheet.create({
   },
   rightPane: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   rightPaneContent: {
     paddingHorizontal: 14,
@@ -769,7 +771,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: Colors.light.outline,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   resetBtn: {
     flex: 1,

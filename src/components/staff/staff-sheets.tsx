@@ -24,7 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Radius, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, Radius, Spacing } from '@/constants/theme';
 import {
   ALL_PERMISSION_KEYS,
   STAFF_PERMISSION_GROUPS,
@@ -907,7 +907,7 @@ export function RemoveStaffModal({
 const styles = StyleSheet.create({
   blueSheet: {
     width: '100%',
-    backgroundColor: '#EAF2FF',
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 20,

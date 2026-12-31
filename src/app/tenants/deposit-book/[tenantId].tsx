@@ -29,7 +29,8 @@ import { DepositAdjustmentDetailsSheet } from '@/components/tenants/details/depo
 import { RefundToTenantSheet } from '@/components/tenants/details/refund-to-tenant-sheet';
 import { UseDepositSheet } from '@/components/tenants/details/use-deposit-sheet';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
-import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
@@ -43,7 +44,7 @@ import {
 } from '@/utils/tenant-details';
 
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
-const PAGE_BG = '#F2F6FE';
+const PAGE_BG = 'transparent';
 
 function DepositHistoryCard({
   entry,
@@ -218,6 +219,7 @@ export default function DepositBookScreen() {
     isDemoMode,
     properties,
     tenants,
+    movedOutTenants,
     financialRecords,
     adjustDepositForDues,
     recordDepositRefund,
@@ -231,8 +233,12 @@ export default function DepositBookScreen() {
   const tenant = useMemo(() => {
     if (!tenantId) return null;
     if (!isDemoMode && MOCK_TENANT_IDS.has(tenantId)) return null;
-    return tenants.find((item) => item.id === tenantId) ?? null;
-  }, [isDemoMode, tenantId, tenants]);
+    return (
+      tenants.find((item) => item.id === tenantId) ??
+      movedOutTenants.find((item) => item.id === tenantId) ??
+      null
+    );
+  }, [isDemoMode, movedOutTenants, tenantId, tenants]);
 
   const propertyName = useMemo(() => {
     if (!tenant) return 'Property';
@@ -268,6 +274,7 @@ export default function DepositBookScreen() {
   if (!tenant || !depositBook) {
     return (
       <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="depositBookEmptyBgGrad" />
         <View style={styles.header}>
           <Pressable
             onPress={() => router.back()}
@@ -371,6 +378,7 @@ export default function DepositBookScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="depositBookBgGrad" />
       <View style={styles.headerOuter}>
         <View style={styles.header}>
           <Pressable
@@ -606,7 +614,7 @@ export default function DepositBookScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: PAGE_BG,
+    backgroundColor: BrandedBackground.baseColor,
   },
   headerOuter: {
     alignItems: 'center',

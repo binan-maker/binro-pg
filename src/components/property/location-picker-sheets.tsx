@@ -28,13 +28,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BrandedSheetBackground } from '@/components/ui/branded-screen-background';
 import {
   SHEET_CLOSE_DURATION_MS,
   SHEET_CLOSE_EASING,
   SHEET_OPEN_DURATION_MS,
   SHEET_OPEN_EASING,
 } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import {
   OTHER_CITY_LABEL,
   searchCitiesForState,
@@ -197,6 +198,7 @@ function LocationSheetShell({
             paddingBottom: isKeyboardVisible ? 0 : Math.max(insets.bottom, Spacing.two),
           },
         ]}>
+        <BrandedSheetBackground />
         <View style={styles.handle} />
 
         <View style={styles.header}>
@@ -622,7 +624,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 520,
     flexShrink: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     overflow: 'hidden',
@@ -715,7 +717,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 14,
     paddingHorizontal: 20,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.light.border,
   },
@@ -784,7 +786,7 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingHorizontal: 20,
     paddingVertical: 12,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   otherTextWrap: {
     flex: 1,

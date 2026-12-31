@@ -17,7 +17,8 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { Colors } from '@/constants/theme';
+import { BrandedSheetBackground } from '@/components/ui/branded-screen-background';
+import { BrandedBackground, Colors } from '@/constants/theme';
 
 export const SHEET_OPEN_DURATION_MS = 240;
 export const SHEET_CLOSE_DURATION_MS = 180;
@@ -136,6 +137,9 @@ type SheetOverlayModalProps = {
   sheetStyle: StyleProp<ViewStyle>;
   rootStyle?: StyleProp<ViewStyle>;
   statusBarTranslucent?: boolean;
+  brandedBackground?: boolean;
+  sheetBackgroundGradientId?: string;
+  sheetFadeHeight?: number;
   children: ReactNode;
 };
 
@@ -152,6 +156,9 @@ export function SheetOverlayModal({
   sheetStyle,
   rootStyle,
   statusBarTranslucent = true,
+  brandedBackground = true,
+  sheetBackgroundGradientId,
+  sheetFadeHeight,
   children,
 }: SheetOverlayModalProps) {
   const { height: windowHeight } = useWindowDimensions();
@@ -198,7 +205,17 @@ export function SheetOverlayModal({
         <Animated.View
           accessibilityViewIsModal
           onLayout={handleSheetLayout}
-          style={[sheetStyle, sheetAnimatedStyle]}>
+          style={[
+            sheetStyle,
+            brandedBackground && styles.sheetBrandedBase,
+            sheetAnimatedStyle,
+          ]}>
+          {brandedBackground ? (
+            <BrandedSheetBackground
+              gradientId={sheetBackgroundGradientId}
+              fadeHeight={sheetFadeHeight}
+            />
+          ) : null}
           {children}
         </Animated.View>
       </View>
@@ -218,5 +235,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     backgroundColor: Colors.light.scrim,
+  },
+  sheetBrandedBase: {
+    backgroundColor: BrandedBackground.baseColor,
+    overflow: 'hidden',
   },
 });

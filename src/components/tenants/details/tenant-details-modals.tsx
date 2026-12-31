@@ -25,7 +25,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DateInputField } from '@/components/finance/date-input-field';
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing, Typography } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing, Typography } from '@/constants/theme';
 import {
   AGREEMENT_PERIOD_PRESETS,
   LOCK_IN_PERIOD_PRESETS,
@@ -345,7 +345,6 @@ export function EditRentalDetailsSheet({
 /*                              Shift Room Sheet                              */
 /* -------------------------------------------------------------------------- */
 
-const SHIFT_SHEET_BG = '#EBF2FF';
 const SHIFT_DISABLED_BTN = '#B8BAC0';
 
 export function ShiftTenantRoomSheet({
@@ -369,7 +368,7 @@ export function ShiftTenantRoomSheet({
   excludedTenantIds?: ReadonlySet<string>;
   propertyNames: ReadonlyMap<string, string>;
   onClose: () => void;
-  onShiftRoom: (targetRoomId: string) => { ok: boolean; message?: string };
+  onShiftRoom: (targetRoomId: string, targetPropertyId?: string) => { ok: boolean; message?: string };
 }) {
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -452,7 +451,7 @@ export function ShiftTenantRoomSheet({
     if (!canShift || !selectedRoomOption || submittingRef.current) return;
     submittingRef.current = true;
     setError(null);
-    const result = onShiftRoom(selectedRoomOption.room.id);
+    const result = onShiftRoom(selectedRoomOption.room.id, selectedPropertyId);
     if (!result.ok) {
       submittingRef.current = false;
       setError(result.message ?? 'Could not shift tenant to the selected room.');
@@ -1017,7 +1016,7 @@ const styles = StyleSheet.create({
   },
   sheet: {
     width: '100%',
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 18,
@@ -1193,7 +1192,7 @@ const styles = StyleSheet.create({
   },
   shiftSheet: {
     width: '100%',
-    backgroundColor: SHIFT_SHEET_BG,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 18,

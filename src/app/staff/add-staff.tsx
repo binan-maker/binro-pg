@@ -31,14 +31,16 @@ import {
   AppPermissionsSheet,
   SelectRoleSheet,
 } from '@/components/staff/staff-sheets';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
   KeyboardAwareTextInput,
 } from '@/components/ui/keyboard-aware-form';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
+import { DEMO_OWNER_ID } from '@/lib/staff-service';
 import {
   ALL_PERMISSION_KEYS,
   countEnabledPermissions,
@@ -77,6 +79,7 @@ export default function AddOrEditStaffScreen() {
   }>();
 
   const {
+    isDemoMode,
     properties,
     staff,
     customStaffRoles,
@@ -409,8 +412,20 @@ export default function AddOrEditStaffScreen() {
         (user?.email ? user.email.split('@')[0] : '') ||
         'Property Owner';
 
+      const authenticatedOwnerId = user?.id?.trim() ?? '';
+      if (!isDemoMode && !authenticatedOwnerId) {
+        setNotice({
+          title: 'Sign-In Required',
+          message:
+            'Please sign in with your property owner account before creating a staff invitation.',
+        });
+        return;
+      }
+
+      const resolvedOwnerId = isDemoMode ? DEMO_OWNER_ID : authenticatedOwnerId;
+
       const result = createStaffInvitation({
-        ownerId: user?.id ?? 'local-owner',
+        ownerId: resolvedOwnerId,
         ownerName,
         name: name.trim(),
         email: normalizedEmail,
@@ -435,7 +450,9 @@ export default function AddOrEditStaffScreen() {
           title:
             result.code === 'duplicate_invitation'
               ? 'Invitation Already Exists'
-              : 'Could Not Create Invitation',
+              : result.code === 'owner_auth_required'
+                ? 'Sign-In Required'
+                : 'Could Not Create Invitation',
           message: result.message,
         });
         return;
@@ -459,6 +476,7 @@ export default function AddOrEditStaffScreen() {
 
     return (
       <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+        <BrandedScreenBackground gradientId="addStaffConfirmBgGrad" />
         <View style={styles.header}>
           <View style={styles.headerInner}>
             <Pressable
@@ -545,6 +563,7 @@ export default function AddOrEditStaffScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
+      <BrandedScreenBackground gradientId="addStaffBgGrad" />
       <View style={styles.header}>
         <View style={styles.headerInner}>
           <Pressable
@@ -1080,12 +1099,12 @@ function ConfirmRow({ label, value }: { label: string; value: string }) {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
   },
   header: {
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.light.border,
+    borderBottomColor: 'transparent',
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
   },
@@ -1112,7 +1131,7 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   scrollContent: {
     paddingHorizontal: Spacing.three,

@@ -1,13 +1,13 @@
 import { Stack } from 'expo-router';
 
-import { Colors } from '@/constants/theme';
+import { BrandedBackground } from '@/constants/theme';
 
 export default function FinanceLayout() {
   return (
     <Stack
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: Colors.light.background },
+        contentStyle: { backgroundColor: BrandedBackground.baseColor },
       }}>
       <Stack.Screen
         name="select-tenant"

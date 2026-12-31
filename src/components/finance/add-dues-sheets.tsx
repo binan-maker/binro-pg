@@ -21,8 +21,9 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TenantAvatar } from '@/components/tenants/tenant-avatar';
+import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
-import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import type { DueCategory, MockRoom, MockTenant } from '@/types/home';
 import { getTodayDateString, isValidDateString } from '@/utils/finance';
 
@@ -366,6 +367,7 @@ function SelectTenantsRoomsModalBody({
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.selectorSafeArea}>
+      <BrandedScreenBackground gradientId="selectTenantsRoomsModalBgGrad" />
       {/* Header */}
       <View style={styles.selectorHeader}>
         <Pressable
@@ -892,7 +894,7 @@ function DueDatePickerModalBody({
 const styles = StyleSheet.create({
   /* Category bottom sheet */
   categorySheet: {
-    backgroundColor: Colors.light.primaryMuted,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingTop: 10,
@@ -993,7 +995,7 @@ const styles = StyleSheet.create({
   /* Full-screen tenant/room selector modal */
   selectorSafeArea: {
     flex: 1,
-    backgroundColor: '#F3F7FD',
+    backgroundColor: BrandedBackground.baseColor,
   },
   selectorHeader: {
     flexDirection: 'row',
@@ -1001,7 +1003,7 @@ const styles = StyleSheet.create({
     gap: 14,
     paddingHorizontal: Spacing.three,
     paddingVertical: 14,
-    backgroundColor: '#F3F7FD',
+    backgroundColor: 'transparent',
   },
   selectorBackBtn: {
     width: 36,
@@ -1187,7 +1189,7 @@ const styles = StyleSheet.create({
   },
   selectorFooter: {
     paddingTop: 12,
-    backgroundColor: '#F3F7FD',
+    backgroundColor: 'transparent',
   },
   selectorConfirmBtn: {
     minHeight: 52,

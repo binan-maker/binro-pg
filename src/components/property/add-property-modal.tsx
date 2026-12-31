@@ -29,11 +29,12 @@ import {
   KeyboardAwareScrollView,
   useKeyboardAwareForm,
 } from '@/components/ui/keyboard-aware-form';
+import { BrandedSheetBackground } from '@/components/ui/branded-screen-background';
 import {
   SheetOverlayBackdrop,
   useSheetOverlayTransition,
 } from '@/components/ui/sheet-overlay-modal';
-import { Colors, Spacing } from '@/constants/theme';
+import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
   OTHER_CITY_LABEL,
@@ -559,6 +560,7 @@ function AddPropertyModalBody({
           { maxHeight: preferredSheetMaxHeight },
           sheetAnimatedStyle,
         ]}>
+        <BrandedSheetBackground gradientId="addPropertySheetBgGrad" />
         <View style={styles.handle} />
 
         <View style={[styles.header, isCompact && styles.headerCompact]}>
@@ -1088,7 +1090,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 520,
     flexShrink: 1,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     overflow: 'hidden',
@@ -1344,7 +1346,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
+    backgroundColor: 'transparent',
   },
   footerCompact: {
     paddingHorizontal: Spacing.three,

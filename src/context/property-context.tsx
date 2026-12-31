@@ -11,6 +11,7 @@ import {
 import { AppState } from 'react-native';
 
 import { DEMO_MODE_ENABLED } from '@/constants/app-mode';
+import { useOptionalAuth } from '@/context/auth-context';
 import {
   MOCK_FINANCIAL_RECORDS,
   MOCK_PROPERTIES,
@@ -23,14 +24,41 @@ import {
   MOCK_MOVED_OUT_TENANTS,
 } from '@/data/mock-tenants-data';
 import {
+  allocateBedWithBookingHolds,
+  createBookingRecord,
+  evaluateBookingAcceptance,
+  evaluateBookingCancellation,
+  linkBookingToMovedInTenant,
+  normalizeWorkspaceBookings,
+  validateBookingMoveInTarget,
+} from '@/lib/bookings';
+import {
   backfillAndReconcileWorkspaceDues,
   buildMissingSecurityDepositDueForTenant,
   createInitialObligationsForNewTenant,
   rupeesToPaiseExact,
 } from '@/lib/financial-ledger';
 import {
+  checkFinancialRecordOwnerAccess,
+  findTenantAcrossActiveAndMovedOut,
+  planCollectionDeletion,
+  planDepositAdjustmentForDues,
+  planDepositRefund,
+  planTenantDeletion,
+  validateSecurityDepositCollectionEdit,
+} from '@/lib/financial-integrity';
+import {
+  DEMO_SCOPE_KEY,
+  createWorkspaceWriteGuard,
+  isOwnerScopeKey,
+  loadOwnerWorkspace,
   loadWorkspaceSnapshot,
+  resolveWorkspaceScopeKey,
   saveWorkspaceSnapshot,
+  type LegacyMigrationStatus,
+  type PersistedWorkspaceSnapshot,
+  type WorkspaceScopeToken,
+  type WorkspaceWriteGuard,
 } from '@/lib/local-workspace-storage';
 import { validatePropertyForm } from '@/lib/property-form';
 import {
@@ -42,7 +70,6 @@ import {
 import {
   TENANT_PROFESSION_OPTIONS,
   formatTenantPhone,
-  allocateFirstAvailableBed,
   resolveActiveTenantsForRoomId,
   syncRoomOccupancies,
   validateTenantForm,
@@ -52,6 +79,17 @@ import {
 } from '@/lib/tenant-form';
 import { deleteTenantAvatar } from '@/lib/tenant-image-storage';
 import {
+  applyTenancyCheckout,
+  applyTenancyTransfer,
+  createMoveInTenancyEntry,
+  generateTenantId,
+  normalizeOptionalEmail,
+  normalizeOwnerId,
+  normalizeWorkspaceTenantFoundation,
+  validateTenantPropertyRoomRelationship,
+  type TenantFoundationIssue,
+} from '@/lib/tenant-foundation';
+import {
   INVITATION_TTL_DAYS,
   evaluateStaffPermission,
   getDefaultPermissionsForRole,
@@ -59,6 +97,7 @@ import {
   sanitizePhoneDigits10,
 } from '@/lib/staff';
 import {
+  DEMO_OWNER_ID,
   buildInvitationAndStaffRecords,
   evaluateInvitationAcceptance,
   evaluateInvitationDecline,
@@ -89,11 +128,17 @@ import {
   type UpdateStaffInput,
 } from '@/types/home';
 import type {
+  AddBookingInput,
+  BookingActionResult,
+  BookingRecord,
+} from '@/types/bookings';
+import type {
   ActiveTenantStatusAssignment,
   AdjustDepositForDuesInput,
   MovedOutTenantRecord,
   RecordDepositRefundInput,
   RecordDuePaymentInput,
+  TenancyHistoryEntry,
   UpdateCollectionInput,
   UpdateMockDueInput,
   UpdateTenantProfileInput,
@@ -101,11 +146,9 @@ import type {
 import { determineDuePeriod, getTodayDateString, isValidDateString } from '@/utils/finance';
 import { getActiveTenantsForRoom } from '@/utils/rooms';
 import {
-  computeTenantDepositBook,
   formatDatePeriodRange,
   formatReceiptNumber,
   getRecordAmountPaise,
-  getTenantAllowedPropertyIds,
   paiseToRupees,
 } from '@/utils/tenant-details';
 
@@ -119,6 +162,7 @@ const EMPTY_CUSTOM_STAFF_ROLES: readonly StaffRoleConfig[] = [];
 const EMPTY_FINANCIAL_RECORDS: readonly MockFinancialRecord[] = [];
 const EMPTY_ACTIVE_TENANT_STATUSES: readonly ActiveTenantStatusAssignment[] = [];
 const EMPTY_MOVED_OUT_TENANTS: readonly MovedOutTenantRecord[] = [];
+const EMPTY_BOOKINGS: readonly BookingRecord[] = [];
 
 const EMPTY_CUSTOM_AMENITIES: readonly string[] = [];
 
@@ -170,6 +214,10 @@ export type DepositLedgerResult =
 
 type PropertyContextValue = {
   isDemoMode: boolean;
+  workspaceScopeKey: string | null;
+  isWorkspaceReady: boolean;
+  legacyMigrationStatus: LegacyMigrationStatus;
+  legacyMigrationIssues: readonly string[];
   properties: readonly MockProperty[];
   rooms: readonly MockRoom[];
   tenants: readonly MockTenant[];
@@ -184,6 +232,9 @@ type PropertyContextValue = {
   exitStaffSimulation: () => void;
   activeTenantStatuses: readonly ActiveTenantStatusAssignment[];
   movedOutTenants: readonly MovedOutTenantRecord[];
+  tenancyHistory: readonly TenancyHistoryEntry[];
+  bookings: readonly BookingRecord[];
+  tenantFoundationIssues: readonly TenantFoundationIssue[];
   selectedPropertyId: string;
   selectedProperty: MockProperty | null;
   selectedPropertyLabel: string;
@@ -193,11 +244,21 @@ type PropertyContextValue = {
   addRoom: (input: AddRoomInput) => MockRoom;
   updateRoom: (roomId: string, input: AddRoomInput) => MockRoom;
   deleteRoom: (roomId: string) => DeleteRoomResult;
-  addTenant: (input: AddTenantInput) => AddTenantResult;
+  addTenant: (input: AddTenantInput, options?: { bookingId?: string }) => AddTenantResult;
+  addBooking: (input: AddBookingInput) => BookingActionResult;
+  acceptBooking: (bookingId: string, options?: { actorName?: string }) => BookingActionResult;
+  cancelBooking: (
+    bookingId: string,
+    options?: { reason?: string; actorName?: string }
+  ) => BookingActionResult;
   updateTenant: (tenantId: string, patch: UpdateTenantProfileInput) => TenantActionResult;
   deleteTenant: (tenantId: string) => { ok: true } | { ok: false; message: string };
   checkOutTenant: (tenantId: string) => { ok: true } | { ok: false; message: string };
-  moveTenantToRoom: (tenantId: string, targetRoomId: string) => MoveTenantResult;
+  moveTenantToRoom: (
+    tenantId: string,
+    targetRoomId: string,
+    targetPropertyId?: string
+  ) => MoveTenantResult;
   createStaffInvitation: (
     input: CreateStaffInvitationInput
   ) => StaffActionResult<{ invitation: StaffInvitation; staffMember: MockStaffMember }>;
@@ -267,6 +328,7 @@ export function PropertyProvider({
   initialRooms,
   initialTenants,
   initialFinancialRecords,
+  authenticatedOwnerId,
 }: {
   children: ReactNode;
   demoMode?: boolean;
@@ -274,7 +336,93 @@ export function PropertyProvider({
   initialRooms?: readonly MockRoom[];
   initialTenants?: readonly MockTenant[];
   initialFinancialRecords?: readonly MockFinancialRecord[];
+  authenticatedOwnerId?: string | null;
 }) {
+  const optionalAuth = useOptionalAuth();
+  const hasExplicitOwnerProp = authenticatedOwnerId !== undefined;
+  const isAuthInitialized = hasExplicitOwnerProp
+    ? true
+    : optionalAuth
+      ? optionalAuth.isInitialized
+      : true;
+  const rawOwnerId = hasExplicitOwnerProp
+    ? authenticatedOwnerId
+    : isAuthInitialized
+      ? (optionalAuth?.user?.id ?? null)
+      : null;
+  const resolvedOwnerId = normalizeOwnerId(rawOwnerId) ?? null;
+
+  const hasCustomInitialData =
+    initialProperties !== undefined ||
+    initialRooms !== undefined ||
+    initialTenants !== undefined ||
+    initialFinancialRecords !== undefined;
+
+  const workspaceScopeKey = hasCustomInitialData
+    ? null
+    : resolveWorkspaceScopeKey({
+        demoMode,
+        authenticatedUserId: resolvedOwnerId,
+        isAuthInitialized,
+      });
+
+  const boundOwnerId = isOwnerScopeKey(workspaceScopeKey) ? resolvedOwnerId : null;
+  const providerKey = hasCustomInitialData
+    ? 'custom'
+    : (workspaceScopeKey ?? 'signed-out');
+
+  const writeGuardRef = useRef<WorkspaceWriteGuard | null>(null);
+  if (writeGuardRef.current === null) {
+    writeGuardRef.current = createWorkspaceWriteGuard();
+  }
+
+  return (
+    <PropertyProviderInner
+      key={providerKey}
+      demoMode={demoMode}
+      workspaceScopeKey={workspaceScopeKey}
+      boundOwnerId={boundOwnerId}
+      isWorkspaceReady={hasCustomInitialData || demoMode || workspaceScopeKey !== null}
+      writeGuard={writeGuardRef.current}
+      initialProperties={initialProperties}
+      initialRooms={initialRooms}
+      initialTenants={initialTenants}
+      initialFinancialRecords={initialFinancialRecords}
+    >
+      {children}
+    </PropertyProviderInner>
+  );
+}
+
+function PropertyProviderInner({
+  children,
+  demoMode,
+  workspaceScopeKey,
+  boundOwnerId,
+  isWorkspaceReady,
+  writeGuard,
+  initialProperties,
+  initialRooms,
+  initialTenants,
+  initialFinancialRecords,
+}: {
+  children: ReactNode;
+  demoMode: boolean;
+  workspaceScopeKey: string | null;
+  boundOwnerId: string | null;
+  isWorkspaceReady: boolean;
+  writeGuard: WorkspaceWriteGuard;
+  initialProperties?: readonly MockProperty[];
+  initialRooms?: readonly MockRoom[];
+  initialTenants?: readonly MockTenant[];
+  initialFinancialRecords?: readonly MockFinancialRecord[];
+}) {
+  const currentOwnerId = boundOwnerId ?? undefined;
+  const currentOwnerIdRef = useRef<string | undefined>(currentOwnerId);
+  useEffect(() => {
+    currentOwnerIdRef.current = currentOwnerId;
+  }, [currentOwnerId]);
+
   const effectiveInitialProperties =
     initialProperties ?? (demoMode ? MOCK_PROPERTIES : EMPTY_PROPERTIES);
   const effectiveInitialRooms =
@@ -291,24 +439,65 @@ export function PropertyProvider({
 
   const propertyIdCounterRef = useRef(0);
   const roomIdCounterRef = useRef(0);
-  const tenantIdCounterRef = useRef(0);
   const staffIdCounterRef = useRef(0);
   const dueIdCounterRef = useRef(0);
 
   const shouldPersistLocally =
+    workspaceScopeKey !== null &&
     initialProperties === undefined &&
     initialRooms === undefined &&
     initialTenants === undefined &&
     initialFinancialRecords === undefined;
-  const workspaceScopeKey = demoMode ? 'demo' : 'live';
 
-  const initialSnapshotRef = useRef<ReturnType<typeof loadWorkspaceSnapshot> | undefined>(undefined);
-  if (initialSnapshotRef.current === undefined) {
-    initialSnapshotRef.current = shouldPersistLocally
-      ? loadWorkspaceSnapshot(workspaceScopeKey)
-      : null;
+  const initialLoadRef = useRef<{
+    snapshot: PersistedWorkspaceSnapshot | null;
+    migrationStatus: LegacyMigrationStatus;
+    migrationIssues: string[];
+  } | null>(null);
+  if (initialLoadRef.current === null) {
+    if (!shouldPersistLocally || !workspaceScopeKey) {
+      initialLoadRef.current = {
+        snapshot: null,
+        migrationStatus: 'not_applicable',
+        migrationIssues: [],
+      };
+    } else if (isOwnerScopeKey(workspaceScopeKey) && boundOwnerId) {
+      const result = loadOwnerWorkspace(boundOwnerId);
+      initialLoadRef.current = {
+        snapshot: result.snapshot,
+        migrationStatus: result.migrationStatus,
+        migrationIssues: result.migrationIssues,
+      };
+    } else {
+      initialLoadRef.current = {
+        snapshot: loadWorkspaceSnapshot(DEMO_SCOPE_KEY),
+        migrationStatus: 'not_applicable',
+        migrationIssues: [],
+      };
+    }
   }
-  const initialSnapshot = initialSnapshotRef.current;
+  const initialSnapshot = initialLoadRef.current.snapshot;
+  const legacyMigrationStatus = initialLoadRef.current.migrationStatus;
+  const legacyMigrationIssues = initialLoadRef.current.migrationIssues;
+
+  const initialFoundationRef = useRef<ReturnType<typeof normalizeWorkspaceTenantFoundation> | null>(
+    null
+  );
+  if (initialFoundationRef.current === null) {
+    initialFoundationRef.current = normalizeWorkspaceTenantFoundation({
+      properties: initialSnapshot?.properties ?? effectiveInitialProperties,
+      rooms: initialSnapshot?.rooms ?? effectiveInitialRooms,
+      tenants: initialSnapshot?.tenants ?? effectiveInitialTenants,
+      movedOutTenants: initialSnapshot?.movedOutTenants ?? effectiveInitialMovedOut,
+      activeTenantStatuses: initialSnapshot?.activeTenantStatuses ?? effectiveInitialActiveStatuses,
+      financialRecords: initialSnapshot?.financialRecords ?? effectiveInitialFinancialRecords,
+      tenancyHistory: initialSnapshot?.tenancyHistory,
+      authenticatedOwnerId: currentOwnerId,
+      // Do not silently backfill missing ownerId onto existing unowned records on load.
+      allowMissingOwnerBackfill: false,
+    });
+  }
+  const initialFoundation = initialFoundationRef.current;
 
   const [properties, setProperties] = useState<readonly MockProperty[]>(
     initialSnapshot?.properties ?? effectiveInitialProperties
@@ -316,9 +505,7 @@ export function PropertyProvider({
   const [rooms, setRooms] = useState<readonly MockRoom[]>(
     initialSnapshot?.rooms ?? effectiveInitialRooms
   );
-  const [tenants, setTenants] = useState<readonly MockTenant[]>(
-    initialSnapshot?.tenants ?? effectiveInitialTenants
-  );
+  const [tenants, setTenants] = useState<readonly MockTenant[]>(initialFoundation.tenants);
   const [staff, setStaff] = useState<readonly MockStaffMember[]>(() => {
     const raw = initialSnapshot?.staff ?? effectiveInitialStaff;
     // Preserve legacy phone-only staff records and flag them cleanly for email setup
@@ -344,7 +531,23 @@ export function PropertyProvider({
     readonly ActiveTenantStatusAssignment[]
   >(initialSnapshot?.activeTenantStatuses ?? effectiveInitialActiveStatuses);
   const [movedOutTenants, setMovedOutTenants] = useState<readonly MovedOutTenantRecord[]>(
-    initialSnapshot?.movedOutTenants ?? effectiveInitialMovedOut
+    initialFoundation.movedOutTenants
+  );
+  const [tenancyHistory, setTenancyHistory] = useState<readonly TenancyHistoryEntry[]>(
+    initialFoundation.tenancyHistory
+  );
+  const initialBookingsRef = useRef<{ bookings: BookingRecord[]; changed: boolean } | null>(null);
+  if (initialBookingsRef.current === null) {
+    initialBookingsRef.current = normalizeWorkspaceBookings({
+      bookings: initialSnapshot?.bookings ?? EMPTY_BOOKINGS,
+      authenticatedOwnerId: currentOwnerId,
+      allowMissingOwnerBackfill: false,
+    });
+  }
+  const initialBookings = initialBookingsRef.current;
+  const [bookings, setBookings] = useState<readonly BookingRecord[]>(initialBookings.bookings);
+  const [tenantFoundationIssues] = useState<readonly TenantFoundationIssue[]>(
+    initialFoundation.issues
   );
   const [customFloorByProperty, setCustomFloorByProperty] = useState<
     Readonly<Record<string, string>>
@@ -362,8 +565,8 @@ export function PropertyProvider({
     didBackfill: boolean;
   } | null>(null);
   if (initialFinancialStateRef.current === null) {
-    const baseTenants = initialSnapshot?.tenants ?? effectiveInitialTenants;
-    const baseMovedOut = initialSnapshot?.movedOutTenants ?? effectiveInitialMovedOut;
+    const baseTenants = initialFoundation.tenants;
+    const baseMovedOut = initialFoundation.movedOutTenants;
     const baseRecords = initialSnapshot?.financialRecords ?? effectiveInitialFinancialRecords;
 
     if (!demoMode && shouldPersistLocally) {
@@ -398,6 +601,8 @@ export function PropertyProvider({
   const customStaffRolesRef = useRef(customStaffRoles);
   const activeTenantStatusesRef = useRef(activeTenantStatuses);
   const movedOutTenantsRef = useRef(movedOutTenants);
+  const tenancyHistoryRef = useRef(tenancyHistory);
+  const bookingsRef = useRef(bookings);
   const financialRecordsRef = useRef(financialRecords);
   const customFloorByPropertyRef = useRef(customFloorByProperty);
   const customAmenitiesByPropertyRef = useRef(customAmenitiesByProperty);
@@ -440,6 +645,14 @@ export function PropertyProvider({
   }, [movedOutTenants]);
 
   useEffect(() => {
+    tenancyHistoryRef.current = tenancyHistory;
+  }, [tenancyHistory]);
+
+  useEffect(() => {
+    bookingsRef.current = bookings;
+  }, [bookings]);
+
+  useEffect(() => {
     financialRecordsRef.current = financialRecords;
   }, [financialRecords]);
 
@@ -451,15 +664,36 @@ export function PropertyProvider({
     customAmenitiesByPropertyRef.current = customAmenitiesByProperty;
   }, [customAmenitiesByProperty]);
 
+  const isScopeActiveRef = useRef(false);
+  const scopeTokenRef = useRef<WorkspaceScopeToken | null>(null);
+
   useEffect(() => {
-    if (!shouldPersistLocally) return;
+    isScopeActiveRef.current = true;
+    const token = writeGuard.activate(workspaceScopeKey, boundOwnerId);
+    scopeTokenRef.current = token;
+    return () => {
+      isScopeActiveRef.current = false;
+      writeGuard.deactivate(token);
+    };
+  }, [writeGuard, workspaceScopeKey, boundOwnerId]);
+
+  useEffect(() => {
+    if (!shouldPersistLocally || !workspaceScopeKey) return;
     if (!hasMountedRef.current) {
       hasMountedRef.current = true;
-      if (!initialFinancialStateRef.current?.didBackfill) {
+      if (
+        !initialFinancialStateRef.current?.didBackfill &&
+        !initialFoundation.changed &&
+        !initialBookings.changed
+      ) {
         return;
       }
     }
-    saveWorkspaceSnapshot(workspaceScopeKey, {
+    const token = scopeTokenRef.current;
+    if (!isScopeActiveRef.current || !token) return;
+
+    const payload = {
+      ...(boundOwnerId ? { ownerId: boundOwnerId } : {}),
       properties,
       rooms,
       tenants,
@@ -469,14 +703,23 @@ export function PropertyProvider({
       customStaffRoles,
       activeTenantStatuses,
       movedOutTenants,
+      tenancyHistory,
+      bookings,
       financialRecords,
       customFloorByProperty,
       customAmenitiesByProperty,
       selectedPropertyId,
-    });
+    };
+
+    if (!writeGuard.canCommit(token, payload)) return;
+    saveWorkspaceSnapshot(workspaceScopeKey, payload);
   }, [
     shouldPersistLocally,
     workspaceScopeKey,
+    boundOwnerId,
+    writeGuard,
+    initialFoundation.changed,
+    initialBookings.changed,
     properties,
     rooms,
     tenants,
@@ -486,6 +729,8 @@ export function PropertyProvider({
     customStaffRoles,
     activeTenantStatuses,
     movedOutTenants,
+    tenancyHistory,
+    bookings,
     financialRecords,
     customFloorByProperty,
     customAmenitiesByProperty,
@@ -528,8 +773,10 @@ export function PropertyProvider({
     }
 
     propertyIdCounterRef.current += 1;
+    const ownerId = currentOwnerIdRef.current;
     const newProperty: MockProperty = {
       id: `prop-${Date.now()}-${propertyIdCounterRef.current}`,
+      ...(ownerId ? { ownerId } : {}),
       name: validation.value.name,
       country: validation.value.country,
       countryCode: validation.value.countryCode,
@@ -645,8 +892,10 @@ export function PropertyProvider({
 
     roomIdCounterRef.current += 1;
     const nextId = `room-${Date.now()}-${roomIdCounterRef.current}`;
+    const ownerId = currentOwnerIdRef.current;
     const newRoom: MockRoom = {
       id: nextId,
+      ...(ownerId ? { ownerId } : {}),
       propertyId: validation.value.propertyId,
       roomNumber: validation.value.roomNumber,
       floor: validation.value.floor,
@@ -791,7 +1040,42 @@ export function PropertyProvider({
   );
 
   const addTenant = useCallback(
-    (input: AddTenantInput): AddTenantResult => {
+    (input: AddTenantInput, options?: { bookingId?: string }): AddTenantResult => {
+      const requestedBookingId = options?.bookingId?.trim() || undefined;
+      const linkedBooking = requestedBookingId
+        ? bookingsRef.current.find((item) => item.id === requestedBookingId)
+        : undefined;
+      if (requestedBookingId) {
+        if (!linkedBooking) {
+          return {
+            ok: false,
+            message: 'The linked booking could not be found.',
+          };
+        }
+        if (linkedBooking.status !== 'accepted') {
+          return {
+            ok: false,
+            message: 'Accept this booking before completing tenant move-in.',
+          };
+        }
+        if (linkedBooking.linkedTenantId) {
+          return {
+            ok: false,
+            message: 'A tenant has already been moved in from this booking.',
+          };
+        }
+        if (!demoMode) {
+          const authOwner = normalizeOwnerId(currentOwnerIdRef.current);
+          const bookingOwner = normalizeOwnerId(linkedBooking.ownerId);
+          if (!authOwner || authOwner === DEMO_OWNER_ID || !bookingOwner || bookingOwner !== authOwner) {
+            return {
+              ok: false,
+              message: 'This booking belongs to a different owner account.',
+            };
+          }
+        }
+      }
+
       const excludedIds = demoMode ? undefined : MOCK_TENANT_IDS;
       const validation = validateTenantForm(input, {
         properties: propertiesRef.current,
@@ -814,17 +1098,41 @@ export function PropertyProvider({
       }
 
       const data = validation.value;
-      const targetRoom = roomsRef.current.find(
-        (room) => room.id === data.roomId && room.propertyId === data.propertyId
-      );
-      if (!targetRoom) {
+      const relationship = validateTenantPropertyRoomRelationship({
+        propertyId: data.propertyId,
+        roomId: data.roomId,
+        properties: propertiesRef.current,
+        rooms: roomsRef.current,
+      });
+      if (!relationship.ok) {
         return {
           ok: false,
-          message: 'Selected room could not be found.',
-          errors: { roomId: 'Select an available room for this property.' },
+          message: relationship.message,
+          errors: { roomId: relationship.message },
           firstInvalidStep: 2,
           firstInvalidField: 'roomId',
         };
+      }
+      const targetRoom = relationship.room;
+
+      if (linkedBooking) {
+        const moveInTargetCheck = validateBookingMoveInTarget({
+          booking: linkedBooking,
+          propertyId: relationship.property.id,
+          roomId: targetRoom.id,
+          currentOwnerId: currentOwnerIdRef.current,
+          isDemoMode: demoMode,
+        });
+        if (!moveInTargetCheck.ok) {
+          const targetField = moveInTargetCheck.field ?? 'roomId';
+          return {
+            ok: false,
+            message: moveInTargetCheck.message,
+            errors: { [targetField]: moveInTargetCheck.message },
+            firstInvalidStep: 2,
+            firstInvalidField: targetField,
+          };
+        }
       }
 
       const activeInRoom = resolveActiveTenantsForRoomId(
@@ -834,7 +1142,14 @@ export function PropertyProvider({
         movedOutTenants,
         excludedIds
       );
-      const allocation = allocateFirstAvailableBed(targetRoom, activeInRoom);
+      const allocation = allocateBedWithBookingHolds({
+        room: targetRoom,
+        activeTenantsForRoom: activeInRoom,
+        bookings: bookingsRef.current,
+        excludeBookingId: linkedBooking?.id,
+        excludedTenantIds: excludedIds,
+        preferredBedLabel: linkedBooking?.bedLabel,
+      });
       if (!allocation.ok) {
         return {
           ok: false,
@@ -845,14 +1160,22 @@ export function PropertyProvider({
         };
       }
 
-      tenantIdCounterRef.current += 1;
-      const tenantId = `tenant-${Date.now()}-${tenantIdCounterRef.current}`;
+      const resolvedBedLabel = allocation.bedLabel;
+
+      const existingTenantIds = new Set<string>([
+        ...tenantsRef.current.map((item) => item.id),
+        ...movedOutTenantsRef.current.map((item) => item.id),
+      ]);
+      const tenantId = generateTenantId(existingTenantIds);
+      const createdAtISO = new Date().toISOString();
+      const ownerId = currentOwnerIdRef.current;
       const newTenant: MockTenant = {
         id: tenantId,
-        propertyId: data.propertyId,
+        ...(ownerId ? { ownerId } : {}),
+        propertyId: relationship.property.id,
         roomId: targetRoom.id,
         roomNumber: targetRoom.roomNumber,
-        bedLabel: allocation.bedLabel,
+        bedLabel: resolvedBedLabel,
         name: data.fullName,
         gender: data.gender,
         profession: data.profession,
@@ -860,7 +1183,7 @@ export function PropertyProvider({
         phoneCountryCode: data.phoneCountryCode,
         phoneNumber: data.phoneNumber,
         phone: data.phone,
-        email: data.email,
+        email: normalizeOptionalEmail(data.email),
         permanentAddress: data.permanentAddress,
         pincode: data.pincode,
         state: data.state,
@@ -880,16 +1203,16 @@ export function PropertyProvider({
         securityDepositPaise: data.securityDepositPaise,
         rentBillingCycleType: data.rentBillingCycleType,
         rentBillingCycleDay: data.rentBillingCycleDay,
-        createdAt: new Date().toISOString(),
+        createdAt: createdAtISO,
       };
 
-      const createdAtISO = new Date().toISOString();
       const initialObligations = createInitialObligationsForNewTenant(newTenant, createdAtISO);
 
       const extraDueRecords: MockFinancialRecord[] = data.extraDues.map((due) => {
         dueIdCounterRef.current += 1;
         return {
           id: `due-${Date.now()}-${dueIdCounterRef.current}`,
+          ...(ownerId ? { ownerId } : {}),
           propertyId: data.propertyId,
           tenantId,
           type: 'due',
@@ -908,9 +1231,38 @@ export function PropertyProvider({
       });
 
       const createdDueRecords: MockFinancialRecord[] = [
-        ...initialObligations,
+        ...initialObligations.map((record) =>
+          ownerId ? { ...record, ownerId } : record
+        ),
         ...extraDueRecords,
       ];
+
+      const existingHistoryIds = new Set(tenancyHistoryRef.current.map((entry) => entry.id));
+      const moveInEntry = createMoveInTenancyEntry({
+        tenant: newTenant,
+        startDate: data.joiningDate,
+        endDate: null,
+        createdAt: createdAtISO,
+        existingIds: existingHistoryIds,
+      });
+      const nextHistory = [...tenancyHistoryRef.current, moveInEntry];
+
+      const linkResult = linkedBooking
+        ? linkBookingToMovedInTenant({
+            booking: linkedBooking,
+            tenant: newTenant,
+            currentOwnerId: currentOwnerIdRef.current,
+            isDemoMode: demoMode,
+            actualMoveInDate: data.joiningDate,
+            timestamp: createdAtISO,
+          })
+        : null;
+      if (linkResult && !linkResult.ok) {
+        return {
+          ok: false,
+          message: linkResult.message,
+        };
+      }
 
       const nextTenants = [...tenantsRef.current, newTenant];
       const nextRooms = syncRoomOccupancies(
@@ -922,8 +1274,10 @@ export function PropertyProvider({
 
       tenantsRef.current = nextTenants;
       roomsRef.current = nextRooms;
+      tenancyHistoryRef.current = nextHistory;
       setTenants(nextTenants);
       setRooms(nextRooms);
+      setTenancyHistory(nextHistory);
 
       if (createdDueRecords.length > 0) {
         const nextFinancials = [...createdDueRecords, ...financialRecordsRef.current];
@@ -931,22 +1285,127 @@ export function PropertyProvider({
         setFinancialRecords(nextFinancials);
       }
 
+      if (linkedBooking && linkResult?.ok) {
+        const nextBookings = bookingsRef.current.map((item) =>
+          item.id === linkedBooking.id ? linkResult.booking : item
+        );
+        bookingsRef.current = nextBookings;
+        setBookings(nextBookings);
+      }
+
       return { ok: true, tenant: newTenant, createdDueRecords };
     },
     [demoMode, movedOutTenants]
   );
 
+  const addBooking = useCallback(
+    (input: AddBookingInput): BookingActionResult => {
+      const result = createBookingRecord({
+        input,
+        properties: propertiesRef.current,
+        rooms: roomsRef.current,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        bookings: bookingsRef.current,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+      });
+      if (!result.ok) {
+        return result;
+      }
+      const nextBookings = [result.booking, ...bookingsRef.current];
+      bookingsRef.current = nextBookings;
+      setBookings(nextBookings);
+      return result;
+    },
+    [demoMode]
+  );
+
+  const acceptBooking = useCallback(
+    (bookingId: string, options?: { actorName?: string }): BookingActionResult => {
+      const target = bookingsRef.current.find((item) => item.id === bookingId);
+      if (!target) {
+        return { ok: false, message: 'Booking not found.' };
+      }
+      const result = evaluateBookingAcceptance({
+        booking: target,
+        properties: propertiesRef.current,
+        rooms: roomsRef.current,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        bookings: bookingsRef.current,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+        actorName: options?.actorName,
+      });
+      if (!result.ok) {
+        return result;
+      }
+      const nextBookings = bookingsRef.current.map((item) =>
+        item.id === bookingId ? result.booking : item
+      );
+      bookingsRef.current = nextBookings;
+      setBookings(nextBookings);
+      return result;
+    },
+    [demoMode]
+  );
+
+  const cancelBooking = useCallback(
+    (
+      bookingId: string,
+      options?: { reason?: string; actorName?: string }
+    ): BookingActionResult => {
+      const target = bookingsRef.current.find((item) => item.id === bookingId);
+      if (!target) {
+        return { ok: false, message: 'Booking not found.' };
+      }
+      const result = evaluateBookingCancellation({
+        booking: target,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+        reason: options?.reason,
+        actorName: options?.actorName,
+      });
+      if (!result.ok) {
+        return result;
+      }
+      const nextBookings = bookingsRef.current.map((item) =>
+        item.id === bookingId ? result.booking : item
+      );
+      bookingsRef.current = nextBookings;
+      setBookings(nextBookings);
+      return result;
+    },
+    [demoMode]
+  );
+
   const moveTenantToRoom = useCallback(
-    (tenantId: string, targetRoomId: string): MoveTenantResult => {
+    (
+      tenantId: string,
+      targetRoomId: string,
+      targetPropertyId?: string
+    ): MoveTenantResult => {
       const tenant = tenantsRef.current.find((item) => item.id === tenantId);
       if (!tenant) {
         return { ok: false, message: 'Tenant not found.' };
       }
-      const targetRoom = roomsRef.current.find((room) => room.id === targetRoomId);
-      if (!targetRoom) {
+      const rawTargetRoom = roomsRef.current.find((room) => room.id === targetRoomId);
+      if (!rawTargetRoom) {
         return { ok: false, message: 'Destination room not found.' };
       }
-      if (tenant.roomId === targetRoom.id) {
+      const resolvedPropertyId = targetPropertyId?.trim() || rawTargetRoom.propertyId;
+      const relationship = validateTenantPropertyRoomRelationship({
+        propertyId: resolvedPropertyId,
+        roomId: targetRoomId,
+        properties: propertiesRef.current,
+        rooms: roomsRef.current,
+      });
+      if (!relationship.ok) {
+        return { ok: false, message: relationship.message };
+      }
+      const targetRoom = relationship.room;
+      if (tenant.roomId === targetRoom.id && tenant.propertyId === relationship.property.id) {
         return { ok: true, tenant };
       }
 
@@ -958,7 +1417,12 @@ export function PropertyProvider({
         movedOutTenants,
         excludedIds
       );
-      const allocation = allocateFirstAvailableBed(targetRoom, activeInTarget);
+      const allocation = allocateBedWithBookingHolds({
+        room: targetRoom,
+        activeTenantsForRoom: activeInTarget,
+        bookings: bookingsRef.current,
+        excludedTenantIds: excludedIds,
+      });
       if (!allocation.ok) {
         return { ok: false, message: allocation.error };
       }
@@ -971,12 +1435,22 @@ export function PropertyProvider({
 
       const updatedTenant: MockTenant = {
         ...tenant,
-        propertyId: targetRoom.propertyId,
+        id: tenant.id,
+        ownerId: tenant.ownerId,
+        propertyId: relationship.property.id,
         previousPropertyIds: prevPropertyIds.size > 0 ? Array.from(prevPropertyIds) : undefined,
         roomId: targetRoom.id,
         roomNumber: targetRoom.roomNumber,
         bedLabel: allocation.bedLabel,
       };
+
+      const nextHistory = applyTenancyTransfer({
+        history: tenancyHistoryRef.current,
+        tenant,
+        targetPropertyId: relationship.property.id,
+        targetRoom,
+        nextBedLabel: allocation.bedLabel,
+      });
 
       const nextTenants = tenantsRef.current.map((item) =>
         item.id === tenantId ? updatedTenant : item
@@ -990,8 +1464,10 @@ export function PropertyProvider({
 
       tenantsRef.current = nextTenants;
       roomsRef.current = nextRooms;
+      tenancyHistoryRef.current = nextHistory;
       setTenants(nextTenants);
       setRooms(nextRooms);
+      setTenancyHistory(nextHistory);
 
       return { ok: true, tenant: updatedTenant };
     },
@@ -1060,7 +1536,9 @@ export function PropertyProvider({
       const updated: MockTenant = {
         ...existing,
         id: existing.id,
+        ownerId: existing.ownerId,
         propertyId: existing.propertyId,
+        previousPropertyIds: existing.previousPropertyIds,
         roomId: existing.roomId,
         name: nextName,
         gender: patch.gender !== undefined ? patch.gender : existing.gender,
@@ -1069,7 +1547,8 @@ export function PropertyProvider({
         phoneCountryCode: nextPhoneCountryCode,
         phoneNumber: nextPhoneNumber,
         phone: nextPhone,
-        email: patch.email !== undefined ? patch.email.trim() || undefined : existing.email,
+        email:
+          patch.email !== undefined ? normalizeOptionalEmail(patch.email) : existing.email,
         permanentAddress:
           patch.permanentAddress !== undefined
             ? patch.permanentAddress.trim() || undefined
@@ -1149,34 +1628,51 @@ export function PropertyProvider({
         return { ok: false, message: 'Tenant not found.' };
       }
 
+      const ownerCheck = checkFinancialRecordOwnerAccess({
+        record: existing,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+      });
+      if (!ownerCheck.ok) {
+        return ownerCheck;
+      }
+
       const excludedIds = demoMode ? undefined : MOCK_TENANT_IDS;
-      const nextTenants = tenantsRef.current.filter((item) => item.id !== tenantId);
+      const plan = planTenantDeletion({
+        tenant: existing,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        financialRecords: financialRecordsRef.current,
+        tenancyHistory: tenancyHistoryRef.current,
+      });
       const nextStatuses = activeTenantStatusesRef.current.filter(
         (item) => item.tenantId !== tenantId
       );
-      const nextFinancials = financialRecordsRef.current.filter(
-        (record) => !(record.tenantId === tenantId && record.type === 'due')
-      );
       const nextRooms = syncRoomOccupancies(
         roomsRef.current,
-        nextTenants,
-        movedOutTenantsRef.current,
+        plan.nextTenants,
+        plan.nextMovedOutTenants,
         excludedIds
       );
 
-      tenantsRef.current = nextTenants;
+      tenantsRef.current = plan.nextTenants;
       activeTenantStatusesRef.current = nextStatuses;
-      financialRecordsRef.current = nextFinancials;
+      movedOutTenantsRef.current = plan.nextMovedOutTenants;
+      tenancyHistoryRef.current = plan.nextTenancyHistory;
+      financialRecordsRef.current = plan.nextFinancialRecords;
       roomsRef.current = nextRooms;
-      setTenants(nextTenants);
+      setTenants(plan.nextTenants);
       setActiveTenantStatuses(nextStatuses);
-      setFinancialRecords(nextFinancials);
+      setMovedOutTenants(plan.nextMovedOutTenants);
+      setTenancyHistory(plan.nextTenancyHistory);
+      setFinancialRecords(plan.nextFinancialRecords);
       setRooms(nextRooms);
 
       if (
+        !plan.keepAvatar &&
         existing.avatarUri &&
-        !nextTenants.some((item) => item.avatarUri === existing.avatarUri) &&
-        !movedOutTenantsRef.current.some((item) => item.avatarUri === existing.avatarUri)
+        !plan.nextTenants.some((item) => item.avatarUri === existing.avatarUri) &&
+        !plan.nextMovedOutTenants.some((item) => item.avatarUri === existing.avatarUri)
       ) {
         deleteTenantAvatar(existing.avatarUri);
       }
@@ -1196,8 +1692,14 @@ export function PropertyProvider({
       const excludedIds = demoMode ? undefined : MOCK_TENANT_IDS;
       const movedOutRecord: MovedOutTenantRecord = {
         ...existing,
+        id: existing.id,
+        ownerId: existing.ownerId,
         status: 'moved_out',
       };
+      const nextHistory = applyTenancyCheckout({
+        history: tenancyHistoryRef.current,
+        tenant: existing,
+      });
       const nextTenants = tenantsRef.current.filter((item) => item.id !== tenantId);
       const nextStatuses = activeTenantStatusesRef.current.filter(
         (item) => item.tenantId !== tenantId
@@ -1216,10 +1718,12 @@ export function PropertyProvider({
       tenantsRef.current = nextTenants;
       activeTenantStatusesRef.current = nextStatuses;
       movedOutTenantsRef.current = nextMovedOut;
+      tenancyHistoryRef.current = nextHistory;
       roomsRef.current = nextRooms;
       setTenants(nextTenants);
       setActiveTenantStatuses(nextStatuses);
       setMovedOutTenants(nextMovedOut);
+      setTenancyHistory(nextHistory);
       setRooms(nextRooms);
       return { ok: true };
     },
@@ -1229,8 +1733,10 @@ export function PropertyProvider({
   const addMockDue = useCallback((input: AddMockDueInput): MockFinancialRecord => {
     const amountPaise = Math.max(0, rupeesToPaiseExact(input.amount));
     const exactAmount = paiseToRupees(amountPaise);
+    const ownerId = currentOwnerIdRef.current;
     const newRecord: MockFinancialRecord = {
       id: `mock-fin-due-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      ...(ownerId ? { ownerId } : {}),
       propertyId: input.propertyId,
       tenantId: input.tenantId,
       type: 'due',
@@ -1312,8 +1818,10 @@ export function PropertyProvider({
       const relatedDueLabel =
         existing.dueFrom || existing.dueTo ? `${category} ${periodLabel}` : category;
 
+      const recordOwnerId = existing.ownerId ?? currentOwnerIdRef.current;
       const collectionRecord: MockFinancialRecord = {
         id: collectionId,
+        ...(recordOwnerId ? { ownerId: recordOwnerId } : {}),
         propertyId: existing.propertyId,
         tenantId: existing.tenantId,
         type: 'collection',
@@ -1447,7 +1955,16 @@ export function PropertyProvider({
         return { ok: false, message: 'Collection record could not be found.' };
       }
 
-      const nextAmountPaise = Math.round(patch.amount * 100);
+      const ownerCheck = checkFinancialRecordOwnerAccess({
+        record: existing,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+      });
+      if (!ownerCheck.ok) {
+        return ownerCheck;
+      }
+
+      const nextAmountPaise = rupeesToPaiseExact(patch.amount);
       if (
         !Number.isFinite(patch.amount) ||
         !Number.isSafeInteger(nextAmountPaise) ||
@@ -1462,19 +1979,21 @@ export function PropertyProvider({
 
       const oldAmountPaise = getRecordAmountPaise(existing);
 
-      // Protect deposit accounting integrity if editing a Security Deposit collection.
+      // Protect deposit accounting integrity across active, moved-out, and orphaned records.
       if (existing.category === 'Security Deposit' && existing.tenantId) {
-        const tenant = tenantsRef.current.find((item) => item.id === existing.tenantId);
-        if (tenant) {
-          const book = computeTenantDepositBook(tenant, financialRecordsRef.current);
-          const nextReceivedPaise = book.receivedPaise - oldAmountPaise + nextAmountPaise;
-          if (nextReceivedPaise < book.adjustedPaise + book.refundedPaise) {
-            return {
-              ok: false,
-              message:
-                'Cannot reduce this deposit below what has already been adjusted or refunded.',
-            };
-          }
+        const tenantLookup = findTenantAcrossActiveAndMovedOut(
+          existing.tenantId,
+          tenantsRef.current,
+          movedOutTenantsRef.current
+        );
+        const depositCheck = validateSecurityDepositCollectionEdit({
+          existing,
+          nextAmountPaise,
+          tenant: tenantLookup?.tenant ?? null,
+          financialRecords: financialRecordsRef.current,
+        });
+        if (!depositCheck.ok) {
+          return depositCheck;
         }
       }
 
@@ -1503,7 +2022,7 @@ export function PropertyProvider({
               : Math.max(
                   updatedDuePaise,
                   typeof linkedDue.originalAmount === 'number'
-                    ? Math.round(linkedDue.originalAmount * 100)
+                    ? rupeesToPaiseExact(linkedDue.originalAmount)
                     : 0
                 );
           linkedDueUpdate = {
@@ -1549,7 +2068,7 @@ export function PropertyProvider({
       setFinancialRecords(nextRecords);
       return { ok: true, record: updatedCollection };
     },
-    []
+    [demoMode]
   );
 
   const deleteCollection = useCallback(
@@ -1561,279 +2080,96 @@ export function PropertyProvider({
         return { ok: false, message: 'Collection record could not be found.' };
       }
 
-      const amountPaise = getRecordAmountPaise(existing);
-
-      // Protect deposit accounting integrity if deleting a Security Deposit collection.
-      if (existing.category === 'Security Deposit' && existing.tenantId) {
-        const tenant = tenantsRef.current.find((item) => item.id === existing.tenantId);
-        if (tenant) {
-          const book = computeTenantDepositBook(tenant, financialRecordsRef.current);
-          const nextReceivedPaise = book.receivedPaise - amountPaise;
-          if (nextReceivedPaise < book.adjustedPaise + book.refundedPaise) {
-            return {
-              ok: false,
-              message:
-                'Cannot delete this deposit receipt because part of it has already been adjusted or refunded.',
-            };
-          }
-        }
+      const plan = planCollectionDeletion({
+        collection: existing,
+        financialRecords: financialRecordsRef.current,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+      });
+      if (!plan.ok) {
+        return plan;
       }
 
-      let nextRecords = financialRecordsRef.current.filter((record) => record.id !== collectionId);
-
-      // Restore linked due amount if present, or recreate it if it was previously removed.
-      if (existing.relatedDueId) {
-        const linkedDueIndex = nextRecords.findIndex(
-          (record) => record.id === existing.relatedDueId && record.type === 'due'
-        );
-        if (linkedDueIndex >= 0) {
-          const linkedDue = nextRecords[linkedDueIndex];
-          const restoredPaise = getRecordAmountPaise(linkedDue) + amountPaise;
-          const originalPaise =
-            typeof linkedDue.originalAmountPaise === 'number' &&
-            Number.isSafeInteger(linkedDue.originalAmountPaise)
-              ? linkedDue.originalAmountPaise
-              : typeof linkedDue.originalAmount === 'number'
-                ? Math.round(linkedDue.originalAmount * 100)
-                : restoredPaise;
-          const restoredDue: MockFinancialRecord = {
-            ...linkedDue,
-            amount: paiseToRupees(restoredPaise),
-            amountPaise: restoredPaise,
-            paymentStatus: restoredPaise >= originalPaise ? 'due' : 'partial',
-          };
-          nextRecords = nextRecords.map((record, idx) =>
-            idx === linkedDueIndex ? restoredDue : record
-          );
-        } else {
-          const restoredDue: MockFinancialRecord = {
-            id: existing.relatedDueId,
-            propertyId: existing.propertyId,
-            tenantId: existing.tenantId,
-            type: 'due',
-            period: determineDuePeriod(existing.dueFrom || existing.dueTo || getTodayDateString()),
-            amount: paiseToRupees(amountPaise),
-            amountPaise,
-            originalAmount: paiseToRupees(amountPaise),
-            originalAmountPaise: amountPaise,
-            category: existing.relatedDueCategory ?? existing.category ?? 'Rent',
-            dueFrom: existing.dueFrom,
-            dueTo: existing.dueTo,
-            description: `${existing.relatedDueCategory ?? existing.category ?? 'Rent'} due`,
-            paymentStatus: 'due',
-          };
-          nextRecords = [restoredDue, ...nextRecords];
-        }
-      }
-
-      financialRecordsRef.current = nextRecords;
-      setFinancialRecords(nextRecords);
+      financialRecordsRef.current = plan.nextFinancialRecords;
+      setFinancialRecords(plan.nextFinancialRecords);
       return { ok: true };
     },
-    []
+    [demoMode]
   );
 
   const adjustDepositForDues = useCallback(
     (input: AdjustDepositForDuesInput): DepositLedgerResult => {
-      const tenant = tenantsRef.current.find((item) => item.id === input.tenantId);
-      if (!tenant) {
-        return { ok: false, message: 'Tenant not found.' };
+      const plan = planDepositAdjustmentForDues({
+        tenantId: input.tenantId,
+        allocations: input.allocations,
+        reason: input.reason,
+        recordedBy: input.recordedBy,
+        date: input.date,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        financialRecords: financialRecordsRef.current,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+        createAdjustmentId: () => {
+          dueIdCounterRef.current += 1;
+          return `dep-adj-${Date.now()}-${dueIdCounterRef.current}`;
+        },
+        formatReceiptNumber,
+        formatPeriodRange: formatDatePeriodRange,
+      });
+      if (!plan.ok) {
+        return plan;
       }
 
-      const allocations = input.allocations.filter((item) => item.dueId && Number.isFinite(item.amount));
-      if (allocations.length === 0) {
-        return { ok: false, message: 'Select at least one pending due to adjust.' };
-      }
-
-      const seenDueIds = new Set<string>();
-      for (const item of allocations) {
-        if (seenDueIds.has(item.dueId)) {
-          return { ok: false, message: 'Duplicate due selected for adjustment.' };
-        }
-        seenDueIds.add(item.dueId);
-      }
-
-      const allowedPropertyIds = getTenantAllowedPropertyIds(tenant);
-      const depositBook = computeTenantDepositBook(tenant, financialRecordsRef.current);
-      const availablePaise = depositBook.remainingHeldPaise;
-      if (availablePaise <= 0) {
-        return { ok: false, message: 'No available security deposit balance to adjust.' };
-      }
-
-      const txDate =
-        input.date && isValidDateString(input.date) ? input.date : getTodayDateString();
-      const trimmedReason = input.reason?.trim() ?? '';
-      const recordedBy = input.recordedBy?.trim() || undefined;
-
-      type ResolvedAllocation = {
-        due: MockFinancialRecord;
-        allocationPaise: number;
-        remainingDuePaise: number;
-      };
-      const resolved: ResolvedAllocation[] = [];
-      let totalAllocationPaise = 0;
-
-      for (const item of allocations) {
-        const allocationPaise = Math.round(item.amount * 100);
-        if (!Number.isSafeInteger(allocationPaise) || allocationPaise <= 0) {
-          return { ok: false, message: 'Enter a valid adjustment amount greater than ₹0.' };
-        }
-        const due = financialRecordsRef.current.find(
-          (record) =>
-            record.id === item.dueId &&
-            record.type === 'due' &&
-            record.tenantId === tenant.id &&
-            allowedPropertyIds.has(record.propertyId)
-        );
-        if (!due) {
-          return { ok: false, message: 'One of the selected dues could not be found.' };
-        }
-        const dueOutstandingPaise = getRecordAmountPaise(due);
-        if (dueOutstandingPaise <= 0) {
-          return { ok: false, message: 'Selected due has already been settled.' };
-        }
-        if (allocationPaise > dueOutstandingPaise) {
-          return {
-            ok: false,
-            message: `Adjustment cannot exceed the outstanding balance for ${due.category ?? 'the selected due'}.`,
-          };
-        }
-        totalAllocationPaise += allocationPaise;
-        resolved.push({
-          due,
-          allocationPaise,
-          remainingDuePaise: dueOutstandingPaise - allocationPaise,
-        });
-      }
-
-      if (totalAllocationPaise > availablePaise) {
-        return {
-          ok: false,
-          message: 'Total adjustment cannot exceed the available security deposit balance.',
-        };
-      }
-
-      const dueUpdates = new Map<string, MockFinancialRecord>();
-      const createdRecords: MockFinancialRecord[] = [];
-      const period = determineDuePeriod(txDate);
-
-      for (const item of resolved) {
-        const nextDueAmount = paiseToRupees(item.remainingDuePaise);
-        dueUpdates.set(item.due.id, {
-          ...item.due,
-          amount: nextDueAmount,
-          amountPaise: item.remainingDuePaise,
-          originalAmount: item.due.originalAmount ?? item.due.amount,
-          paymentStatus: item.remainingDuePaise === 0 ? 'paid' : 'partial',
-        });
-
-        dueIdCounterRef.current += 1;
-        const adjId = `dep-adj-${Date.now()}-${dueIdCounterRef.current}`;
-        const category = item.due.category ?? 'Rent';
-        const periodLabel = formatDatePeriodRange(item.due.dueFrom, item.due.dueTo);
-        const relatedDueLabel =
-          item.due.dueFrom || item.due.dueTo ? `${category} ${periodLabel}` : category;
-
-        createdRecords.push({
-          id: adjId,
-          propertyId: tenant.propertyId,
-          tenantId: tenant.id,
-          type: 'deposit_adjustment',
-          period,
-          amount: paiseToRupees(item.allocationPaise),
-          amountPaise: item.allocationPaise,
-          category,
-          dueFrom: item.due.dueFrom,
-          dueTo: item.due.dueTo,
-          recordedAt: txDate,
-          createdAt: new Date().toISOString(),
-          receiptNumber: formatReceiptNumber({ id: adjId, type: 'deposit_adjustment' }),
-          recordedBy,
-          relatedDueId: item.due.id,
-          relatedDueLabel,
-          relatedDueCategory: category,
-          remainingDueAfter: nextDueAmount,
-          remainingDueAfterPaise: item.remainingDuePaise,
-          description: trimmedReason || `Adjusted against ${category}`,
-        });
-      }
-
-      const nextRecords: MockFinancialRecord[] = [
-        ...createdRecords,
-        ...financialRecordsRef.current.map((record) => dueUpdates.get(record.id) ?? record),
-      ];
-      financialRecordsRef.current = nextRecords;
-      setFinancialRecords(nextRecords);
+      financialRecordsRef.current = plan.nextFinancialRecords;
+      setFinancialRecords(plan.nextFinancialRecords);
 
       return {
         ok: true,
-        createdRecords,
-        remainingHeld: paiseToRupees(Math.max(0, availablePaise - totalAllocationPaise)),
+        createdRecords: plan.createdRecords,
+        remainingHeld: plan.remainingHeld,
       };
     },
-    []
+    [demoMode]
   );
 
   const recordDepositRefund = useCallback(
     (input: RecordDepositRefundInput): DepositLedgerResult => {
-      const tenant = tenantsRef.current.find((item) => item.id === input.tenantId);
-      if (!tenant) {
-        return { ok: false, message: 'Tenant not found.' };
-      }
-
-      const amountPaise = Math.round(input.amount * 100);
-      if (!Number.isFinite(input.amount) || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
-        return { ok: false, message: 'Enter a valid refund amount greater than ₹0.' };
-      }
-
-      if (!isValidDateString(input.refundDate)) {
-        return { ok: false, message: 'Select a valid refund date.' };
-      }
-
-      if (!DEPOSIT_PAYMENT_MODE_OPTIONS.includes(input.paymentMode)) {
-        return { ok: false, message: 'Select a valid payment mode.' };
-      }
-
-      const depositBook = computeTenantDepositBook(tenant, financialRecordsRef.current);
-      if (amountPaise > depositBook.remainingHeldPaise) {
-        return {
-          ok: false,
-          message: 'Refund amount cannot exceed the available security deposit balance.',
-        };
-      }
-
-      dueIdCounterRef.current += 1;
-      const refundId = `dep-ref-${Date.now()}-${dueIdCounterRef.current}`;
-      const refundRecord: MockFinancialRecord = {
-        id: refundId,
-        propertyId: tenant.propertyId,
-        tenantId: tenant.id,
-        type: 'deposit_refund',
-        period: determineDuePeriod(input.refundDate),
-        amount: paiseToRupees(amountPaise),
-        amountPaise,
-        category: 'Security Deposit',
-        dueTo: input.refundDate,
-        recordedAt: input.refundDate,
-        createdAt: new Date().toISOString(),
-        receiptNumber: formatReceiptNumber({ id: refundId, type: 'deposit_refund' }),
+      const plan = planDepositRefund({
+        tenantId: input.tenantId,
+        amount: input.amount,
+        refundDate: input.refundDate,
         paymentMode: input.paymentMode,
-        recordedBy: input.recordedBy?.trim() || undefined,
-        description: input.note?.trim() || 'Deposit refunded to tenant',
-      };
+        note: input.note,
+        recordedBy: input.recordedBy,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        financialRecords: financialRecordsRef.current,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+        createRefundId: () => {
+          dueIdCounterRef.current += 1;
+          return `dep-ref-${Date.now()}-${dueIdCounterRef.current}`;
+        },
+        formatReceiptNumber,
+      });
+      if (!plan.ok) {
+        return plan;
+      }
 
-      const nextRecords = [refundRecord, ...financialRecordsRef.current];
-      financialRecordsRef.current = nextRecords;
-      setFinancialRecords(nextRecords);
+      financialRecordsRef.current = plan.nextFinancialRecords;
+      setFinancialRecords(plan.nextFinancialRecords);
 
       return {
         ok: true,
-        createdRecords: [refundRecord],
-        remainingHeld: paiseToRupees(Math.max(0, depositBook.remainingHeldPaise - amountPaise)),
-        refundId,
+        createdRecords: [plan.refundRecord],
+        remainingHeld: plan.remainingHeld,
+        refundId: plan.refundId,
       };
     },
-    []
+    [demoMode]
   );
   const ensureSecurityDepositDue = useCallback((tenantId: string): MockFinancialRecord | null => {
     const tenant = tenantsRef.current.find((item) => item.id === tenantId);
@@ -1892,15 +2228,40 @@ export function PropertyProvider({
     (
       input: CreateStaffInvitationInput
     ): StaffActionResult<{ invitation: StaffInvitation; staffMember: MockStaffMember }> => {
+      const expectedOwnerId = demoMode ? DEMO_OWNER_ID : currentOwnerIdRef.current;
+      if (!expectedOwnerId) {
+        return {
+          ok: false,
+          code: 'owner_auth_required',
+          message: 'Please sign in as the property owner before creating a staff invitation.',
+        };
+      }
+      const requestedOwnerId = typeof input.ownerId === 'string' ? input.ownerId.trim() : '';
+      if (!requestedOwnerId || requestedOwnerId === 'local-owner') {
+        return {
+          ok: false,
+          code: 'owner_auth_required',
+          message: 'Please sign in as the property owner before creating a staff invitation.',
+        };
+      }
+      if (requestedOwnerId !== expectedOwnerId) {
+        return {
+          ok: false,
+          code: 'owner_mismatch',
+          message: 'Invitation owner does not match the active workspace account.',
+        };
+      }
+
       staffIdCounterRef.current += 1;
       const suffix = `${Date.now()}-${staffIdCounterRef.current}`;
       const result = buildInvitationAndStaffRecords({
-        input,
+        input: { ...input, ownerId: expectedOwnerId },
         existingInvitations: staffInvitationsRef.current,
         existingStaff: staffRef.current,
         allPropertyIds: propertiesRef.current.map((p) => p.id),
         invitationId: `inv-${suffix}`,
         staffMemberId: `staff-${suffix}`,
+        expectedOwnerId,
       });
       if (!result.ok) {
         return result;
@@ -1914,7 +2275,7 @@ export function PropertyProvider({
       setStaff(nextStaff);
       return result;
     },
-    []
+    [demoMode]
   );
 
   const resendStaffInvitation = useCallback(
@@ -2232,8 +2593,10 @@ export function PropertyProvider({
         customStaffRolesRef.current
       );
 
+    const staffOwnerId = currentOwnerIdRef.current;
     const created: MockStaffMember = {
       id,
+      ...(staffOwnerId ? { ownerId: staffOwnerId } : {}),
       propertyId: primaryPropertyId,
       assignedPropertyIds: normalizedAssigned,
       allPropertiesAccess: requestedAllAccess,
@@ -2587,6 +2950,10 @@ export function PropertyProvider({
 
     return {
       isDemoMode: demoMode,
+      workspaceScopeKey,
+      isWorkspaceReady,
+      legacyMigrationStatus,
+      legacyMigrationIssues,
       properties,
       rooms,
       tenants,
@@ -2601,6 +2968,9 @@ export function PropertyProvider({
       exitStaffSimulation,
       activeTenantStatuses,
       movedOutTenants,
+      tenancyHistory,
+      bookings,
+      tenantFoundationIssues,
       selectedPropertyId:
         selectedPropertyId === ALL_PROPERTIES_ID || selectedProperty
           ? selectedPropertyId
@@ -2614,6 +2984,9 @@ export function PropertyProvider({
       updateRoom,
       deleteRoom,
       addTenant,
+      addBooking,
+      acceptBooking,
+      cancelBooking,
       updateTenant,
       deleteTenant,
       checkOutTenant,
@@ -2655,6 +3028,10 @@ export function PropertyProvider({
     };
   }, [
     demoMode,
+    workspaceScopeKey,
+    isWorkspaceReady,
+    legacyMigrationStatus,
+    legacyMigrationIssues,
     properties,
     rooms,
     tenants,
@@ -2669,6 +3046,9 @@ export function PropertyProvider({
     exitStaffSimulation,
     activeTenantStatuses,
     movedOutTenants,
+    tenancyHistory,
+    bookings,
+    tenantFoundationIssues,
     selectedPropertyId,
     selectProperty,
     addProperty,
@@ -2677,6 +3057,9 @@ export function PropertyProvider({
     updateRoom,
     deleteRoom,
     addTenant,
+    addBooking,
+    acceptBooking,
+    cancelBooking,
     updateTenant,
     deleteTenant,
     checkOutTenant,
