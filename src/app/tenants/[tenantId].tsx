@@ -630,7 +630,16 @@ export default function TenantDetailsScreen() {
                 activeFilter={rentbookFilter}
                 onChangeFilter={setRentbookFilter}
                 onOpenDueActions={(record) => setSelectedDueId(record.id)}
-                onRecordPayment={(record) => setRecordPayDueId(record.id)}
+                onRecordPayment={(record) =>
+                  router.push({
+                    pathname: '/finance/record-payment',
+                    params: {
+                      tenantId: tenant.id,
+                      propertyId: tenant.propertyId,
+                      dueId: record.id,
+                    },
+                  })
+                }
                 onSendReminder={handleSendDueReminder}
                 onOpenCollectionDetails={(collectionId) =>
                   router.push({
@@ -705,7 +714,14 @@ export default function TenantDetailsScreen() {
         onClose={() => setSelectedDueId(null)}
         onRecordPayment={(record) => {
           setSelectedDueId(null);
-          setRecordPayDueId(record.id);
+          router.push({
+            pathname: '/finance/record-payment',
+            params: {
+              tenantId: tenant.id,
+              propertyId: tenant.propertyId,
+              dueId: record.id,
+            },
+          });
         }}
         onViewDetails={(record) => {
           setSelectedDueId(null);

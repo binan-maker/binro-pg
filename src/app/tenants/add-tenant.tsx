@@ -5,13 +5,17 @@ import {
   Calendar,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   IndianRupee,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   Keyboard,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -96,18 +100,33 @@ import type {
   TenantProfessionOption,
   TenantRentalType,
 } from '@/types/home';
-import { formatShortDate } from '@/utils/finance';
+import { formatShortDate, getTodayDateString, isValidDateString } from '@/utils/finance';
 
 const MOCK_ROOM_IDS = new Set(MOCK_ROOMS.map((room) => room.id));
 const MOCK_TENANT_IDS = new Set(MOCK_TENANTS.map((tenant) => tenant.id));
 
+const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'] as const;
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
 const STEP_CIRCLE_SIZE = 28;
-const STEP_CONNECTOR_HEIGHT = 2;
-const STEP_CONNECTOR_GAP = 4;
+const STEP_CONNECTOR_HEIGHT = 1.5;
 const STEP_INDICATOR_LABELS: Record<number, string> = {
-  1: 'Basic Info',
-  2: 'Room',
-  3: 'Rent & Money',
+  1: 'Basic Information',
+  2: 'Room & Rent',
+  3: 'Money',
 };
 
 function TrackedTextInput({ onFocus, onBlur, ...props }: TextInputProps) {
@@ -193,6 +212,219 @@ function SelectBox({
         />
       )}
     </Pressable>
+  );
+}
+
+function MoveOutDatePickerModal({
+  visible,
+  value,
+  minDate,
+  onSelect,
+  onClear,
+  onClose,
+}: {
+  visible: boolean;
+  value: string;
+  minDate?: string;
+  onSelect: (dateString: string) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  if (!visible) return null;
+  return (
+    <MoveOutDatePickerModalBody
+      value={value}
+      minDate={minDate}
+      onSelect={onSelect}
+      onClear={onClear}
+      onClose={onClose}
+    />
+  );
+}
+
+function MoveOutDatePickerModalBody({
+  value,
+  minDate,
+  onSelect,
+  onClear,
+  onClose,
+}: {
+  value: string;
+  minDate?: string;
+  onSelect: (dateString: string) => void;
+  onClear: () => void;
+  onClose: () => void;
+}) {
+  const today = getTodayDateString();
+  const validMinDate = minDate && isValidDateString(minDate) ? minDate : undefined;
+
+  const initialDate = useMemo(() => {
+    if (isValidDateString(value)) {
+      const [y, m] = value.split('-').map(Number);
+      return { year: y, month: m - 1 };
+    }
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  }, [value]);
+
+  const [viewYear, setViewYear] = useState(initialDate.year);
+  const [viewMonth, setViewMonth] = useState(initialDate.month);
+
+  const calendarCells = useMemo(() => {
+    const firstDay = new Date(viewYear, viewMonth, 1).getDay();
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const cells: (number | null)[] = [];
+    for (let i = 0; i < firstDay; i += 1) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
+    while (cells.length % 7 !== 0) cells.push(null);
+    return cells;
+  }, [viewYear, viewMonth]);
+
+  const handlePrevMonth = () => {
+    if (viewMonth === 0) {
+      setViewMonth(11);
+      setViewYear((y) => y - 1);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  };
+
+  const handleNextMonth = () => {
+    if (viewMonth === 11) {
+      setViewMonth(0);
+      setViewYear((y) => y + 1);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  };
+
+  const todayDisabled = Boolean(validMinDate && today < validMinDate);
+
+  return (
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={onClose}>
+      <View style={styles.calendarBackdrop}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityLabel="Close calendar"
+        />
+        <View style={styles.calendarCard} accessibilityViewIsModal>
+          <View style={styles.calendarHeader}>
+            <View style={styles.calendarTitleRow}>
+              <Calendar size={18} color={Colors.light.primary} strokeWidth={2} />
+              <Text style={styles.calendarTitle}>Move-out Date</Text>
+            </View>
+            <Pressable
+              onPress={onClose}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close calendar"
+              style={({ pressed }) => [styles.calendarCloseBtn, pressed && styles.pressed]}>
+              <X size={16} color={Colors.light.text} strokeWidth={2.2} />
+            </Pressable>
+          </View>
+
+          <View style={styles.monthRow}>
+            <Pressable
+              onPress={handlePrevMonth}
+              accessibilityRole="button"
+              accessibilityLabel="Previous month"
+              style={({ pressed }) => [styles.monthNavBtn, pressed && styles.pressed]}>
+              <ChevronLeft size={18} color={Colors.light.text} strokeWidth={2} />
+            </Pressable>
+            <Text style={styles.monthTitle}>
+              {MONTH_NAMES[viewMonth]} {viewYear}
+            </Text>
+            <Pressable
+              onPress={handleNextMonth}
+              accessibilityRole="button"
+              accessibilityLabel="Next month"
+              style={({ pressed }) => [styles.monthNavBtn, pressed && styles.pressed]}>
+              <ChevronRight size={18} color={Colors.light.text} strokeWidth={2} />
+            </Pressable>
+          </View>
+
+          <View style={styles.weekRow}>
+            {WEEKDAYS.map((day) => (
+              <Text key={day} style={styles.weekday}>
+                {day}
+              </Text>
+            ))}
+          </View>
+
+          <View style={styles.daysGrid}>
+            {calendarCells.map((day, index) => {
+              if (day === null) {
+                return <View key={`empty-${index}`} style={styles.dayCell} />;
+              }
+              const cellDate = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+              const isDisabled = Boolean(validMinDate && cellDate < validMinDate);
+              const selected = value === cellDate;
+              return (
+                <Pressable
+                  key={cellDate}
+                  disabled={isDisabled}
+                  onPress={() => {
+                    onSelect(cellDate);
+                    onClose();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={cellDate}
+                  accessibilityState={{ selected, disabled: isDisabled }}
+                  style={({ pressed }) => [
+                    styles.dayCell,
+                    selected && styles.dayCellSelected,
+                    pressed && !isDisabled && styles.pressed,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.dayText,
+                      isDisabled && styles.dayTextDisabled,
+                      selected && styles.dayTextSelected,
+                    ]}>
+                    {day}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <View style={styles.calendarFooterRow}>
+            <Pressable
+              onPress={() => {
+                onClear();
+                onClose();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear move-out date"
+              style={({ pressed }) => [styles.calendarSecondaryBtn, pressed && styles.pressed]}>
+              <Text style={styles.calendarSecondaryBtnText}>Clear Date</Text>
+            </Pressable>
+            <Pressable
+              disabled={todayDisabled}
+              onPress={() => {
+                onSelect(today);
+                onClose();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Use today as move-out date"
+              accessibilityState={{ disabled: todayDisabled }}
+              style={({ pressed }) => [
+                styles.calendarPrimaryBtn,
+                todayDisabled && styles.calendarBtnDisabled,
+                pressed && !todayDisabled && styles.pressed,
+              ]}>
+              <Text style={styles.calendarPrimaryBtnText}>Use Today</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -310,6 +542,7 @@ export default function AddTenantScreen() {
   const [propertySheetOpen, setPropertySheetOpen] = useState(false);
   const [roomSheetOpen, setRoomSheetOpen] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [moveOutDatePickerOpen, setMoveOutDatePickerOpen] = useState(false);
   const [rentalTypeSheetOpen, setRentalTypeSheetOpen] = useState(false);
   const [billingCycleSheetOpen, setBillingCycleSheetOpen] = useState(false);
   const [durationSheetTarget, setDurationSheetTarget] = useState<DurationTarget>(null);
@@ -355,6 +588,10 @@ export default function AddTenantScreen() {
     form.rentBillingCycleType,
     form.rentBillingCycleDay
   );
+  const isMonthFirstCycle =
+    form.rentBillingCycleType === 'day_of_month' && form.rentBillingCycleDay === 1;
+  const isCustomCycleSelected =
+    Boolean(form.rentBillingCycleType) && !isMonthFirstCycle;
   const billingCyclePreview = getBillingCyclePreview(
     form.rentBillingCycleType,
     form.rentBillingCycleDay,
@@ -625,15 +862,31 @@ export default function AddTenantScreen() {
             </Text>
           </View>
 
+          <View style={styles.headerDivider} />
+
           {/* 3-Step Progress Indicator */}
           <View style={styles.stepperInner}>
-            {TENANT_STEPS.map((item, idx) => {
+            <View pointerEvents="none" style={styles.stepConnectorsLayer}>
+              {TENANT_STEPS.slice(0, -1).map((item, idx) => {
+                const nextStep = TENANT_STEPS[idx + 1];
+                const isConnectorActive = step >= nextStep.id;
+                return (
+                  <View key={`${item.id}-${nextStep.id}`} style={styles.stepConnectorSlot}>
+                    <View
+                      style={[
+                        styles.stepConnectorLine,
+                        isConnectorActive && styles.stepConnectorActive,
+                      ]}
+                    />
+                  </View>
+                );
+              })}
+            </View>
+            {TENANT_STEPS.map((item) => {
               const isCurrent = step === item.id;
               const isCompleted = step > item.id;
               const canJumpBack = item.id < step;
               const stepHeading = STEP_INDICATOR_LABELS[item.id] ?? item.label;
-              const hasLeftLine = idx > 0;
-              const hasRightLine = idx < TENANT_STEPS.length - 1;
               return (
                 <View key={item.id} style={styles.stepItemWrap}>
                   <Pressable
@@ -649,26 +902,6 @@ export default function AddTenantScreen() {
                     accessibilityState={{ selected: isCurrent, disabled: !canJumpBack }}
                     style={styles.stepButton}>
                     <View style={styles.stepCircleRow}>
-                      {hasLeftLine ? (
-                        <View
-                          pointerEvents="none"
-                          style={[
-                            styles.stepConnectorSegment,
-                            styles.stepConnectorLeft,
-                            step >= item.id && styles.stepConnectorActive,
-                          ]}
-                        />
-                      ) : null}
-                      {hasRightLine ? (
-                        <View
-                          pointerEvents="none"
-                          style={[
-                            styles.stepConnectorSegment,
-                            styles.stepConnectorRight,
-                            step > item.id && styles.stepConnectorActive,
-                          ]}
-                        />
-                      ) : null}
                       <View
                         style={[
                           styles.stepCircle,
@@ -691,6 +924,8 @@ export default function AddTenantScreen() {
                     </View>
                     <Text
                       numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.85}
                       style={[
                         styles.stepLabel,
                         isCurrent && styles.stepLabelCurrent,
@@ -992,82 +1227,107 @@ export default function AddTenantScreen() {
 
             {step === 2 ? (
               <View style={styles.stepFields}>
-                {/* 1. Property */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Property <Text style={styles.required}>*</Text>
-                  </Text>
-                  <SelectBox
-                    value={selectedProperty?.name ?? ''}
-                    placeholder="Select property"
-                    error={errors.propertyId}
-                    onPress={() => setPropertySheetOpen(true)}
-                  />
-                  <FieldError message={errors.propertyId} />
+                <View style={styles.stepIntro}>
+                  <Text style={styles.stepSubHeading}>Room &amp; Rent Details</Text>
                 </View>
 
-                {/* 2. Room Number */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Room Number <Text style={styles.required}>*</Text>
-                  </Text>
-                  <SelectBox
-                    value={
-                      selectedRoom
-                        ? selectedRoomOption
-                          ? `Room ${selectedRoom.roomNumber} · ${selectedRoomOption.freeBeds} of ${selectedRoomOption.totalBeds} free`
-                          : `Room ${selectedRoom.roomNumber}`
-                        : ''
-                    }
-                    placeholder={
-                      selectedProperty ? 'Select available room' : 'Select a property first'
-                    }
-                    disabled={!selectedProperty}
-                    error={errors.roomId}
-                    onPress={() => setRoomSheetOpen(true)}
-                  />
-                  <FieldError message={errors.roomId} />
-                </View>
-
-                {/* 3. Joining Date */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Joining Date <Text style={styles.required}>*</Text>
-                  </Text>
-                  <SelectBox
-                    value={form.joiningDate ? formatShortDate(form.joiningDate) : ''}
-                    placeholder="Select joining date"
-                    error={errors.joiningDate}
-                    onPress={() => setDatePickerOpen(true)}
-                    trailingIcon={
-                      <Calendar size={18} color={Colors.light.primary} strokeWidth={2} />
-                    }
-                  />
-                  <FieldError message={errors.joiningDate} />
-                </View>
-
-                {/* 4. Lock-in & Notice */}
+                {/* Row 1: Property & Room Number */}
                 <View style={[styles.twoColRow, stackTwoColumn && styles.twoColStacked]}>
-                  <View style={[styles.field, styles.halfField]}>
-                    <Text style={styles.label}>
-                      Lock-in Period <Text style={styles.required}>*</Text>
+                  <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Property <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={selectedProperty?.name ?? ''}
+                      placeholder="Select property"
+                      accessibilityLabel="Select property"
+                      error={errors.propertyId}
+                      onPress={() => setPropertySheetOpen(true)}
+                    />
+                    <FieldError message={errors.propertyId} />
+                  </View>
+
+                  <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Room Number <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={selectedRoom ? `Room ${selectedRoom.roomNumber}` : ''}
+                      placeholder={selectedProperty ? 'Select room' : 'Property first'}
+                      accessibilityLabel={
+                        selectedRoom && selectedRoomOption
+                          ? `Room ${selectedRoom.roomNumber}, ${selectedRoomOption.freeBeds} of ${selectedRoomOption.totalBeds} free`
+                          : selectedProperty
+                            ? 'Select available room'
+                            : 'Select a property first'
+                      }
+                      disabled={!selectedProperty}
+                      error={errors.roomId}
+                      onPress={() => setRoomSheetOpen(true)}
+                    />
+                    <FieldError message={errors.roomId} />
+                  </View>
+                </View>
+
+                {/* Row 2: Joining Date & Move-out Date */}
+                <View style={[styles.twoColRow, stackTwoColumn && styles.twoColStacked]}>
+                  <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Joining Date <Text style={styles.required}>*</Text>
+                    </Text>
+                    <SelectBox
+                      value={form.joiningDate ? formatShortDate(form.joiningDate) : ''}
+                      placeholder="Select date"
+                      accessibilityLabel="Select joining date"
+                      error={errors.joiningDate}
+                      onPress={() => setDatePickerOpen(true)}
+                      trailingIcon={
+                        <Calendar size={18} color={Colors.light.primary} strokeWidth={2} />
+                      }
+                    />
+                    <FieldError message={errors.joiningDate} />
+                  </View>
+
+                  <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Move-out Date
+                    </Text>
+                    <SelectBox
+                      value={form.moveOutDate ? formatShortDate(form.moveOutDate) : ''}
+                      placeholder="Not set"
+                      accessibilityLabel="Select Move-out Date"
+                      error={errors.moveOutDate}
+                      onPress={() => setMoveOutDatePickerOpen(true)}
+                      trailingIcon={
+                        <Calendar size={18} color={Colors.light.primary} strokeWidth={2} />
+                      }
+                    />
+                    <FieldError message={errors.moveOutDate} />
+                  </View>
+                </View>
+
+                {/* Row 3: Lock-in Period & Notice Period */}
+                <View style={[styles.twoColRow, stackTwoColumn && styles.twoColStacked]}>
+                  <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Lock-in Period
                     </Text>
                     <SelectBox
                       value={form.lockInPeriod?.label ?? ''}
-                      placeholder="Select"
+                      placeholder="Optional"
                       error={errors.lockInPeriod}
                       onPress={() => setDurationSheetTarget('lockIn')}
                     />
                     <FieldError message={errors.lockInPeriod} />
                   </View>
 
-                  <View style={[styles.field, styles.halfField]}>
-                    <Text style={styles.label}>
-                      Notice Period <Text style={styles.required}>*</Text>
+                  <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                    <Text style={styles.label} numberOfLines={1}>
+                      Notice Period
                     </Text>
                     <SelectBox
                       value={form.noticePeriod?.label ?? ''}
-                      placeholder="Select"
+                      placeholder="Optional"
                       error={errors.noticePeriod}
                       onPress={() => setDurationSheetTarget('notice')}
                     />
@@ -1075,37 +1335,40 @@ export default function AddTenantScreen() {
                   </View>
                 </View>
 
-                {/* 5. Agreement & Rental Type */}
-                <View style={[styles.twoColRow, stackTwoColumn && styles.twoColStacked]}>
-                  <View style={[styles.field, styles.halfField]}>
-                    <Text style={styles.label}>Agreement Period</Text>
-                    <SelectBox
-                      value={form.agreementPeriod?.label ?? ''}
-                      placeholder="Optional"
-                      error={errors.agreementPeriod}
-                      onPress={() => setDurationSheetTarget('agreement')}
-                    />
-                    <FieldError message={errors.agreementPeriod} />
-                  </View>
+                {/* Row 4: Agreement Period (full width) */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>Agreement Period</Text>
+                  <SelectBox
+                    value={form.agreementPeriod?.label ?? ''}
+                    placeholder="Optional"
+                    error={errors.agreementPeriod}
+                    onPress={() => setDurationSheetTarget('agreement')}
+                  />
+                  <FieldError message={errors.agreementPeriod} />
+                </View>
 
-                  <View style={[styles.field, styles.halfField]}>
-                    <Text style={styles.label}>
-                      Rental Type <Text style={styles.required}>*</Text>
-                    </Text>
-                    <SelectBox
-                      value={form.rentalType}
-                      placeholder="Select"
-                      error={errors.rentalType}
-                      onPress={() => setRentalTypeSheetOpen(true)}
-                    />
-                    <FieldError message={errors.rentalType} />
-                  </View>
+                {/* Row 5: Rental Type (full width) */}
+                <View style={styles.field}>
+                  <Text style={styles.label}>
+                    Rental Type <Text style={styles.required}>*</Text>
+                  </Text>
+                  <SelectBox
+                    value={form.rentalType}
+                    placeholder="Select"
+                    error={errors.rentalType}
+                    onPress={() => setRentalTypeSheetOpen(true)}
+                  />
+                  <FieldError message={errors.rentalType} />
                 </View>
               </View>
             ) : null}
 
             {step === 3 ? (
               <View style={styles.stepFields}>
+                <View style={styles.stepIntro}>
+                  <Text style={styles.stepSubHeading}>Rent &amp; Money Details</Text>
+                </View>
+
                 {/* 1. Rent Amount */}
                 <View style={styles.field}>
                   <Text style={styles.label}>
@@ -1132,7 +1395,87 @@ export default function AddTenantScreen() {
                   <FieldError message={errors.rentAmount} />
                 </View>
 
-                {/* 2. Security Deposit */}
+                {/* 2. Rent Cycle (side-by-side) */}
+                <View style={styles.field}>
+                  <View style={[styles.twoColRow, stackTwoColumn && styles.twoColStacked]}>
+                    <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                      <Text style={styles.label} numberOfLines={1}>
+                        Rent Cycle <Text style={styles.required}>*</Text>
+                      </Text>
+                      <Pressable
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setForm((prev) => ({
+                            ...prev,
+                            rentBillingCycleType: 'day_of_month',
+                            rentBillingCycleDay: 1,
+                          }));
+                          clearFieldError('rentBillingCycle');
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityLabel="Rent Cycle Month (1st - 1st)"
+                        accessibilityState={{ checked: isMonthFirstCycle }}
+                        style={({ pressed }) => [
+                          styles.cycleOptionBox,
+                          isMonthFirstCycle && styles.cycleOptionBoxSelected,
+                          Boolean(errors.rentBillingCycle) && styles.inputError,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.8}
+                          style={[
+                            styles.cycleOptionText,
+                            isMonthFirstCycle && styles.cycleOptionTextSelected,
+                          ]}>
+                          Month (1st - 1st)
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    <View style={[styles.field, !stackTwoColumn && styles.halfField]}>
+                      <Text style={styles.label} numberOfLines={1}>
+                        Custom Cycle Date
+                      </Text>
+                      <Pressable
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setBillingCycleSheetOpen(true);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Select Custom Cycle Date"
+                        accessibilityState={{ selected: isCustomCycleSelected }}
+                        style={({ pressed }) => [
+                          styles.cycleOptionBox,
+                          isCustomCycleSelected && styles.cycleOptionBoxSelected,
+                          Boolean(errors.rentBillingCycle) && styles.inputError,
+                          pressed && styles.pressed,
+                        ]}>
+                        <Text
+                          numberOfLines={1}
+                          adjustsFontSizeToFit
+                          minimumFontScale={0.78}
+                          style={[
+                            styles.cycleOptionText,
+                            !isCustomCycleSelected && styles.selectPlaceholder,
+                            isCustomCycleSelected && styles.cycleOptionTextSelected,
+                          ]}>
+                          {isCustomCycleSelected ? billingCycleLabel : 'Select date'}
+                        </Text>
+                        <Calendar size={18} color={Colors.light.primary} strokeWidth={2} />
+                      </Pressable>
+                    </View>
+                  </View>
+                  <FieldError message={errors.rentBillingCycle} />
+                  {billingCyclePreview ? (
+                    <View style={styles.cyclePreview}>
+                      <Text style={styles.cyclePreviewText}>{billingCyclePreview}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {/* 3. Security Deposit */}
                 <View style={styles.field}>
                   <Text style={styles.label}>
                     Security Deposit <Text style={styles.required}>*</Text>
@@ -1159,25 +1502,6 @@ export default function AddTenantScreen() {
                     />
                   </View>
                   <FieldError message={errors.securityDeposit} />
-                </View>
-
-                {/* 3. Rent Billing Cycle */}
-                <View style={styles.field}>
-                  <Text style={styles.label}>
-                    Rent Billing Cycle <Text style={styles.required}>*</Text>
-                  </Text>
-                  <SelectBox
-                    value={billingCycleLabel}
-                    placeholder="Select billing day (1–31) or Month End"
-                    error={errors.rentBillingCycle}
-                    onPress={() => setBillingCycleSheetOpen(true)}
-                  />
-                  <FieldError message={errors.rentBillingCycle} />
-                  {billingCyclePreview ? (
-                    <View style={styles.cyclePreview}>
-                      <Text style={styles.cyclePreviewText}>{billingCyclePreview}</Text>
-                    </View>
-                  ) : null}
                 </View>
 
                 {/* 4. Compact Joining Date Summary (read-only) */}
@@ -1505,12 +1829,27 @@ export default function AddTenantScreen() {
         onClose={() => setDatePickerOpen(false)}
       />
 
+      <MoveOutDatePickerModal
+        visible={moveOutDatePickerOpen}
+        value={form.moveOutDate ?? ''}
+        minDate={form.joiningDate}
+        onSelect={(date) => {
+          setForm((prev) => ({ ...prev, moveOutDate: date }));
+          clearFieldError('moveOutDate');
+        }}
+        onClear={() => {
+          setForm((prev) => ({ ...prev, moveOutDate: '' }));
+          clearFieldError('moveOutDate');
+        }}
+        onClose={() => setMoveOutDatePickerOpen(false)}
+      />
+
       <TenantDurationSheet
         visible={durationSheetTarget !== null}
         title={activeDurationTitle}
         presets={activeDurationPresets}
         selected={activeDurationValue}
-        allowClear={durationSheetTarget === 'agreement'}
+        allowClear={durationSheetTarget !== null}
         onSelect={(duration) => applyDuration(durationSheetTarget, duration)}
         onRequestCustom={() => setCustomDurationTarget(durationSheetTarget)}
         onClose={() => setDurationSheetTarget(null)}
@@ -1615,7 +1954,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.two,
     paddingBottom: Spacing.three,
-    gap: Spacing.three,
+    gap: 12,
     alignItems: 'center',
   },
   headerInner: {
@@ -1625,13 +1964,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
+  headerDivider: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.light.border,
+    alignSelf: 'center',
+  },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: Colors.light.background,
+    paddingVertical: 4,
   },
   headerTitle: {
     flex: 1,
@@ -1646,8 +1989,9 @@ const styles = StyleSheet.create({
     maxWidth: MaxContentWidth,
     flexDirection: 'row',
     alignItems: 'flex-start',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
     alignSelf: 'center',
+    position: 'relative',
   },
   stepItemWrap: {
     flex: 1,
@@ -1713,21 +2057,25 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
     fontWeight: '500',
   },
-  stepConnectorSegment: {
+  stepConnectorsLayer: {
     position: 'absolute',
-    top: (STEP_CIRCLE_SIZE - STEP_CONNECTOR_HEIGHT) / 2,
+    top: 0,
+    left: '16.6667%',
+    right: '16.6667%',
+    height: STEP_CIRCLE_SIZE,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  stepConnectorSlot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepConnectorLine: {
+    width: '36%',
     height: STEP_CONNECTOR_HEIGHT,
+    borderRadius: STEP_CONNECTOR_HEIGHT / 2,
     backgroundColor: Colors.light.border,
-  },
-  stepConnectorLeft: {
-    left: 0,
-    right: '50%',
-    marginRight: STEP_CIRCLE_SIZE / 2 + STEP_CONNECTOR_GAP,
-  },
-  stepConnectorRight: {
-    left: '50%',
-    right: 0,
-    marginLeft: STEP_CIRCLE_SIZE / 2 + STEP_CONNECTOR_GAP,
   },
   stepConnectorActive: {
     backgroundColor: Colors.light.primary,
@@ -1930,6 +2278,33 @@ const styles = StyleSheet.create({
     color: Colors.light.text,
     fontVariant: ['tabular-nums'],
   },
+  cycleOptionBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  cycleOptionBoxSelected: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primaryMuted,
+  },
+  cycleOptionText: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: '500',
+    color: Colors.light.text,
+  },
+  cycleOptionTextSelected: {
+    color: Colors.light.primary,
+    fontWeight: '600',
+  },
   cyclePreview: {
     backgroundColor: Colors.light.primaryMuted,
     borderRadius: 10,
@@ -2084,6 +2459,143 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: Colors.light.surface,
+  },
+  calendarBackdrop: {
+    flex: 1,
+    backgroundColor: Colors.light.scrim,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Spacing.four,
+  },
+  calendarCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: Colors.light.surface,
+    borderRadius: 20,
+    padding: Spacing.four,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    gap: Spacing.three,
+  },
+  calendarHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  calendarTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  calendarTitle: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  calendarCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    backgroundColor: Colors.light.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  monthNavBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.light.background,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  monthTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  weekRow: {
+    flexDirection: 'row',
+  },
+  weekday: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.light.textSecondary,
+  },
+  daysGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  dayCell: {
+    width: '14.28%',
+    aspectRatio: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18,
+  },
+  dayCellSelected: {
+    backgroundColor: Colors.light.primary,
+  },
+  dayText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: Colors.light.text,
+    fontVariant: ['tabular-nums'],
+  },
+  dayTextDisabled: {
+    color: Colors.light.textDisabled,
+  },
+  dayTextSelected: {
+    color: Colors.light.surface,
+    fontWeight: '600',
+  },
+  calendarFooterRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  calendarSecondaryBtn: {
+    flex: 1,
+    minHeight: 42,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    backgroundColor: Colors.light.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calendarSecondaryBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.light.textSecondary,
+  },
+  calendarPrimaryBtn: {
+    flex: 1,
+    minHeight: 42,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: Colors.light.primaryMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calendarPrimaryBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.light.primary,
+  },
+  calendarBtnDisabled: {
+    opacity: 0.45,
   },
   pressed: {
     opacity: 0.72,

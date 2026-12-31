@@ -215,6 +215,16 @@ export function TenantDetailsRentbookTab({
               );
             })}
           </View>
+        ) : rentbook.collectionRecords.length === 0 && rentbook.adjustmentRecords.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIconWrap}>
+              <Clock size={22} color={Colors.light.primary} strokeWidth={1.9} />
+            </View>
+            <Text style={styles.emptyTitle}>No dues recorded yet</Text>
+            <Text style={styles.emptyMessage}>
+              No rent, deposit, or extra dues have been recorded for {tenant.name} yet. Tap Add Due below to create one.
+            </Text>
+          </View>
         ) : (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIconWrap}>
@@ -222,7 +232,7 @@ export function TenantDetailsRentbookTab({
             </View>
             <Text style={styles.emptyTitle}>No pending dues</Text>
             <Text style={styles.emptyMessage}>
-              All recorded dues for {tenant.name} are cleared. Tap Add Due below to create a new due.
+              All recorded dues for {tenant.name} are settled. Tap Add Due below to create a new due.
             </Text>
           </View>
         )

@@ -3,6 +3,7 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
   FileText,
   Landmark,
   Smartphone,
@@ -65,6 +66,8 @@ function getPaymentModeIcon(mode: DepositPaymentMode, color: string) {
       return <Smartphone size={17} color={color} strokeWidth={1.9} />;
     case 'Bank':
       return <Landmark size={17} color={color} strokeWidth={1.9} />;
+    case 'Card':
+      return <CreditCard size={17} color={color} strokeWidth={1.9} />;
     case 'Cheque':
       return <FileText size={17} color={color} strokeWidth={1.9} />;
   }

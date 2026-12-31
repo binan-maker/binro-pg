@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AppState } from 'react-native';
 
 import { DEMO_MODE_ENABLED } from '@/constants/app-mode';
 import {
@@ -21,6 +22,12 @@ import {
   MOCK_ACTIVE_TENANT_STATUSES,
   MOCK_MOVED_OUT_TENANTS,
 } from '@/data/mock-tenants-data';
+import {
+  backfillAndReconcileWorkspaceDues,
+  buildMissingSecurityDepositDueForTenant,
+  createInitialObligationsForNewTenant,
+  rupeesToPaiseExact,
+} from '@/lib/financial-ledger';
 import {
   loadWorkspaceSnapshot,
   saveWorkspaceSnapshot,
@@ -179,6 +186,8 @@ type PropertyContextValue = {
   deleteCollection: (collectionId: string) => { ok: true } | { ok: false; message: string };
   adjustDepositForDues: (input: AdjustDepositForDuesInput) => DepositLedgerResult;
   recordDepositRefund: (input: RecordDepositRefundInput) => DepositLedgerResult;
+  ensureSecurityDepositDue: (tenantId: string) => MockFinancialRecord | null;
+  reconcileRecurringDues: () => MockFinancialRecord[];
 };
 
 const PropertyContext = createContext<PropertyContextValue | null>(null);
@@ -258,8 +267,36 @@ export function PropertyProvider({
   );
   const [isAddPropertyModalOpen, setIsAddPropertyModalOpen] = useState(false);
   const [activeFinanceTab, setActiveFinanceTabState] = useState<FinanceTab>('due');
+  const initialFinancialStateRef = useRef<{
+    records: readonly MockFinancialRecord[];
+    didBackfill: boolean;
+  } | null>(null);
+  if (initialFinancialStateRef.current === null) {
+    const baseTenants = initialSnapshot?.tenants ?? effectiveInitialTenants;
+    const baseMovedOut = initialSnapshot?.movedOutTenants ?? effectiveInitialMovedOut;
+    const baseRecords = initialSnapshot?.financialRecords ?? effectiveInitialFinancialRecords;
+
+    if (!demoMode && shouldPersistLocally) {
+      const reconciled = backfillAndReconcileWorkspaceDues({
+        tenants: baseTenants,
+        movedOutTenants: baseMovedOut,
+        financialRecords: baseRecords,
+        includeRecurringCurrentCycle: true,
+      });
+      initialFinancialStateRef.current = {
+        records: reconciled.financialRecords,
+        didBackfill: reconciled.changed,
+      };
+    } else {
+      initialFinancialStateRef.current = {
+        records: baseRecords,
+        didBackfill: false,
+      };
+    }
+  }
+
   const [financialRecords, setFinancialRecords] = useState<readonly MockFinancialRecord[]>(
-    initialSnapshot?.financialRecords ?? effectiveInitialFinancialRecords
+    initialFinancialStateRef.current.records
   );
 
   const propertiesRef = useRef(properties);
@@ -308,7 +345,9 @@ export function PropertyProvider({
     if (!shouldPersistLocally) return;
     if (!hasMountedRef.current) {
       hasMountedRef.current = true;
-      return;
+      if (!initialFinancialStateRef.current?.didBackfill) {
+        return;
+      }
     }
     saveWorkspaceSnapshot(workspaceScopeKey, {
       properties,
@@ -712,6 +751,7 @@ export function PropertyProvider({
         isCustomCity: data.isCustomCity,
         area: data.area,
         joiningDate: data.joiningDate,
+        ...(data.moveOutDate ? { moveOutDate: data.moveOutDate } : {}),
         lockInPeriod: data.lockInPeriod,
         noticePeriod: data.noticePeriod,
         agreementPeriod: data.agreementPeriod,
@@ -725,7 +765,10 @@ export function PropertyProvider({
         createdAt: new Date().toISOString(),
       };
 
-      const createdDueRecords: MockFinancialRecord[] = data.extraDues.map((due) => {
+      const createdAtISO = new Date().toISOString();
+      const initialObligations = createInitialObligationsForNewTenant(newTenant, createdAtISO);
+
+      const extraDueRecords: MockFinancialRecord[] = data.extraDues.map((due) => {
         dueIdCounterRef.current += 1;
         return {
           id: `due-${Date.now()}-${dueIdCounterRef.current}`,
@@ -735,12 +778,21 @@ export function PropertyProvider({
           period: determineDuePeriod(data.joiningDate),
           amount: due.amount,
           amountPaise: due.amountPaise,
+          originalAmount: due.amount,
+          originalAmountPaise: due.amountPaise,
           category: due.category,
           dueFrom: data.joiningDate,
           dueTo: data.joiningDate,
+          paymentStatus: 'due',
+          createdAt: createdAtISO,
           description: due.description || due.label,
         };
       });
+
+      const createdDueRecords: MockFinancialRecord[] = [
+        ...initialObligations,
+        ...extraDueRecords,
+      ];
 
       const nextTenants = [...tenantsRef.current, newTenant];
       const nextRooms = syncRoomOccupancies(
@@ -1057,17 +1109,24 @@ export function PropertyProvider({
   );
 
   const addMockDue = useCallback((input: AddMockDueInput): MockFinancialRecord => {
+    const amountPaise = Math.max(0, rupeesToPaiseExact(input.amount));
+    const exactAmount = paiseToRupees(amountPaise);
     const newRecord: MockFinancialRecord = {
       id: `mock-fin-due-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       propertyId: input.propertyId,
       tenantId: input.tenantId,
       type: 'due',
       period: determineDuePeriod(input.dueFrom),
-      amount: Math.round(input.amount),
+      amount: exactAmount,
+      amountPaise,
+      originalAmount: exactAmount,
+      originalAmountPaise: amountPaise,
+      paymentStatus: 'due',
       category: input.category,
       dueFrom: input.dueFrom,
       dueTo: input.dueTo,
-      description: input.description?.trim() || `${input.category} due (mock)`,
+      createdAt: new Date().toISOString(),
+      description: input.description?.trim() || `${input.category} due`,
     };
     const nextRecords = [newRecord, ...financialRecordsRef.current];
     financialRecordsRef.current = nextRecords;
@@ -1208,10 +1267,28 @@ export function PropertyProvider({
         return { ok: false, message: 'Enter a valid amount greater than 0.' };
       }
 
+      const nextAmountPaise = Math.max(0, rupeesToPaiseExact(patch.amount));
+      const existingOriginalPaise =
+        typeof existing.originalAmountPaise === 'number' &&
+        Number.isSafeInteger(existing.originalAmountPaise)
+          ? existing.originalAmountPaise
+          : typeof existing.originalAmount === 'number' && existing.originalAmount > 0
+            ? rupeesToPaiseExact(existing.originalAmount)
+            : getRecordAmountPaise(existing);
+      const nextOriginalPaise = Math.max(existingOriginalPaise, nextAmountPaise);
       const updated: MockFinancialRecord = {
         ...existing,
         category: patch.category,
-        amount: Math.round(patch.amount),
+        amount: paiseToRupees(nextAmountPaise),
+        amountPaise: nextAmountPaise,
+        originalAmount: paiseToRupees(nextOriginalPaise),
+        originalAmountPaise: nextOriginalPaise,
+        paymentStatus:
+          nextAmountPaise === 0
+            ? 'paid'
+            : nextAmountPaise < nextOriginalPaise
+              ? 'partial'
+              : 'due',
         period: determineDuePeriod(patch.dueFrom),
         dueFrom: patch.dueFrom,
         dueTo: patch.dueTo,
@@ -1640,7 +1717,59 @@ export function PropertyProvider({
     },
     []
   );
+  const ensureSecurityDepositDue = useCallback((tenantId: string): MockFinancialRecord | null => {
+    const tenant = tenantsRef.current.find((item) => item.id === tenantId);
+    if (!tenant) return null;
 
+    const existingOutstanding = financialRecordsRef.current.find(
+      (record) =>
+        record.tenantId === tenant.id &&
+        record.propertyId === tenant.propertyId &&
+        record.type === 'due' &&
+        record.category === 'Security Deposit' &&
+        getRecordAmountPaise(record) > 0
+    );
+    if (existingOutstanding) {
+      return existingOutstanding;
+    }
+
+    const created = buildMissingSecurityDepositDueForTenant({
+      tenant,
+      existingRecords: financialRecordsRef.current,
+    });
+    if (!created) return null;
+
+    const nextRecords = [created, ...financialRecordsRef.current];
+    financialRecordsRef.current = nextRecords;
+    setFinancialRecords(nextRecords);
+    return created;
+  }, []);
+
+  const reconcileRecurringDues = useCallback((): MockFinancialRecord[] => {
+    const result = backfillAndReconcileWorkspaceDues({
+      tenants: tenantsRef.current,
+      movedOutTenants: movedOutTenantsRef.current,
+      financialRecords: financialRecordsRef.current,
+      includeRecurringCurrentCycle: true,
+    });
+    if (result.changed) {
+      financialRecordsRef.current = result.financialRecords;
+      setFinancialRecords(result.financialRecords);
+    }
+    return result.addedRecords;
+  }, []);
+
+  useEffect(() => {
+    if (demoMode || !shouldPersistLocally) return;
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        reconcileRecurringDues();
+      }
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [demoMode, reconcileRecurringDues, shouldPersistLocally]);
   const financeSection: FinanceSection =
     activeFinanceTab === 'refunds' ? 'due' : activeFinanceTab;
 
@@ -1703,6 +1832,8 @@ export function PropertyProvider({
       deleteCollection,
       adjustDepositForDues,
       recordDepositRefund,
+      ensureSecurityDepositDue,
+      reconcileRecurringDues,
     };
   }, [
     demoMode,
@@ -1745,6 +1876,8 @@ export function PropertyProvider({
     deleteCollection,
     adjustDepositForDues,
     recordDepositRefund,
+    ensureSecurityDepositDue,
+    reconcileRecurringDues,
   ]);
 
   return <PropertyContext.Provider value={value}>{children}</PropertyContext.Provider>;

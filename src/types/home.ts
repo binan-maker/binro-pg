@@ -11,7 +11,7 @@ export type FinancialRecordType =
   | 'deposit_refund';
 export type FinancialPeriod = 'today' | 'this_month' | 'previous_month' | 'earlier';
 
-export const DEPOSIT_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Cheque'] as const;
+export const DEPOSIT_PAYMENT_MODE_OPTIONS = ['Cash', 'UPI', 'Bank', 'Card', 'Cheque'] as const;
 export type DepositPaymentMode = (typeof DEPOSIT_PAYMENT_MODE_OPTIONS)[number];
 export type DepositTransactionType = 'received' | 'adjustment' | 'refund';
 
@@ -93,6 +93,7 @@ export type AddTenantInput = {
   propertyId: string;
   roomId: string;
   joiningDate: string;
+  moveOutDate?: string;
   lockInPeriod: TenantDuration | null;
   noticePeriod: TenantDuration | null;
   agreementPeriod: TenantDuration | null;

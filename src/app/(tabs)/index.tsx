@@ -291,6 +291,17 @@ export default function HomeScreen() {
       }
       return;
     }
+    if (actionId === 'record-payment') {
+      if (selectedPropertyId && selectedPropertyId !== 'all') {
+        router.push({
+          pathname: '/finance/record-payment',
+          params: { propertyId: selectedPropertyId },
+        });
+      } else {
+        router.push('/finance/record-payment');
+      }
+      return;
+    }
     if (actionId === 'view-dues') {
       navigateToFinanceSection('due');
       return;

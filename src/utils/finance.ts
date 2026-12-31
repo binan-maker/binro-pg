@@ -49,8 +49,25 @@ export function filterByProperty<T extends { propertyId: string }>(
   return items.filter((item) => item.propertyId === selectedPropertyId);
 }
 
+function getRecordPaise(record: Pick<MockFinancialRecord, 'amount' | 'amountPaise'>): number {
+  if (
+    typeof record.amountPaise === 'number' &&
+    Number.isFinite(record.amountPaise) &&
+    Number.isSafeInteger(record.amountPaise)
+  ) {
+    return Math.max(0, record.amountPaise);
+  }
+  return Math.max(0, Math.round(record.amount * 100));
+}
+
+function toRupeesFromPaise(paise: number): number {
+  if (!Number.isFinite(paise)) return 0;
+  return Math.round(paise) / 100;
+}
+
 /**
  * Computes all 10 Finance Overview metrics from the given records without double-counting.
+ * Uses integer paise internally to preserve exact precision.
  * Note: 'today' records are counted inside both today's metric and this month's / total metrics.
  */
 export function computeFinanceMetrics(
@@ -59,59 +76,59 @@ export function computeFinanceMetrics(
 ): FinanceMetrics {
   const scoped = filterByProperty(records, selectedPropertyId);
 
-  let thisMonthDue = 0;
-  let previousMonthDue = 0;
-  let totalDue = 0;
+  let thisMonthDuePaise = 0;
+  let previousMonthDuePaise = 0;
+  let totalDuePaise = 0;
 
-  let todayCollection = 0;
-  let thisMonthCollection = 0;
-  let previousMonthCollection = 0;
-  let totalCollection = 0;
+  let todayCollectionPaise = 0;
+  let thisMonthCollectionPaise = 0;
+  let previousMonthCollectionPaise = 0;
+  let totalCollectionPaise = 0;
 
-  let thisMonthExpenses = 0;
-  let previousMonthExpenses = 0;
-  let totalExpenses = 0;
+  let thisMonthExpensesPaise = 0;
+  let previousMonthExpensesPaise = 0;
+  let totalExpensesPaise = 0;
 
   for (const record of scoped) {
-    const amount = record.amount;
+    const amountPaise = getRecordPaise(record);
     if (record.type === 'due') {
-      totalDue += amount;
+      totalDuePaise += amountPaise;
       if (record.period === 'today' || record.period === 'this_month') {
-        thisMonthDue += amount;
+        thisMonthDuePaise += amountPaise;
       } else if (record.period === 'previous_month') {
-        previousMonthDue += amount;
+        previousMonthDuePaise += amountPaise;
       }
     } else if (record.type === 'collection') {
-      totalCollection += amount;
+      totalCollectionPaise += amountPaise;
       if (record.period === 'today') {
-        todayCollection += amount;
-        thisMonthCollection += amount;
+        todayCollectionPaise += amountPaise;
+        thisMonthCollectionPaise += amountPaise;
       } else if (record.period === 'this_month') {
-        thisMonthCollection += amount;
+        thisMonthCollectionPaise += amountPaise;
       } else if (record.period === 'previous_month') {
-        previousMonthCollection += amount;
+        previousMonthCollectionPaise += amountPaise;
       }
     } else if (record.type === 'expense') {
-      totalExpenses += amount;
+      totalExpensesPaise += amountPaise;
       if (record.period === 'today' || record.period === 'this_month') {
-        thisMonthExpenses += amount;
+        thisMonthExpensesPaise += amountPaise;
       } else if (record.period === 'previous_month') {
-        previousMonthExpenses += amount;
+        previousMonthExpensesPaise += amountPaise;
       }
     }
   }
 
   return {
-    thisMonthDue,
-    previousMonthDue,
-    totalDue,
-    todayCollection,
-    thisMonthCollection,
-    previousMonthCollection,
-    totalCollection,
-    thisMonthExpenses,
-    previousMonthExpenses,
-    totalExpenses,
+    thisMonthDue: toRupeesFromPaise(thisMonthDuePaise),
+    previousMonthDue: toRupeesFromPaise(previousMonthDuePaise),
+    totalDue: toRupeesFromPaise(totalDuePaise),
+    todayCollection: toRupeesFromPaise(todayCollectionPaise),
+    thisMonthCollection: toRupeesFromPaise(thisMonthCollectionPaise),
+    previousMonthCollection: toRupeesFromPaise(previousMonthCollectionPaise),
+    totalCollection: toRupeesFromPaise(totalCollectionPaise),
+    thisMonthExpenses: toRupeesFromPaise(thisMonthExpensesPaise),
+    previousMonthExpenses: toRupeesFromPaise(previousMonthExpensesPaise),
+    totalExpenses: toRupeesFromPaise(totalExpensesPaise),
   };
 }
 
@@ -123,18 +140,18 @@ export function computeQuickSummary(
   const rooms = filterByProperty(dataset.rooms, selectedPropertyId);
   const staff = filterByProperty(dataset.staff, selectedPropertyId);
   const duesRecords = filterByProperty(dataset.financialRecords, selectedPropertyId).filter(
-    (record) => record.type === 'due' && record.amount > 0
+    (record) => record.type === 'due' && getRecordPaise(record) > 0
   );
 
   const bedsCount = rooms.reduce((sum, room) => sum + room.totalBeds, 0);
-  const duesAmount = duesRecords.reduce((sum, record) => sum + record.amount, 0);
+  const duesAmountPaise = duesRecords.reduce((sum, record) => sum + getRecordPaise(record), 0);
 
   return {
     tenantsCount: tenants.length,
     bedsCount,
     staffCount: staff.length,
     duesCount: duesRecords.length,
-    duesAmount,
+    duesAmount: toRupeesFromPaise(duesAmountPaise),
   };
 }
 
@@ -175,11 +192,14 @@ export function computeQuickViewSummary(
     if (!tenant) continue;
 
     if (record.type === 'due') {
-      if (record.amount > 0 && record.paymentStatus !== 'paid') {
+      const amountPaise = getRecordPaise(record);
+      if (amountPaise > 0 && record.paymentStatus !== 'paid') {
         const propertyName = propertyMap.get(tenant.propertyId)?.name ?? 'Property';
         const existing = unpaidMap.get(tenant.id);
         if (existing) {
-          existing.totalAmount += record.amount;
+          existing.totalAmount = toRupeesFromPaise(
+            Math.round(existing.totalAmount * 100) + amountPaise
+          );
           if (record.category && !existing.categories.includes(record.category)) {
             existing.categories.push(record.category);
           }
@@ -198,15 +218,15 @@ export function computeQuickViewSummary(
             phone: tenant.phone || tenant.phoneNumber || undefined,
             propertyId: tenant.propertyId,
             propertyName,
-            totalAmount: record.amount,
+            totalAmount: toRupeesFromPaise(amountPaise),
             categories: record.category ? [record.category] : [],
             earliestDueTo: record.dueTo,
           });
         }
-      } else if (record.paymentStatus === 'paid' || record.amount <= 0) {
+      } else if (record.paymentStatus === 'paid' || amountPaise <= 0) {
         settledDueTenantIds.add(tenant.id);
       }
-    } else if (record.type === 'collection' && record.amount > 0) {
+    } else if (record.type === 'collection' && getRecordPaise(record) > 0) {
       collectedTenantIds.add(tenant.id);
       const list = collectionsByTenant.get(tenant.id) ?? [];
       list.push(record);
@@ -266,7 +286,7 @@ export function buildPendingDueTenants(
   selectedPropertyId: string
 ): PendingDueTenantItem[] {
   const scopedDues = filterByProperty(dataset.financialRecords, selectedPropertyId).filter(
-    (record) => record.type === 'due' && record.amount > 0 && record.tenantId
+    (record) => record.type === 'due' && getRecordPaise(record) > 0 && record.tenantId
   );
 
   const tenantMap = new Map(dataset.tenants.map((t) => [t.id, t]));
@@ -280,11 +300,14 @@ export function buildPendingDueTenants(
     const tenant = tenantMap.get(tenantId);
     if (!tenant) continue;
 
+    const amountPaise = getRecordPaise(record);
     const propertyName = propertyMap.get(tenant.propertyId)?.name ?? 'Property';
     const existing = grouped.get(tenantId);
 
     if (existing) {
-      existing.totalAmount += record.amount;
+      existing.totalAmount = toRupeesFromPaise(
+        Math.round(existing.totalAmount * 100) + amountPaise
+      );
       existing.dueCount += 1;
       if (record.category && !existing.categories.includes(record.category)) {
         existing.categories.push(record.category);
@@ -303,7 +326,7 @@ export function buildPendingDueTenants(
         bedLabel: tenant.bedLabel,
         propertyId: tenant.propertyId,
         propertyName,
-        totalAmount: record.amount,
+        totalAmount: toRupeesFromPaise(amountPaise),
         dueCount: 1,
         categories: record.category ? [record.category] : [],
         descriptions: record.description ? [record.description] : [],

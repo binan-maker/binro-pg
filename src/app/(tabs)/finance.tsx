@@ -386,7 +386,16 @@ export default function FinanceScreen() {
               )}
 
               <Pressable
-                onPress={() => router.push('/finance/record-payment')}
+                onPress={() => {
+                  if (selectedPropertyId && selectedPropertyId !== 'all') {
+                    router.push({
+                      pathname: '/finance/record-payment',
+                      params: { propertyId: selectedPropertyId },
+                    });
+                  } else {
+                    router.push('/finance/record-payment');
+                  }
+                }}
                 accessibilityRole="button"
                 accessibilityLabel="Record Payment"
                 style={({ pressed }) => [styles.actionCard, pressed && styles.pressed]}>

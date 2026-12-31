@@ -212,13 +212,23 @@ export function computeRoomDetailsSnapshot(params: {
   const vacantBeds = getVacantBeds(derivedRoom);
 
   const statusMap = new Map(activeTenantStatuses.map((item) => [item.tenantId, item.status]));
-  const dueByTenant = new Map<string, number>();
+  const duePaiseByTenant = new Map<string, number>();
 
   for (const record of financialRecords) {
     if (record.type !== 'due' || !record.tenantId || record.propertyId !== room.propertyId) {
       continue;
     }
-    dueByTenant.set(record.tenantId, (dueByTenant.get(record.tenantId) ?? 0) + record.amount);
+    const amountPaise =
+      typeof record.amountPaise === 'number' &&
+      Number.isFinite(record.amountPaise) &&
+      Number.isSafeInteger(record.amountPaise)
+        ? Math.max(0, record.amountPaise)
+        : Math.max(0, Math.round(record.amount * 100));
+    if (amountPaise <= 0) continue;
+    duePaiseByTenant.set(
+      record.tenantId,
+      (duePaiseByTenant.get(record.tenantId) ?? 0) + amountPaise
+    );
   }
 
   const assignedTenants: RoomTenantDetailItem[] = activeTenants.map((tenant) => {
@@ -230,7 +240,7 @@ export function computeRoomDetailsSnapshot(params: {
         : assignment === 'ready_to_move_out'
           ? 'Ready to Move Out'
           : 'Active';
-    const pendingDueAmount = dueByTenant.get(tenant.id) ?? 0;
+    const pendingDueAmount = Math.round(duePaiseByTenant.get(tenant.id) ?? 0) / 100;
 
     const displayPhone =
       tenant.phone ||

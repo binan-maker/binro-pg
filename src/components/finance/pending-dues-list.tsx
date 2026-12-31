@@ -124,7 +124,7 @@ export function PendingDuesList({
           <Text style={styles.emptyMessage}>
             {hasSearchQuery
               ? 'Try searching by a different tenant name, room number, or due category.'
-              : 'All tenants under the selected property currently have no pending mock dues.'}
+              : 'No pending dues have been recorded for the selected property yet.'}
           </Text>
         </View>
       )}

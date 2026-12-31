@@ -125,6 +125,7 @@ export const TENANT_STEP_2_FIELDS = [
   'propertyId',
   'roomId',
   'joiningDate',
+  'moveOutDate',
   'lockInPeriod',
   'noticePeriod',
   'agreementPeriod',
@@ -168,8 +169,9 @@ export type ValidatedTenantInput = {
   propertyId: string;
   roomId: string;
   joiningDate: string;
-  lockInPeriod: TenantDuration;
-  noticePeriod: TenantDuration;
+  moveOutDate?: string;
+  lockInPeriod?: TenantDuration;
+  noticePeriod?: TenantDuration;
   agreementPeriod: TenantDuration | null;
   rentalType: TenantRentalType;
   rentAmount: number;
@@ -732,22 +734,31 @@ export function validateTenantStep2(
     errors.joiningDate = 'Joining date cannot be in the future.';
   }
 
-  if (
-    !input.lockInPeriod ||
-    !Number.isInteger(input.lockInPeriod.value) ||
-    input.lockInPeriod.value < 0 ||
-    input.lockInPeriod.value > MAX_CUSTOM_DURATION_VALUE
-  ) {
-    errors.lockInPeriod = 'Select a lock-in period.';
+  const moveOutDate = (input.moveOutDate ?? '').trim();
+  if (moveOutDate) {
+    if (!isValidDateString(moveOutDate)) {
+      errors.moveOutDate = 'Select a valid move-out date.';
+    } else if (joiningDate && isValidDateString(joiningDate) && moveOutDate < joiningDate) {
+      errors.moveOutDate = 'Move-out date cannot be earlier than joining date.';
+    }
   }
 
   if (
-    !input.noticePeriod ||
-    !Number.isInteger(input.noticePeriod.value) ||
-    input.noticePeriod.value < 1 ||
-    input.noticePeriod.value > MAX_CUSTOM_DURATION_VALUE
+    input.lockInPeriod !== null &&
+    (!Number.isInteger(input.lockInPeriod.value) ||
+      input.lockInPeriod.value < 0 ||
+      input.lockInPeriod.value > MAX_CUSTOM_DURATION_VALUE)
   ) {
-    errors.noticePeriod = 'Select a notice period.';
+    errors.lockInPeriod = 'Select a valid lock-in period.';
+  }
+
+  if (
+    input.noticePeriod !== null &&
+    (!Number.isInteger(input.noticePeriod.value) ||
+      input.noticePeriod.value < 1 ||
+      input.noticePeriod.value > MAX_CUSTOM_DURATION_VALUE)
+  ) {
+    errors.noticePeriod = 'Select a valid notice period.';
   }
 
   if (
@@ -964,8 +975,9 @@ export function validateTenantForm(
       propertyId: input.propertyId.trim(),
       roomId: input.roomId.trim(),
       joiningDate: input.joiningDate.trim(),
-      lockInPeriod: input.lockInPeriod!,
-      noticePeriod: input.noticePeriod!,
+      moveOutDate: (input.moveOutDate ?? '').trim() || undefined,
+      lockInPeriod: input.lockInPeriod ?? undefined,
+      noticePeriod: input.noticePeriod ?? undefined,
       agreementPeriod: input.agreementPeriod,
       rentalType: input.rentalType as TenantRentalType,
       rentAmount: rentParsed.rupees,
@@ -1003,6 +1015,7 @@ export function createEmptyTenantForm(defaults?: {
     propertyId: defaults?.propertyId ?? '',
     roomId: defaults?.roomId ?? '',
     joiningDate: defaults?.joiningDate ?? getTodayDateString(),
+    moveOutDate: '',
     lockInPeriod: null,
     noticePeriod: null,
     agreementPeriod: null,
