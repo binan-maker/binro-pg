@@ -14,7 +14,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Svg, { Line, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import type { FinanceFilter, FinanceMetrics, FinanceSection } from '@/types/home';
@@ -29,10 +29,11 @@ type MetricIconComponent = (props: {
 const FINANCE_SUMMARY_ICON_SIZE = 28;
 const FINANCE_ICON_OUTER_STROKE = 1.25;
 const FINANCE_ICON_INNER_STROKE = 1.2;
-const THIS_MONTH_DUE_ICON_COLOR = '#D14348';
-const COLLECTION_MONEY_GREEN = '#16A36A';
+export const THIS_MONTH_DUE_ICON_COLOR = '#D14348';
+export const COLLECTION_MONEY_GREEN = '#16A36A';
+export const REFUND_TEAL_GREEN = '#0D9488';
 
-function DueCalendarRupeeIcon({
+export function DueCalendarRupeeIcon({
   size = FINANCE_SUMMARY_ICON_SIZE,
   color = Colors.light.primary,
 }: {
@@ -105,7 +106,7 @@ function DueCalendarRupeeIcon({
   );
 }
 
-function CollectionNotesRupeeIcon({
+export function CollectionNotesRupeeIcon({
   size = FINANCE_SUMMARY_ICON_SIZE,
   color = COLLECTION_MONEY_GREEN,
 }: {
@@ -150,6 +151,64 @@ function CollectionNotesRupeeIcon({
       />
       <Path
         d="M9.1 10.9c1.85 0 2.65.72 2.65 1.9 0 1.25-.95 1.95-2.65 1.95H8.05l3.35 2.55"
+        stroke={color}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function RefundRupeeIcon({
+  size = FINANCE_SUMMARY_ICON_SIZE,
+  color = REFUND_TEAL_GREEN,
+}: {
+  size?: number;
+  color?: string;
+}) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle
+        cx="11.2"
+        cy="12.6"
+        r="7.9"
+        stroke={color}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
+      />
+      <Path
+        d="M15.8 6.4A8.6 8.6 0 0 1 19.6 9.5"
+        stroke={color}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M19.8 5.9l-.1 3.7-3.6-.7"
+        stroke={color}
+        strokeWidth={FINANCE_ICON_OUTER_STROKE}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Line
+        x1="8.3"
+        y1="9.7"
+        x2="14.1"
+        y2="9.7"
+        stroke={color}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="8.3"
+        y1="11.8"
+        x2="14.1"
+        y2="11.8"
+        stroke={color}
+        strokeWidth={FINANCE_ICON_INNER_STROKE}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M9.8 9.7c2.1 0 3 .82 3 2.05 0 1.35-1.1 2.15-3 2.15H8.65l3.8 2.95"
         stroke={color}
         strokeWidth={FINANCE_ICON_INNER_STROKE}
         strokeLinecap="round"

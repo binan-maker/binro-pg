@@ -539,7 +539,12 @@ export default function TenantDetailsScreen() {
   const handleOpenAddDue = () => {
     router.push({
       pathname: '/finance/add-due',
-      params: { tenantId: tenant.id, returnTo: 'tenant' },
+      params: {
+        tenantId: tenant.id,
+        propertyId: tenant.propertyId,
+        roomId: tenant.roomId ?? '',
+        returnTo: 'tenant',
+      },
     });
   };
 

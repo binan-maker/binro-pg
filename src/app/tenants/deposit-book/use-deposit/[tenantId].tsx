@@ -12,13 +12,9 @@ import {
 } from 'lucide-react-native';
 import { useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +23,11 @@ import {
   ActionNoticeModal,
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
+import {
+  KeyboardAwareForm,
+  KeyboardAwareScrollView,
+  KeyboardAwareTextInput,
+} from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
@@ -302,9 +303,7 @@ export default function UseDepositForDuesScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <KeyboardAvoidingView
-        style={styles.flexOne}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAwareForm bottomSafeAreaInset={0}>
         <View style={styles.headerOuter}>
           <View style={styles.header}>
             <Pressable
@@ -326,11 +325,9 @@ export default function UseDepositForDuesScreen() {
           </View>
         </View>
 
-        <ScrollView
+        <KeyboardAwareScrollView
           style={styles.scroll}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 }]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 }]}>
           <View style={styles.bodyInner}>
             <Text style={styles.sectionTitle}>Pending Dues</Text>
 
@@ -405,7 +402,7 @@ export default function UseDepositForDuesScreen() {
                               Boolean(rowError) && styles.amountInputBoxError,
                             ]}>
                             <Text style={styles.currencyPrefix}>₹</Text>
-                            <TextInput
+                            <KeyboardAwareTextInput
                               value={selectedMap[due.id]}
                               onChangeText={(raw) => handleChangeDueAmount(due.id, raw)}
                               placeholder="0"
@@ -445,7 +442,7 @@ export default function UseDepositForDuesScreen() {
 
             <View style={styles.reasonSection}>
               <Text style={styles.sectionTitle}>Reason (optional)</Text>
-              <TextInput
+              <KeyboardAwareTextInput
                 value={reason}
                 onChangeText={setReason}
                 placeholder="Shown to the tenant on the deposit statement"
@@ -473,7 +470,7 @@ export default function UseDepositForDuesScreen() {
               </View>
             ) : null}
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
         {/* Fixed Bottom Summary & Action Bar */}
         <View
@@ -522,7 +519,7 @@ export default function UseDepositForDuesScreen() {
             </Pressable>
           </View>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAwareForm>
 
       <ActionNoticeModal notice={notice} onClose={handleCloseNotice} />
     </SafeAreaView>

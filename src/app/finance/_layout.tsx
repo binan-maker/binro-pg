@@ -8,7 +8,11 @@ export default function FinanceLayout() {
       screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: Colors.light.background },
-      }}
-    />
+      }}>
+      <Stack.Screen
+        name="select-tenant"
+        options={{ animation: 'slide_from_right' }}
+      />
+    </Stack>
   );
 }

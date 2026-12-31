@@ -1,18 +1,19 @@
 import { Check, CheckCircle2, Home, Receipt, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import {
+  KeyboardAwareForm,
+  KeyboardAwareScrollView,
+  KeyboardAwareTextInput,
+} from '@/components/ui/keyboard-aware-form';
 import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import { formatInrAmount } from '@/lib/room-form';
@@ -213,9 +214,7 @@ export function UseDepositSheet({
           height: Math.round(height * 0.9),
         },
       ]}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAwareForm bottomSafeAreaInset={0}>
         <View style={styles.handle} />
 
         <View style={styles.header}>
@@ -237,11 +236,9 @@ export function UseDepositSheet({
           </Pressable>
         </View>
 
-        <ScrollView
+        <KeyboardAwareScrollView
           style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
+          contentContainerStyle={styles.scrollContent}>
           <Text style={styles.sectionLabel}>Pending Dues</Text>
 
           {pendingDues.length === 0 ? (
@@ -322,7 +319,7 @@ export function UseDepositSheet({
                             rowExceedsDue && styles.amountInputWrapError,
                           ]}>
                           <Text style={styles.rupeeSign}>₹</Text>
-                          <TextInput
+                          <KeyboardAwareTextInput
                             value={amountValue}
                             onChangeText={(raw) => {
                               setAmountTextMap((prev) => ({
@@ -361,7 +358,7 @@ export function UseDepositSheet({
           {/* Reason */}
           <View style={styles.reasonSection}>
             <Text style={styles.sectionLabel}>Reason (optional)</Text>
-            <TextInput
+            <KeyboardAwareTextInput
               value={reason}
               onChangeText={setReason}
               placeholder="Shown to the tenant on the deposit statement"
@@ -386,7 +383,7 @@ export function UseDepositSheet({
               <Text style={styles.errorText}>{error}</Text>
             </View>
           ) : null}
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
         {/* Fixed Bottom Summary & Action Bar */}
         <View
@@ -424,7 +421,7 @@ export function UseDepositSheet({
             </Text>
           </Pressable>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAwareForm>
     </SheetOverlayModal>
   );
 }

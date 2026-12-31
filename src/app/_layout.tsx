@@ -96,6 +96,7 @@ function RootNavigator() {
         <Stack.Screen name="finance" />
         <Stack.Screen name="tenants" />
         <Stack.Screen name="property" />
+        <Stack.Screen name="staff" />
         <Stack.Screen name="settings" />
       </Stack>
       <AddPropertyModalHost />

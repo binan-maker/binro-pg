@@ -1028,7 +1028,7 @@ function AddPropertyModalBody({
           style={[
             styles.footer,
             isCompact && styles.footerCompact,
-            { paddingBottom: isKeyboardVisible ? 12 : Math.max(insets.bottom, 16) },
+            { paddingBottom: Math.max(insets.bottom, 16) },
           ]}>
           <Pressable
             onPress={() => {

@@ -15,7 +15,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,6 +29,7 @@ import {
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
+  KeyboardAwareTextInput,
 } from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
@@ -194,7 +194,7 @@ export default function AddNewExpenseScreen() {
               </Text>
               <View style={[styles.amountInputWrap, Boolean(errors.amount) && styles.inputError]}>
                 <Text style={styles.currencyPrefix}>₹</Text>
-                <TextInput
+                <KeyboardAwareTextInput
                   value={amountText}
                   onChangeText={(text) => {
                     setAmountText(text);
@@ -259,7 +259,7 @@ export default function AddNewExpenseScreen() {
             {/* 4. Transaction ID (Optional) */}
             <View style={styles.field}>
               <Text style={styles.label}>Transaction ID (Optional)</Text>
-              <TextInput
+              <KeyboardAwareTextInput
                 value={transactionId}
                 onChangeText={setTransactionId}
                 placeholder="Enter UTR / Reference Number"
@@ -287,7 +287,7 @@ export default function AddNewExpenseScreen() {
               <Text style={styles.label}>
                 Paid By <Text style={styles.required}>*</Text>
               </Text>
-              <TextInput
+              <KeyboardAwareTextInput
                 value={paidBy}
                 onChangeText={(text) => {
                   setPaidBy(text);
@@ -306,7 +306,7 @@ export default function AddNewExpenseScreen() {
               <Text style={styles.label}>
                 Paid To <Text style={styles.required}>*</Text>
               </Text>
-              <TextInput
+              <KeyboardAwareTextInput
                 value={paidTo}
                 onChangeText={(text) => {
                   setPaidTo(text);
@@ -323,7 +323,7 @@ export default function AddNewExpenseScreen() {
             {/* 8. Description (Optional) */}
             <View style={styles.field}>
               <Text style={styles.label}>Description (Optional)</Text>
-              <TextInput
+              <KeyboardAwareTextInput
                 value={description}
                 onChangeText={setDescription}
                 placeholder="Add optional expense notes"

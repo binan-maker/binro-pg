@@ -112,6 +112,61 @@ export function buildWhatsAppOnboardingReminderUrl(params: {
   return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
 }
 
+export function buildWhatsAppDueSummaryReminderMessage(params: {
+  totalOutstandingAmount: number;
+  numberOfPendingDues: number;
+  propertyName: string;
+}): string {
+  const amountText = Number.isFinite(params.totalOutstandingAmount)
+    ? Math.round(params.totalOutstandingAmount).toLocaleString('en-IN')
+    : '0';
+  const propertyLabel = params.propertyName.trim() || 'Property';
+  return `Hello,\n\nTotal pending: ₹${amountText}\n\nNo. of dues: ${params.numberOfPendingDues}\n\nPlease pay at the earliest.\n\nThank you,\n${propertyLabel} Management`;
+}
+
+export function buildWhatsAppDueSummaryReminderUrl(params: {
+  phone?: string;
+  totalOutstandingAmount: number;
+  numberOfPendingDues: number;
+  propertyName: string;
+}): string | null {
+  const waNumber = sanitizePhoneForWhatsApp(params.phone);
+  if (!waNumber) return null;
+  const message = buildWhatsAppDueSummaryReminderMessage({
+    totalOutstandingAmount: params.totalOutstandingAmount,
+    numberOfPendingDues: params.numberOfPendingDues,
+    propertyName: params.propertyName,
+  });
+  return `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
+}
+
+export function buildWhatsAppPaymentReceiptUrl(params: {
+  phone?: string;
+  tenantName: string;
+  amountFormatted: string;
+  paidDateLabel?: string;
+  paymentMode?: string;
+  receiptNumber?: string;
+  receivedBy?: string;
+  propertyName?: string;
+}): string | null {
+  const waNumber = sanitizePhoneForWhatsApp(params.phone);
+  if (!waNumber) return null;
+  const lines = [
+    `Hello ${params.tenantName},`,
+    '',
+    `Payment received: ${params.amountFormatted}`,
+    ...(params.paymentMode ? [`Mode: ${params.paymentMode}`] : []),
+    ...(params.paidDateLabel ? [`Date: ${params.paidDateLabel}`] : []),
+    ...(params.receiptNumber ? [`Receipt No.: ${params.receiptNumber}`] : []),
+    ...(params.receivedBy ? [`Received By: ${params.receivedBy}`] : []),
+    '',
+    `Thank you,`,
+    `${params.propertyName?.trim() || 'Property'} Management`,
+  ];
+  return `https://wa.me/${waNumber}?text=${encodeURIComponent(lines.join('\n'))}`;
+}
+
 export function formatShortDayMonth(dateString?: string): string {
   if (!dateString || !isValidDateString(dateString)) {
     return dateString ?? '';

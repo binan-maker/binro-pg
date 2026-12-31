@@ -1,14 +1,18 @@
 import type { LucideIcon } from 'lucide-react-native';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import { Colors, Spacing, Typography } from '@/constants/theme';
+import { Colors } from '@/constants/theme';
 
 export type FinanceSummaryCardItem = {
   id: string;
   label: string;
+  labelLine1?: string;
+  labelLine2?: string;
   value: string;
-  icon: LucideIcon;
-  tone: 'primary' | 'due' | 'expense' | 'neutral';
+  icon?: LucideIcon;
+  renderIcon?: () => React.JSX.Element;
+  valueColor?: string;
+  tone?: 'primary' | 'due' | 'expense' | 'neutral';
   helper?: string;
 };
 
@@ -16,93 +20,144 @@ type FinanceSummaryGridProps = {
   items: readonly FinanceSummaryCardItem[];
 };
 
+const CARD_GAP = 10;
+
 export function FinanceSummaryGrid({ items }: FinanceSummaryGridProps) {
+  const rows: FinanceSummaryCardItem[][] = [];
+  for (let i = 0; i < items.length; i += 2) {
+    rows.push(items.slice(i, i + 2) as FinanceSummaryCardItem[]);
+  }
+
   return (
     <View style={styles.grid}>
-      {items.map((item) => {
-        const IconComponent = item.icon;
-        const colors = getToneColors(item.tone);
-        return (
-          <View key={item.id} style={styles.card}>
-            <View style={styles.topRow}>
-              <Text style={styles.label} numberOfLines={2}>
-                {item.label}
-              </Text>
-              <View style={[styles.iconBadge, { backgroundColor: colors.muted }]}>
-                <IconComponent size={17} color={colors.accent} strokeWidth={2} />
-              </View>
-            </View>
+      {rows.map((row, rowIndex) => (
+        <View key={`row-${rowIndex}`} style={styles.row}>
+          {row.map((item) => {
+            const IconComponent = item.icon;
+            const amountColor = item.valueColor ?? Colors.light.primaryAccent;
+            const hasSplitLabel = Boolean(item.labelLine1 && item.labelLine2);
 
-            <View style={styles.valueBlock}>
-              <Text
-                style={[styles.value, { color: colors.accent }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.78}>
-                {item.value}
-              </Text>
-              {item.helper ? (
-                <Text style={styles.helper} numberOfLines={2}>
-                  {item.helper}
-                </Text>
-              ) : null}
-            </View>
-          </View>
-        );
-      })}
+            return (
+              <View key={item.id} style={styles.card}>
+                <View style={styles.cardTopRow}>
+                  <View style={styles.labelBlock}>
+                    {hasSplitLabel ? (
+                      <>
+                        <Text
+                          style={styles.labelLine}
+                          numberOfLines={1}
+                          ellipsizeMode="tail">
+                          {item.labelLine1}
+                        </Text>
+                        <Text
+                          style={styles.labelLine}
+                          numberOfLines={1}
+                          ellipsizeMode="tail">
+                          {item.labelLine2}
+                        </Text>
+                      </>
+                    ) : (
+                      <Text
+                        style={styles.labelLine}
+                        numberOfLines={2}
+                        ellipsizeMode="tail">
+                        {item.label}
+                      </Text>
+                    )}
+                  </View>
+
+                  <View style={styles.plainIconSlot}>
+                    {item.renderIcon ? (
+                      item.renderIcon()
+                    ) : IconComponent ? (
+                      <IconComponent
+                        size={26}
+                        color={amountColor}
+                        strokeWidth={1.4}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+
+                <View style={styles.valueBlock}>
+                  <Text
+                    style={[styles.amount, { color: amountColor }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.72}>
+                    {item.value}
+                  </Text>
+                  {item.helper ? (
+                    <Text style={styles.helper} numberOfLines={2}>
+                      {item.helper}
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            );
+          })}
+          {row.length === 1 ? <View style={styles.cardSpacer} /> : null}
+        </View>
+      ))}
     </View>
   );
 }
 
-function getToneColors(tone: FinanceSummaryCardItem['tone']) {
-  if (tone === 'due') {
-    return { accent: Colors.light.due, muted: Colors.light.dueMuted };
-  }
-  if (tone === 'expense') {
-    return { accent: Colors.light.expenseText, muted: Colors.light.expenseMuted };
-  }
-  if (tone === 'neutral') {
-    return { accent: Colors.light.textSecondary, muted: Colors.light.backgroundElement };
-  }
-  return { accent: Colors.light.primary, muted: Colors.light.primaryMuted };
-}
-
 const styles = StyleSheet.create({
   grid: {
+    gap: CARD_GAP,
+  },
+  row: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two + 2,
+    gap: CARD_GAP,
   },
   card: {
-    width: '48.2%',
-    flexGrow: 1,
-    minHeight: 108,
+    flex: 1,
+    minWidth: 0,
     backgroundColor: Colors.light.surface,
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: Colors.light.outline,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
     justifyContent: 'space-between',
     gap: 12,
+    ...Platform.select({
+      ios: {
+        shadowOpacity: 0,
+        shadowRadius: 0,
+      },
+      android: {
+        elevation: 0,
+      },
+      web: {
+        boxShadow: 'none',
+      },
+    }),
   },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  label: {
+  cardSpacer: {
     flex: 1,
-    fontSize: 13,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  labelBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  labelLine: {
+    fontSize: 13.5,
     lineHeight: 18,
-    fontWeight: '500',
+    fontWeight: '400',
     color: Colors.light.text,
   },
-  iconBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
+  plainIconSlot: {
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -110,12 +165,17 @@ const styles = StyleSheet.create({
   valueBlock: {
     gap: 2,
   },
-  value: {
-    ...Typography.metricValue,
+  amount: {
+    fontSize: 21,
+    lineHeight: 24,
+    fontWeight: '400',
+    color: Colors.light.primaryAccent,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   helper: {
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 11.5,
+    lineHeight: 15,
     color: Colors.light.textSecondary,
   },
 });

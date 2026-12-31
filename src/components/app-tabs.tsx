@@ -19,6 +19,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { APP_TABS, type AppTabConfig } from '@/constants/tabs';
 import { Colors, MaxContentWidth } from '@/constants/theme';
+import { usePropertySelection } from '@/context/property-context';
+import type { StaffPermissionKey } from '@/types/home';
 
 const TAB_ICONS: Record<AppTabConfig['name'], LucideIcon> = {
   index: Home,
@@ -27,13 +29,28 @@ const TAB_ICONS: Record<AppTabConfig['name'], LucideIcon> = {
   property: Building2,
 };
 
+const TAB_PERMISSION_KEY: Partial<Record<AppTabConfig['name'], StaffPermissionKey>> = {
+  finance: 'viewFinance',
+  tenants: 'viewTenants',
+  property: 'viewProperties',
+};
+
 export default function AppTabs() {
+  const { activeStaffMembership, hasStaffPermission } = usePropertySelection();
+
+  const visibleTabs = activeStaffMembership
+    ? APP_TABS.filter((tab) => {
+        const key = TAB_PERMISSION_KEY[tab.name];
+        return key ? hasStaffPermission(key) : true;
+      })
+    : APP_TABS;
+
   return (
     <Tabs style={styles.root}>
       <TabSlot style={styles.slot} />
       <TabList asChild>
         <FloatingBottomTabBar>
-          {APP_TABS.map((tab) => (
+          {visibleTabs.map((tab) => (
             <TabTrigger key={tab.name} name={tab.name} href={tab.href} asChild>
               <FloatingTabButton label={tab.title} Icon={TAB_ICONS[tab.name]} />
             </TabTrigger>

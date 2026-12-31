@@ -204,11 +204,209 @@ export type MockTenant = {
   createdAt?: string;
 };
 
+export type StaffType = 'admin' | 'service';
+
+export type StaffStatus =
+  | 'active'
+  | 'inactive'
+  | 'pending_invitation'
+  | 'declined'
+  | 'expired'
+  | 'revoked'
+  | 'removed';
+
+export type InvitationStatus =
+  | 'pending'
+  | 'accepted'
+  | 'declined'
+  | 'expired'
+  | 'revoked';
+
+/**
+ * Granular permissions aligned strictly to existing BinRo PG routes & actions.
+ */
+export type StaffPermissions = {
+  // Home
+  viewHome: boolean;
+  // Tenants
+  viewTenants: boolean;
+  addTenants: boolean;
+  editTenants: boolean;
+  removeTenants: boolean;
+  // Finance
+  viewFinance: boolean;
+  viewCollections: boolean;
+  recordPayments: boolean;
+  addDues: boolean;
+  addExpenses: boolean;
+  viewReports: boolean;
+  // Property
+  viewProperties: boolean;
+  manageRooms: boolean;
+  editProperty: boolean;
+  // Staff
+  viewStaff: boolean;
+  inviteStaff: boolean;
+  manageStaff: boolean;
+  changeStaffPermissions: boolean;
+  // Settings
+  viewSettings: boolean;
+  manageSettings: boolean;
+  // Legacy keys kept optional for backwards-compatible snapshot loading
+  canCollectPayments?: boolean;
+  canAddExpenses?: boolean;
+  canManageTenants?: boolean;
+  canManageRooms?: boolean;
+  canAddDues?: boolean;
+  canViewReports?: boolean;
+};
+
+export type StaffPermissionKey =
+  | 'viewHome'
+  | 'viewTenants'
+  | 'addTenants'
+  | 'editTenants'
+  | 'removeTenants'
+  | 'viewFinance'
+  | 'viewCollections'
+  | 'recordPayments'
+  | 'addDues'
+  | 'addExpenses'
+  | 'viewReports'
+  | 'viewProperties'
+  | 'manageRooms'
+  | 'editProperty'
+  | 'viewStaff'
+  | 'inviteStaff'
+  | 'manageStaff'
+  | 'changeStaffPermissions'
+  | 'viewSettings'
+  | 'manageSettings';
+
+export type StaffRoleConfig = {
+  id: string;
+  roleName: string;
+  staffType: StaffType;
+  description: string;
+  defaultPermissions: StaffPermissions;
+  isSystemRole: boolean;
+  isCustomRole: boolean;
+};
+
 export type MockStaffMember = {
   id: string;
+  ownerId?: string;
   propertyId: string;
+  assignedPropertyIds?: readonly string[];
+  allPropertiesAccess?: boolean;
   name: string;
+  email?: string;
+  normalizedEmail?: string;
+  roleId?: string;
   role: string;
+  customRole?: string;
+  staffType?: StaffType;
+  phone?: string;
+  whatsappNumber?: string;
+  whatsappSameAsPhone?: boolean;
+  monthlySalary?: number;
+  monthlySalaryPaise?: number;
+  status?: StaffStatus;
+  avatarUri?: string;
+  permissions?: StaffPermissions;
+  invitationId?: string;
+  requiresEmailSetup?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
+export type StaffInvitation = {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  staffMemberId: string;
+  fullName: string;
+  email: string;
+  normalizedEmail: string;
+  phone?: string;
+  whatsappNumber?: string;
+  whatsappSameAsPhone?: boolean;
+  monthlySalary: number;
+  avatarUri?: string;
+  staffType: StaffType;
+  roleId: string;
+  roleName: string;
+  customRole?: string;
+  propertyIds: readonly string[];
+  allPropertiesAccess: boolean;
+  permissions: StaffPermissions;
+  invitationStatus: InvitationStatus;
+  createdAt: string;
+  expiresAt: string;
+  acceptedAt?: string;
+  declinedAt?: string;
+  revokedAt?: string;
+  lastSimulatedResendAt?: string;
+};
+
+export type StaffMembership = {
+  id: string;
+  ownerId: string;
+  authenticatedUserId?: string;
+  email: string;
+  normalizedEmail: string;
+  staffMemberId: string;
+  propertyIds: readonly string[];
+  allPropertiesAccess: boolean;
+  roleId: string;
+  roleName: string;
+  staffType: StaffType;
+  permissions: StaffPermissions;
+  status: 'active' | 'inactive' | 'revoked';
+  joinedAt: string;
+  revokedAt?: string;
+};
+
+export type CreateStaffInvitationInput = {
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  email: string;
+  phone?: string;
+  whatsappNumber?: string;
+  whatsappSameAsPhone: boolean;
+  monthlySalary: number;
+  staffType: StaffType;
+  roleId: string;
+  role: string;
+  customRole?: string;
+  propertyIds: readonly string[];
+  allPropertiesAccess: boolean;
+  permissions: StaffPermissions;
+  avatarUri?: string;
+};
+
+export type AddStaffInput = {
+  name: string;
+  email?: string;
+  phone?: string;
+  whatsappNumber?: string;
+  whatsappSameAsPhone: boolean;
+  monthlySalary: number;
+  staffType: StaffType;
+  roleId?: string;
+  role: string;
+  customRole?: string;
+  propertyId?: string;
+  assignedPropertyIds?: readonly string[];
+  allPropertiesAccess?: boolean;
+  permissions?: StaffPermissions;
+  avatarUri?: string;
+  status?: StaffStatus;
+};
+
+export type UpdateStaffInput = Partial<AddStaffInput> & {
+  permissions?: StaffPermissions;
 };
 
 export type MockFinancialRecord = {
@@ -262,6 +460,12 @@ export type PendingDueTenantItem = {
   categories: string[];
   descriptions: string[];
   latestDueTo?: string;
+  earliestDueTo?: string;
+  primaryDueId?: string;
+  avatarUri?: string;
+  phone?: string;
+  whatsappNumber?: string;
+  maxDaysOverdue?: number;
 };
 
 export type FinanceMetrics = {

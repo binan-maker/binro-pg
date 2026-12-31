@@ -42,10 +42,12 @@ import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { getVerifiedFirstName } from '@/lib/onboarding';
 import { getVacantBeds } from '@/lib/room-form';
+import { getStaffAssignedPropertyIds, evaluateStaffPropertyAccess } from '@/lib/staff';
 import type {
   FinanceFilter,
   FinanceSection,
   SearchResultItem,
+  StaffPermissionKey,
 } from '@/types/home';
 import {
   computeFinanceMetrics,
@@ -75,26 +77,11 @@ const MISSING_ROUTE_MESSAGES: Partial<Record<QuickActionId, ActionNotice>> = {
     message:
       'The Record Payment screen route has not been created yet. It will be connected once Finance sub-screens are built.',
   },
-  'add-dues': {
-    title: 'Add Dues',
-    message:
-      'The Add Dues screen route has not been created yet. It will be connected once Finance sub-screens are built.',
-  },
-  'add-staff': {
-    title: 'Add Staff',
-    message:
-      'The Add Staff screen route has not been created yet. It will be connected once staff management routes are added.',
-  },
   agreements: {
     title: 'Agreements',
     message:
       'The Agreements screen route has not been created yet.',
     note: 'Agreements functionality and workflow remain subject to product-scope confirmation (PLAN.md §3.7).',
-  },
-  'invite-staff': {
-    title: 'Invite Staff',
-    message:
-      'The Staff Invitation screen route has not been created yet. It will be connected once staff management routes are added.',
   },
   'property-details': {
     title: 'Property Details',
@@ -118,6 +105,10 @@ export default function HomeScreen() {
     rooms,
     tenants,
     staff,
+    activeStaffMembership,
+    activeStaffMember,
+    hasStaffPermission,
+    exitStaffSimulation,
     selectedPropertyId,
     selectedPropertyLabel,
     selectProperty,
@@ -141,38 +132,71 @@ export default function HomeScreen() {
     setIsScrolled((prev) => (prev === next ? prev : next));
   };
 
-  const hasProperties = properties.length > 0;
+  const scopedProperties = useMemo(() => {
+    if (!activeStaffMembership) return properties;
+    return properties.filter((p) =>
+      evaluateStaffPropertyAccess(activeStaffMembership, p.id)
+    );
+  }, [properties, activeStaffMembership]);
+
+  const effectiveSelectedPropertyId = useMemo(() => {
+    if (!activeStaffMembership) return selectedPropertyId;
+    if (selectedPropertyId === 'all') return 'all';
+    return evaluateStaffPropertyAccess(activeStaffMembership, selectedPropertyId)
+      ? selectedPropertyId
+      : 'all';
+  }, [activeStaffMembership, selectedPropertyId]);
+
+  const hasProperties = scopedProperties.length > 0;
 
   const activeDataset = useMemo(() => {
-    const propertyIds = new Set(properties.map((p) => p.id));
+    const propertyIds = new Set(scopedProperties.map((p) => p.id));
+    const propertyIdList = Array.from(propertyIds);
     return {
-      properties,
+      properties: scopedProperties,
       rooms: rooms.filter((r) => propertyIds.has(r.propertyId)),
       tenants: tenants.filter((t) => propertyIds.has(t.propertyId)),
-      staff: staff.filter((s) => propertyIds.has(s.propertyId)),
+      staff: staff.filter(
+        (s) =>
+          s.allPropertiesAccess ||
+          propertyIds.has(s.propertyId) ||
+          getStaffAssignedPropertyIds(s, propertyIdList).length > 0
+      ),
       financialRecords: financialRecords.filter((f) =>
         propertyIds.has(f.propertyId)
       ),
     };
-  }, [properties, rooms, tenants, staff, financialRecords]);
+  }, [scopedProperties, rooms, tenants, staff, financialRecords]);
+
+  const requirePermission = (
+    key: StaffPermissionKey,
+    actionLabel: string
+  ): boolean => {
+    if (hasStaffPermission(key)) return true;
+    setNotice({
+      title: 'Access Restricted',
+      message: `Your current staff role does not have permission to ${actionLabel}.`,
+    });
+    return false;
+  };
 
   const financeMetrics = useMemo(
-    () => computeFinanceMetrics(activeDataset.financialRecords, selectedPropertyId),
-    [activeDataset.financialRecords, selectedPropertyId]
+    () => computeFinanceMetrics(activeDataset.financialRecords, effectiveSelectedPropertyId),
+    [activeDataset.financialRecords, effectiveSelectedPropertyId]
   );
 
   const quickSummary = useMemo(
-    () => computeQuickSummary(activeDataset, selectedPropertyId),
-    [activeDataset, selectedPropertyId]
+    () => computeQuickSummary(activeDataset, effectiveSelectedPropertyId),
+    [activeDataset, effectiveSelectedPropertyId]
   );
 
   const quickViewSummary = useMemo(
-    () => computeQuickViewSummary(activeDataset, selectedPropertyId),
-    [activeDataset, selectedPropertyId]
+    () => computeQuickViewSummary(activeDataset, effectiveSelectedPropertyId),
+    [activeDataset, effectiveSelectedPropertyId]
   );
 
   const occupancyNoticeSummary = useMemo(() => {
-    const scopedRooms = filterByProperty(activeDataset.rooms, selectedPropertyId);
+    const scopedRooms = filterByProperty(activeDataset.rooms, effectiveSelectedPropertyId);
     const seenRoomIds = new Set<string>();
     let vacantBeds = 0;
     let totalBeds = 0;
@@ -187,7 +211,7 @@ export default function HomeScreen() {
     const tenantsSummary = computeTenantsSummary(
       activeDataset,
       activeTenantStatuses,
-      selectedPropertyId
+      effectiveSelectedPropertyId
     );
 
     return {
@@ -196,16 +220,16 @@ export default function HomeScreen() {
       noticeCount: tenantsSummary.noticeCount,
       totalTenantsCount: tenantsSummary.totalTenantsCount,
     };
-  }, [activeDataset, activeTenantStatuses, selectedPropertyId]);
+  }, [activeDataset, activeTenantStatuses, effectiveSelectedPropertyId]);
 
   const tenantUpdatesSummary = useMemo(() => {
     const statusSections = buildTenantStatusSections(
       activeDataset,
       activeTenantStatuses,
       movedOutTenants,
-      selectedPropertyId
+      effectiveSelectedPropertyId
     );
-    const scopedTenants = filterByProperty(activeDataset.tenants, selectedPropertyId);
+    const scopedTenants = filterByProperty(activeDataset.tenants, effectiveSelectedPropertyId);
     let pendingDepositPaise = 0;
 
     for (const tenant of scopedTenants) {
@@ -230,14 +254,15 @@ export default function HomeScreen() {
       readyToMoveOutCount: statusSections.readyToMoveOut.length,
       pendingDepositAmount: pendingDepositPaise / 100,
     };
-  }, [activeDataset, activeTenantStatuses, movedOutTenants, selectedPropertyId]);
+  }, [activeDataset, activeTenantStatuses, movedOutTenants, effectiveSelectedPropertyId]);
 
   const searchResults = useMemo(
-    () => searchHomeRecords(searchQuery, selectedPropertyId, activeDataset),
-    [searchQuery, selectedPropertyId, activeDataset]
+    () => searchHomeRecords(searchQuery, effectiveSelectedPropertyId, activeDataset),
+    [searchQuery, effectiveSelectedPropertyId, activeDataset]
   );
 
   const navigateToFinanceSection = (section: FinanceSection) => {
+    if (!requirePermission('viewFinance', 'view finance details')) return;
     setFinanceSection(section);
     router.navigate({
       pathname: '/(tabs)/finance',
@@ -281,10 +306,11 @@ export default function HomeScreen() {
 
   const handleQuickAction = (actionId: QuickActionId) => {
     if (actionId === 'add-tenant') {
-      if (selectedPropertyId && selectedPropertyId !== 'all') {
+      if (!requirePermission('addTenants', 'add tenants')) return;
+      if (effectiveSelectedPropertyId && effectiveSelectedPropertyId !== 'all') {
         router.push({
           pathname: '/tenants/add-tenant',
-          params: { propertyId: selectedPropertyId },
+          params: { propertyId: effectiveSelectedPropertyId },
         });
       } else {
         router.push('/tenants/add-tenant');
@@ -292,13 +318,50 @@ export default function HomeScreen() {
       return;
     }
     if (actionId === 'record-payment') {
-      if (selectedPropertyId && selectedPropertyId !== 'all') {
+      if (!requirePermission('recordPayments', 'record payments')) return;
+      if (effectiveSelectedPropertyId && effectiveSelectedPropertyId !== 'all') {
         router.push({
           pathname: '/finance/record-payment',
-          params: { propertyId: selectedPropertyId },
+          params: { propertyId: effectiveSelectedPropertyId },
         });
       } else {
         router.push('/finance/record-payment');
+      }
+      return;
+    }
+    if (actionId === 'add-dues') {
+      if (!requirePermission('addDues', 'add dues')) return;
+      if (effectiveSelectedPropertyId && effectiveSelectedPropertyId !== 'all') {
+        router.push({
+          pathname: '/finance/add-due',
+          params: { propertyId: effectiveSelectedPropertyId },
+        });
+      } else {
+        router.push('/finance/add-due');
+      }
+      return;
+    }
+    if (actionId === 'add-staff') {
+      if (!requirePermission('viewStaff', 'manage staff')) return;
+      if (effectiveSelectedPropertyId && effectiveSelectedPropertyId !== 'all') {
+        router.push({
+          pathname: '/staff',
+          params: { propertyId: effectiveSelectedPropertyId },
+        });
+      } else {
+        router.push('/staff');
+      }
+      return;
+    }
+    if (actionId === 'invite-staff') {
+      if (!requirePermission('inviteStaff', 'invite staff')) return;
+      if (effectiveSelectedPropertyId && effectiveSelectedPropertyId !== 'all') {
+        router.push({
+          pathname: '/staff/add-staff',
+          params: { propertyId: effectiveSelectedPropertyId },
+        });
+      } else {
+        router.push('/staff/add-staff');
       }
       return;
     }
@@ -419,43 +482,78 @@ export default function HomeScreen() {
               </View>
             ) : (
               <>
-                <FinanceOverview
-                  metrics={financeMetrics}
-                  selectedFilter={financeFilter}
-                  onChangeFilter={setFinanceFilter}
-                  onPressMetric={(section) => navigateToFinanceSection(section)}
-                />
+                {activeStaffMembership ? (
+                  <View style={styles.staffPreviewBanner}>
+                    <Text style={styles.staffPreviewBannerText} numberOfLines={1}>
+                      {`Viewing as ${activeStaffMember?.name ?? activeStaffMembership.email} (${activeStaffMembership.roleName})`}
+                    </Text>
+                    <Pressable
+                      onPress={exitStaffSimulation}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      style={styles.staffPreviewExitBtn}>
+                      <Text style={styles.staffPreviewExitText}>Exit Preview</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {hasStaffPermission('viewFinance') ? (
+                  <FinanceOverview
+                    metrics={financeMetrics}
+                    selectedFilter={financeFilter}
+                    onChangeFilter={setFinanceFilter}
+                    onPressMetric={(section) => navigateToFinanceSection(section)}
+                  />
+                ) : null}
 
                 <QuickSummary
                   summary={quickSummary}
-                  onPressTenants={() => router.navigate('/(tabs)/tenants')}
-                  onPressBeds={() => router.navigate('/(tabs)/property')}
-                  onPressStaff={() =>
-                    setNotice({
-                      title: 'Staff Management',
-                      message:
-                        'The Staff Management screen route has not been created yet. It will be connected once staff routes are added.',
-                    })
-                  }
+                  onPressTenants={() => {
+                    if (!requirePermission('viewTenants', 'view tenants')) return;
+                    router.navigate('/(tabs)/tenants');
+                  }}
+                  onPressBeds={() => {
+                    if (!requirePermission('viewProperties', 'view properties')) return;
+                    router.navigate('/(tabs)/property');
+                  }}
+                  onPressStaff={() => {
+                    if (!requirePermission('viewStaff', 'view staff')) return;
+                    if (effectiveSelectedPropertyId && effectiveSelectedPropertyId !== 'all') {
+                      router.push({
+                        pathname: '/staff',
+                        params: { propertyId: effectiveSelectedPropertyId },
+                      });
+                    } else {
+                      router.push('/staff');
+                    }
+                  }}
                   onPressDues={() => navigateToFinanceSection('due')}
                 />
 
                 <QuickActions onPressAction={handleQuickAction} />
 
                 <View style={styles.quickViewStack}>
-                  <QuickView
-                    data={quickViewSummary}
-                    onViewDues={() => navigateToFinanceSection('due')}
-                    onNotice={setNotice}
-                  />
+                  {hasStaffPermission('viewFinance') ? (
+                    <QuickView
+                      data={quickViewSummary}
+                      onViewDues={() => navigateToFinanceSection('due')}
+                      onNotice={setNotice}
+                    />
+                  ) : null}
 
                   <OccupancyNoticeCard
                     vacantBeds={occupancyNoticeSummary.vacantBeds}
                     totalBeds={occupancyNoticeSummary.totalBeds}
                     noticeCount={occupancyNoticeSummary.noticeCount}
                     totalTenantsCount={occupancyNoticeSummary.totalTenantsCount}
-                    onPressVacantBeds={() => router.navigate('/(tabs)/property')}
-                    onPressNoticePeriod={() => router.navigate('/(tabs)/tenants')}
+                    onPressVacantBeds={() => {
+                      if (!requirePermission('viewProperties', 'view properties')) return;
+                      router.navigate('/(tabs)/property');
+                    }}
+                    onPressNoticePeriod={() => {
+                      if (!requirePermission('viewTenants', 'view tenants')) return;
+                      router.navigate('/(tabs)/tenants');
+                    }}
                   />
                 </View>
 
@@ -463,7 +561,10 @@ export default function HomeScreen() {
                   readyToMoveInCount={tenantUpdatesSummary.readyToMoveInCount}
                   readyToMoveOutCount={tenantUpdatesSummary.readyToMoveOutCount}
                   pendingDepositAmount={tenantUpdatesSummary.pendingDepositAmount}
-                  onPressMoveOut={() => router.navigate('/(tabs)/tenants')}
+                  onPressMoveOut={() => {
+                    if (!requirePermission('viewTenants', 'view tenants')) return;
+                    router.navigate('/(tabs)/tenants');
+                  }}
                   onPressPendingDeposit={() => navigateToFinanceSection('due')}
                 />
 
@@ -508,8 +609,8 @@ export default function HomeScreen() {
 
       <PropertySelectionSheet
         visible={isPropertySheetVisible}
-        properties={properties}
-        selectedPropertyId={selectedPropertyId}
+        properties={scopedProperties}
+        selectedPropertyId={effectiveSelectedPropertyId}
         onClose={() => setIsPropertySheetVisible(false)}
         onSelect={selectProperty}
         onAddNewProperty={handlePressAddProperty}
@@ -583,6 +684,34 @@ const styles = StyleSheet.create({
   },
   quickViewStack: {
     gap: 12,
+  },
+  staffPreviewBanner: {
+    marginHorizontal: Spacing.three,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: '#1E3A8A',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  staffPreviewBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  staffPreviewExitBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  staffPreviewExitText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   mockFooterNote: {
     fontSize: 11,

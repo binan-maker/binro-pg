@@ -16,7 +16,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import {
   Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -505,29 +504,14 @@ export default function AddTenantScreen() {
   const [errors, setErrors] = useState<TenantFormErrors>({});
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
 
   const footerBottomPadding = Math.max(insets.bottom, Spacing.three);
   const defaultFooterHeight = 12 + 50 + footerBottomPadding;
   const [footerHeight, setFooterHeight] = useState(defaultFooterHeight);
-  const scrollBottomPadding = isKeyboardVisible
-    ? Spacing.four
-    : Math.max(footerHeight, defaultFooterHeight) + Spacing.three;
+  const scrollBottomPadding = Math.max(footerHeight, defaultFooterHeight) + Spacing.three;
 
   useEffect(() => {
     Keyboard.dismiss();
-  }, []);
-
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, () => setIsKeyboardVisible(true));
-    const hideSub = Keyboard.addListener(hideEvent, () => setIsKeyboardVisible(false));
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
   }, []);
 
   const savingRef = useRef(false);
@@ -1682,59 +1666,57 @@ export default function AddTenantScreen() {
         </KeyboardAwareScrollView>
       </KeyboardAwareForm>
 
-      {/* Single sticky bottom footer (hidden while keyboard is open so it never floats above it) */}
-      {!isKeyboardVisible ? (
-        <View
-          onLayout={(event) => {
-            const measured = Math.ceil(event.nativeEvent.layout.height);
-            if (measured > 0) {
-              setFooterHeight((prev) => (prev === measured ? prev : measured));
-            }
-          }}
-          style={[
-            styles.stickyFooter,
-            {
-              paddingBottom: footerBottomPadding,
-              paddingLeft: Math.max(insets.left, Spacing.three),
-              paddingRight: Math.max(insets.right, Spacing.three),
-            },
-          ]}>
-          <View style={styles.footerInner}>
-            {step > 1 ? (
-              <Pressable
-                onPress={handleBack}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}>
-                <Text style={styles.secondaryBtnText}>Back</Text>
-              </Pressable>
-            ) : null}
+      {/* Single sticky bottom footer anchored at screen bottom behind the keyboard */}
+      <View
+        onLayout={(event) => {
+          const measured = Math.ceil(event.nativeEvent.layout.height);
+          if (measured > 0) {
+            setFooterHeight((prev) => (prev === measured ? prev : measured));
+          }
+        }}
+        style={[
+          styles.stickyFooter,
+          {
+            paddingBottom: footerBottomPadding,
+            paddingLeft: Math.max(insets.left, Spacing.three),
+            paddingRight: Math.max(insets.right, Spacing.three),
+          },
+        ]}>
+        <View style={styles.footerInner}>
+          {step > 1 ? (
+            <Pressable
+              onPress={handleBack}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}>
+              <Text style={styles.secondaryBtnText}>Back</Text>
+            </Pressable>
+          ) : null}
 
-            {step < 3 ? (
-              <Pressable
-                onPress={handleNext}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}>
-                <Text style={styles.primaryBtnText}>Next</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={handleSubmit}
-                disabled={isSubmitting}
-                accessibilityRole="button"
-                accessibilityLabel="Add Tenant"
-                style={({ pressed }) => [
-                  styles.primaryBtn,
-                  isSubmitting && styles.primaryBtnDisabled,
-                  pressed && !isSubmitting && styles.pressed,
-                ]}>
-                <Text style={styles.primaryBtnText}>
-                  {isSubmitting ? 'Saving...' : 'Add Tenant'}
-                </Text>
-              </Pressable>
-            )}
-          </View>
+          {step < 3 ? (
+            <Pressable
+              onPress={handleNext}
+              accessibilityRole="button"
+              style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}>
+              <Text style={styles.primaryBtnText}>Next</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={handleSubmit}
+              disabled={isSubmitting}
+              accessibilityRole="button"
+              accessibilityLabel="Add Tenant"
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                isSubmitting && styles.primaryBtnDisabled,
+                pressed && !isSubmitting && styles.pressed,
+              ]}>
+              <Text style={styles.primaryBtnText}>
+                {isSubmitting ? 'Saving...' : 'Add Tenant'}
+              </Text>
+            </Pressable>
+          )}
         </View>
-      ) : null}
+      </View>
 
       {/* Step 1 Pickers */}
       <TenantOptionSheet

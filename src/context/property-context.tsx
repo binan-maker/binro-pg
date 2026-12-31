@@ -52,12 +52,27 @@ import {
 } from '@/lib/tenant-form';
 import { deleteTenantAvatar } from '@/lib/tenant-image-storage';
 import {
+  INVITATION_TTL_DAYS,
+  evaluateStaffPermission,
+  getDefaultPermissionsForRole,
+  normalizeEmail,
+  sanitizePhoneDigits10,
+} from '@/lib/staff';
+import {
+  buildInvitationAndStaffRecords,
+  evaluateInvitationAcceptance,
+  evaluateInvitationDecline,
+  type StaffActionResult,
+} from '@/lib/staff-service';
+import {
   ALL_PROPERTIES_ID,
   DEPOSIT_PAYMENT_MODE_OPTIONS,
   type AddMockDueInput,
   type AddPropertyInput,
   type AddRoomInput,
+  type AddStaffInput,
   type AddTenantInput,
+  type CreateStaffInvitationInput,
   type FinanceSection,
   type FinanceTab,
   type MockFinancialRecord,
@@ -65,6 +80,13 @@ import {
   type MockRoom,
   type MockStaffMember,
   type MockTenant,
+  type StaffInvitation,
+  type StaffMembership,
+  type StaffPermissionKey,
+  type StaffPermissions,
+  type StaffRoleConfig,
+  type StaffType,
+  type UpdateStaffInput,
 } from '@/types/home';
 import type {
   ActiveTenantStatusAssignment,
@@ -91,6 +113,9 @@ const EMPTY_PROPERTIES: readonly MockProperty[] = [];
 const EMPTY_ROOMS: readonly MockRoom[] = [];
 const EMPTY_TENANTS: readonly MockTenant[] = [];
 const EMPTY_STAFF: readonly MockStaffMember[] = [];
+const EMPTY_STAFF_INVITATIONS: readonly StaffInvitation[] = [];
+const EMPTY_STAFF_MEMBERSHIPS: readonly StaffMembership[] = [];
+const EMPTY_CUSTOM_STAFF_ROLES: readonly StaffRoleConfig[] = [];
 const EMPTY_FINANCIAL_RECORDS: readonly MockFinancialRecord[] = [];
 const EMPTY_ACTIVE_TENANT_STATUSES: readonly ActiveTenantStatusAssignment[] = [];
 const EMPTY_MOVED_OUT_TENANTS: readonly MovedOutTenantRecord[] = [];
@@ -149,6 +174,14 @@ type PropertyContextValue = {
   rooms: readonly MockRoom[];
   tenants: readonly MockTenant[];
   staff: readonly MockStaffMember[];
+  staffInvitations: readonly StaffInvitation[];
+  staffMemberships: readonly StaffMembership[];
+  customStaffRoles: readonly StaffRoleConfig[];
+  activeStaffMembership: StaffMembership | null;
+  activeStaffMember: MockStaffMember | null;
+  hasStaffPermission: (permissionKey: StaffPermissionKey) => boolean;
+  startStaffSimulation: (membershipId: string) => boolean;
+  exitStaffSimulation: () => void;
   activeTenantStatuses: readonly ActiveTenantStatusAssignment[];
   movedOutTenants: readonly MovedOutTenantRecord[];
   selectedPropertyId: string;
@@ -165,6 +198,41 @@ type PropertyContextValue = {
   deleteTenant: (tenantId: string) => { ok: true } | { ok: false; message: string };
   checkOutTenant: (tenantId: string) => { ok: true } | { ok: false; message: string };
   moveTenantToRoom: (tenantId: string, targetRoomId: string) => MoveTenantResult;
+  createStaffInvitation: (
+    input: CreateStaffInvitationInput
+  ) => StaffActionResult<{ invitation: StaffInvitation; staffMember: MockStaffMember }>;
+  resendStaffInvitation: (invitationId: string) => StaffActionResult<StaffInvitation>;
+  revokeStaffInvitation: (invitationId: string) => StaffActionResult<StaffInvitation>;
+  acceptStaffInvitation: (params: {
+    invitationId: string;
+    authenticatedEmail: string;
+    authenticatedUserId?: string;
+  }) => StaffActionResult<{
+    invitation: StaffInvitation;
+    membership: StaffMembership;
+    staffMember: MockStaffMember;
+  }>;
+  declineStaffInvitation: (params: {
+    invitationId: string;
+    authenticatedEmail: string;
+  }) => StaffActionResult<{ invitation: StaffInvitation; staffMember: MockStaffMember }>;
+  addCustomStaffRole: (input: {
+    roleName: string;
+    staffType: StaffType;
+    description?: string;
+    defaultPermissions: StaffPermissions;
+  }) => StaffRoleConfig;
+  addStaff: (input: AddStaffInput) => MockStaffMember;
+  updateStaff: (staffId: string, patch: UpdateStaffInput) => MockStaffMember | null;
+  updateStaffPropertyAccess: (
+    staffId: string,
+    access: { allPropertiesAccess: boolean; assignedPropertyIds: readonly string[] }
+  ) => MockStaffMember | null;
+  updateStaffPermissions: (
+    staffId: string,
+    permissions: StaffPermissions
+  ) => MockStaffMember | null;
+  removeStaff: (staffId: string) => { ok: true } | { ok: false; message: string };
   getCustomFloorForProperty: (propertyId: string) => string | null;
   setCustomFloorForProperty: (propertyId: string, rawFloor: string) => CustomConfigResult;
   getCustomAmenitiesForProperty: (propertyId: string) => readonly string[];
@@ -215,7 +283,7 @@ export function PropertyProvider({
     initialTenants ?? (demoMode ? MOCK_TENANTS : EMPTY_TENANTS);
   const effectiveInitialFinancialRecords =
     initialFinancialRecords ?? (demoMode ? MOCK_FINANCIAL_RECORDS : EMPTY_FINANCIAL_RECORDS);
-  const staff = demoMode ? MOCK_STAFF : EMPTY_STAFF;
+  const effectiveInitialStaff = demoMode ? MOCK_STAFF : EMPTY_STAFF;
   const effectiveInitialActiveStatuses = demoMode
     ? MOCK_ACTIVE_TENANT_STATUSES
     : EMPTY_ACTIVE_TENANT_STATUSES;
@@ -224,6 +292,7 @@ export function PropertyProvider({
   const propertyIdCounterRef = useRef(0);
   const roomIdCounterRef = useRef(0);
   const tenantIdCounterRef = useRef(0);
+  const staffIdCounterRef = useRef(0);
   const dueIdCounterRef = useRef(0);
 
   const shouldPersistLocally =
@@ -250,6 +319,27 @@ export function PropertyProvider({
   const [tenants, setTenants] = useState<readonly MockTenant[]>(
     initialSnapshot?.tenants ?? effectiveInitialTenants
   );
+  const [staff, setStaff] = useState<readonly MockStaffMember[]>(() => {
+    const raw = initialSnapshot?.staff ?? effectiveInitialStaff;
+    // Preserve legacy phone-only staff records and flag them cleanly for email setup
+    return raw.map((member) => {
+      const hasEmail = Boolean(member.email && member.email.trim());
+      if (!hasEmail && member.requiresEmailSetup === undefined) {
+        return { ...member, requiresEmailSetup: true };
+      }
+      return member;
+    });
+  });
+  const [staffInvitations, setStaffInvitations] = useState<readonly StaffInvitation[]>(
+    initialSnapshot?.staffInvitations ?? EMPTY_STAFF_INVITATIONS
+  );
+  const [staffMemberships, setStaffMemberships] = useState<readonly StaffMembership[]>(
+    initialSnapshot?.staffMemberships ?? EMPTY_STAFF_MEMBERSHIPS
+  );
+  const [customStaffRoles, setCustomStaffRoles] = useState<readonly StaffRoleConfig[]>(
+    initialSnapshot?.customStaffRoles ?? EMPTY_CUSTOM_STAFF_ROLES
+  );
+  const [simulatedMembershipId, setSimulatedMembershipId] = useState<string | null>(null);
   const [activeTenantStatuses, setActiveTenantStatuses] = useState<
     readonly ActiveTenantStatusAssignment[]
   >(initialSnapshot?.activeTenantStatuses ?? effectiveInitialActiveStatuses);
@@ -302,6 +392,10 @@ export function PropertyProvider({
   const propertiesRef = useRef(properties);
   const roomsRef = useRef(rooms);
   const tenantsRef = useRef(tenants);
+  const staffRef = useRef(staff);
+  const staffInvitationsRef = useRef(staffInvitations);
+  const staffMembershipsRef = useRef(staffMemberships);
+  const customStaffRolesRef = useRef(customStaffRoles);
   const activeTenantStatusesRef = useRef(activeTenantStatuses);
   const movedOutTenantsRef = useRef(movedOutTenants);
   const financialRecordsRef = useRef(financialRecords);
@@ -320,6 +414,22 @@ export function PropertyProvider({
   useEffect(() => {
     tenantsRef.current = tenants;
   }, [tenants]);
+
+  useEffect(() => {
+    staffRef.current = staff;
+  }, [staff]);
+
+  useEffect(() => {
+    staffInvitationsRef.current = staffInvitations;
+  }, [staffInvitations]);
+
+  useEffect(() => {
+    staffMembershipsRef.current = staffMemberships;
+  }, [staffMemberships]);
+
+  useEffect(() => {
+    customStaffRolesRef.current = customStaffRoles;
+  }, [customStaffRoles]);
 
   useEffect(() => {
     activeTenantStatusesRef.current = activeTenantStatuses;
@@ -353,6 +463,10 @@ export function PropertyProvider({
       properties,
       rooms,
       tenants,
+      staff,
+      staffInvitations,
+      staffMemberships,
+      customStaffRoles,
       activeTenantStatuses,
       movedOutTenants,
       financialRecords,
@@ -366,6 +480,10 @@ export function PropertyProvider({
     properties,
     rooms,
     tenants,
+    staff,
+    staffInvitations,
+    staffMemberships,
+    customStaffRoles,
     activeTenantStatuses,
     movedOutTenants,
     financialRecords,
@@ -1770,6 +1888,687 @@ export function PropertyProvider({
       subscription.remove();
     };
   }, [demoMode, reconcileRecurringDues, shouldPersistLocally]);
+  const createStaffInvitation = useCallback(
+    (
+      input: CreateStaffInvitationInput
+    ): StaffActionResult<{ invitation: StaffInvitation; staffMember: MockStaffMember }> => {
+      staffIdCounterRef.current += 1;
+      const suffix = `${Date.now()}-${staffIdCounterRef.current}`;
+      const result = buildInvitationAndStaffRecords({
+        input,
+        existingInvitations: staffInvitationsRef.current,
+        existingStaff: staffRef.current,
+        allPropertyIds: propertiesRef.current.map((p) => p.id),
+        invitationId: `inv-${suffix}`,
+        staffMemberId: `staff-${suffix}`,
+      });
+      if (!result.ok) {
+        return result;
+      }
+
+      const nextInvitations = [result.data.invitation, ...staffInvitationsRef.current];
+      const nextStaff = [result.data.staffMember, ...staffRef.current];
+      staffInvitationsRef.current = nextInvitations;
+      staffRef.current = nextStaff;
+      setStaffInvitations(nextInvitations);
+      setStaff(nextStaff);
+      return result;
+    },
+    []
+  );
+
+  const resendStaffInvitation = useCallback(
+    (invitationId: string): StaffActionResult<StaffInvitation> => {
+      const target = staffInvitationsRef.current.find((inv) => inv.id === invitationId);
+      if (!target) {
+        return { ok: false, code: 'not_found', message: 'Invitation not found.' };
+      }
+      if (target.invitationStatus === 'accepted') {
+        return {
+          ok: false,
+          code: 'already_accepted',
+          message: 'This invitation has already been accepted.',
+        };
+      }
+      const nowIso = new Date().toISOString();
+      const newExpiresIso = new Date(
+        Date.now() + INVITATION_TTL_DAYS * 24 * 60 * 60 * 1000
+      ).toISOString();
+      const updatedInvitation: StaffInvitation = {
+        ...target,
+        invitationStatus: 'pending',
+        expiresAt: newExpiresIso,
+        revokedAt: undefined,
+        declinedAt: undefined,
+        lastSimulatedResendAt: nowIso,
+      };
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.id === invitationId ? updatedInvitation : inv
+      );
+      const nextStaff = staffRef.current.map((member) =>
+        member.id === target.staffMemberId
+          ? { ...member, status: 'pending_invitation' as const, updatedAt: nowIso }
+          : member
+      );
+      staffInvitationsRef.current = nextInvitations;
+      staffRef.current = nextStaff;
+      setStaffInvitations(nextInvitations);
+      setStaff(nextStaff);
+      return { ok: true, data: updatedInvitation };
+    },
+    []
+  );
+
+  const revokeStaffInvitation = useCallback(
+    (invitationId: string): StaffActionResult<StaffInvitation> => {
+      const target = staffInvitationsRef.current.find((inv) => inv.id === invitationId);
+      if (!target) {
+        return { ok: false, code: 'not_found', message: 'Invitation not found.' };
+      }
+      if (target.invitationStatus === 'accepted') {
+        return {
+          ok: false,
+          code: 'already_accepted',
+          message: 'Accepted invitations must be removed from Staff Details instead.',
+        };
+      }
+      const nowIso = new Date().toISOString();
+      const updatedInvitation: StaffInvitation = {
+        ...target,
+        invitationStatus: 'revoked',
+        revokedAt: nowIso,
+      };
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.id === invitationId ? updatedInvitation : inv
+      );
+      const nextStaff = staffRef.current.map((member) =>
+        member.id === target.staffMemberId
+          ? { ...member, status: 'revoked' as const, updatedAt: nowIso }
+          : member
+      );
+      staffInvitationsRef.current = nextInvitations;
+      staffRef.current = nextStaff;
+      setStaffInvitations(nextInvitations);
+      setStaff(nextStaff);
+      return { ok: true, data: updatedInvitation };
+    },
+    []
+  );
+
+  const acceptStaffInvitation = useCallback(
+    (params: {
+      invitationId: string;
+      authenticatedEmail: string;
+      authenticatedUserId?: string;
+    }): StaffActionResult<{
+      invitation: StaffInvitation;
+      membership: StaffMembership;
+      staffMember: MockStaffMember;
+    }> => {
+      const target = staffInvitationsRef.current.find(
+        (inv) => inv.id === params.invitationId
+      );
+      if (!target) {
+        return { ok: false, code: 'not_found', message: 'Invitation not found.' };
+      }
+      const existingMembership =
+        staffMembershipsRef.current.find(
+          (m) => m.staffMemberId === target.staffMemberId
+        ) ?? null;
+
+      staffIdCounterRef.current += 1;
+      const evalResult = evaluateInvitationAcceptance({
+        invitation: target,
+        authenticatedEmail: params.authenticatedEmail,
+        authenticatedUserId: params.authenticatedUserId,
+        existingMembership,
+        membershipId: `mem-${Date.now()}-${staffIdCounterRef.current}`,
+      });
+      if (!evalResult.ok) {
+        if (evalResult.code === 'expired') {
+          const nextInvitations = staffInvitationsRef.current.map((inv) =>
+            inv.id === target.id ? { ...inv, invitationStatus: 'expired' as const } : inv
+          );
+          const nextStaff = staffRef.current.map((m) =>
+            m.id === target.staffMemberId ? { ...m, status: 'expired' as const } : m
+          );
+          staffInvitationsRef.current = nextInvitations;
+          staffRef.current = nextStaff;
+          setStaffInvitations(nextInvitations);
+          setStaff(nextStaff);
+        }
+        return evalResult;
+      }
+
+      const { updatedInvitation, membership } = evalResult.data;
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.id === updatedInvitation.id ? updatedInvitation : inv
+      );
+      const nextMemberships = existingMembership
+        ? staffMembershipsRef.current.map((m) =>
+            m.id === membership.id ? membership : m
+          )
+        : [membership, ...staffMembershipsRef.current];
+
+      let updatedStaffMember: MockStaffMember | null = null;
+      const nextStaff = staffRef.current.map((member) => {
+        if (member.id !== updatedInvitation.staffMemberId) return member;
+        updatedStaffMember = {
+          ...member,
+          status: 'active',
+          permissions: { ...membership.permissions },
+          assignedPropertyIds: [...membership.propertyIds],
+          allPropertiesAccess: membership.allPropertiesAccess,
+          updatedAt: updatedInvitation.acceptedAt,
+        };
+        return updatedStaffMember;
+      });
+      if (!updatedStaffMember) {
+        updatedStaffMember = {
+          id: updatedInvitation.staffMemberId,
+          ownerId: updatedInvitation.ownerId,
+          propertyId: updatedInvitation.propertyIds[0] ?? '',
+          assignedPropertyIds: [...updatedInvitation.propertyIds],
+          allPropertiesAccess: updatedInvitation.allPropertiesAccess,
+          name: updatedInvitation.fullName,
+          email: updatedInvitation.email,
+          normalizedEmail: updatedInvitation.normalizedEmail,
+          roleId: updatedInvitation.roleId,
+          role: updatedInvitation.roleName,
+          customRole: updatedInvitation.customRole,
+          staffType: updatedInvitation.staffType,
+          phone: updatedInvitation.phone,
+          whatsappNumber: updatedInvitation.whatsappNumber,
+          whatsappSameAsPhone: updatedInvitation.whatsappSameAsPhone,
+          monthlySalary: updatedInvitation.monthlySalary,
+          monthlySalaryPaise: updatedInvitation.monthlySalary * 100,
+          status: 'active',
+          avatarUri: updatedInvitation.avatarUri,
+          permissions: { ...membership.permissions },
+          invitationId: updatedInvitation.id,
+          createdAt: updatedInvitation.createdAt,
+          updatedAt: updatedInvitation.acceptedAt,
+        };
+        nextStaff.unshift(updatedStaffMember);
+      }
+
+      staffInvitationsRef.current = nextInvitations;
+      staffMembershipsRef.current = nextMemberships;
+      staffRef.current = nextStaff;
+      setStaffInvitations(nextInvitations);
+      setStaffMemberships(nextMemberships);
+      setStaff(nextStaff);
+
+      return {
+        ok: true,
+        data: {
+          invitation: updatedInvitation,
+          membership,
+          staffMember: updatedStaffMember,
+        },
+      };
+    },
+    []
+  );
+
+  const declineStaffInvitation = useCallback(
+    (params: {
+      invitationId: string;
+      authenticatedEmail: string;
+    }): StaffActionResult<{ invitation: StaffInvitation; staffMember: MockStaffMember }> => {
+      const target = staffInvitationsRef.current.find(
+        (inv) => inv.id === params.invitationId
+      );
+      if (!target) {
+        return { ok: false, code: 'not_found', message: 'Invitation not found.' };
+      }
+      const evalResult = evaluateInvitationDecline({
+        invitation: target,
+        authenticatedEmail: params.authenticatedEmail,
+      });
+      if (!evalResult.ok) {
+        return evalResult;
+      }
+
+      const updatedInvitation = evalResult.data;
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.id === updatedInvitation.id ? updatedInvitation : inv
+      );
+      let updatedStaffMember: MockStaffMember | null = null;
+      const nextStaff = staffRef.current.map((member) => {
+        if (member.id !== updatedInvitation.staffMemberId) return member;
+        updatedStaffMember = {
+          ...member,
+          status: 'declined',
+          assignedPropertyIds: [],
+          allPropertiesAccess: false,
+          updatedAt: updatedInvitation.declinedAt,
+        };
+        return updatedStaffMember;
+      });
+      staffInvitationsRef.current = nextInvitations;
+      staffRef.current = nextStaff;
+      setStaffInvitations(nextInvitations);
+      setStaff(nextStaff);
+
+      const resolvedMember =
+        updatedStaffMember ??
+        staffRef.current.find((m) => m.id === updatedInvitation.staffMemberId)!;
+      return {
+        ok: true,
+        data: { invitation: updatedInvitation, staffMember: resolvedMember },
+      };
+    },
+    []
+  );
+
+  const addCustomStaffRole = useCallback(
+    (input: {
+      roleName: string;
+      staffType: StaffType;
+      description?: string;
+      defaultPermissions: StaffPermissions;
+    }): StaffRoleConfig => {
+      staffIdCounterRef.current += 1;
+      const created: StaffRoleConfig = {
+        id: `custom_${input.staffType}_${Date.now()}_${staffIdCounterRef.current}`,
+        roleName: input.roleName.trim(),
+        staffType: input.staffType,
+        description: input.description?.trim() || 'Custom staff role',
+        defaultPermissions: { ...input.defaultPermissions },
+        isSystemRole: false,
+        isCustomRole: true,
+      };
+      const nextRoles = [...customStaffRolesRef.current, created];
+      customStaffRolesRef.current = nextRoles;
+      setCustomStaffRoles(nextRoles);
+      return created;
+    },
+    []
+  );
+
+  const addStaff = useCallback((input: AddStaffInput): MockStaffMember => {
+    staffIdCounterRef.current += 1;
+    const id = `staff-${Date.now()}-${staffIdCounterRef.current}`;
+    const phoneDigits = input.phone ? sanitizePhoneDigits10(input.phone) : '';
+    const waDigits = input.whatsappSameAsPhone
+      ? phoneDigits
+      : input.whatsappNumber
+        ? sanitizePhoneDigits10(input.whatsappNumber)
+        : '';
+    const formattedPhone = phoneDigits.length === 10 ? `+91 ${phoneDigits}` : undefined;
+    const formattedWa =
+      waDigits.length === 10 ? `+91 ${waDigits}` : formattedPhone;
+    const allIds = propertiesRef.current.map((p) => p.id);
+    const requestedAllAccess =
+      input.allPropertiesAccess === true ||
+      (!input.propertyId && (!input.assignedPropertyIds || input.assignedPropertyIds.length === 0));
+    const normalizedAssigned = requestedAllAccess
+      ? allIds
+      : Array.from(
+          new Set(
+            (
+              input.assignedPropertyIds ??
+              (input.propertyId && input.propertyId !== ALL_PROPERTIES_ID
+                ? [input.propertyId]
+                : [])
+            ).filter((propId) => propId && propId !== ALL_PROPERTIES_ID)
+          )
+        );
+    const primaryPropertyId =
+      normalizedAssigned[0] ??
+      (input.propertyId && input.propertyId !== ALL_PROPERTIES_ID
+        ? input.propertyId
+        : (allIds[0] ?? ''));
+    const safeSalary = Number.isFinite(input.monthlySalary)
+      ? Math.max(0, Math.round(input.monthlySalary))
+      : 0;
+    const normalizedEmail = input.email ? normalizeEmail(input.email) : undefined;
+    const resolvedPermissions =
+      input.permissions ??
+      getDefaultPermissionsForRole(
+        input.roleId ?? input.role,
+        input.staffType,
+        customStaffRolesRef.current
+      );
+
+    const created: MockStaffMember = {
+      id,
+      propertyId: primaryPropertyId,
+      assignedPropertyIds: normalizedAssigned,
+      allPropertiesAccess: requestedAllAccess,
+      name: input.name.trim(),
+      email: input.email?.trim() || undefined,
+      normalizedEmail,
+      roleId: input.roleId,
+      role: input.role.trim(),
+      customRole:
+        input.role === 'Custom Role' || input.role === 'Other'
+          ? input.customRole?.trim() || undefined
+          : undefined,
+      staffType: input.staffType,
+      phone: formattedPhone,
+      whatsappNumber: formattedWa,
+      whatsappSameAsPhone: input.whatsappSameAsPhone,
+      monthlySalary: safeSalary,
+      monthlySalaryPaise: safeSalary * 100,
+      status: input.status ?? 'active',
+      avatarUri: input.avatarUri?.trim() || undefined,
+      permissions: { ...resolvedPermissions },
+      requiresEmailSetup: !normalizedEmail,
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextStaff = [created, ...staffRef.current];
+    staffRef.current = nextStaff;
+    setStaff(nextStaff);
+    return created;
+  }, []);
+
+  const updateStaff = useCallback(
+    (staffId: string, patch: UpdateStaffInput): MockStaffMember | null => {
+      let updated: MockStaffMember | null = null;
+      const nowIso = new Date().toISOString();
+      const nextStaff = staffRef.current.map((member) => {
+        if (member.id !== staffId) return member;
+        const nextPhoneRaw = patch.phone !== undefined ? patch.phone : (member.phone ?? '');
+        const phoneDigits = nextPhoneRaw ? sanitizePhoneDigits10(nextPhoneRaw) : '';
+        const formattedPhone = phoneDigits.length === 10 ? `+91 ${phoneDigits}` : undefined;
+        const nextSameAsPhone = patch.whatsappSameAsPhone ?? member.whatsappSameAsPhone ?? true;
+        const nextWaRaw = nextSameAsPhone
+          ? formattedPhone ?? ''
+          : patch.whatsappNumber !== undefined
+            ? patch.whatsappNumber
+            : (member.whatsappNumber ?? '');
+        const waDigits = nextWaRaw ? sanitizePhoneDigits10(nextWaRaw) : '';
+        const formattedWa =
+          waDigits.length === 10 ? `+91 ${waDigits}` : formattedPhone;
+        const nextSalary =
+          typeof patch.monthlySalary === 'number' && Number.isFinite(patch.monthlySalary)
+            ? Math.max(0, Math.round(patch.monthlySalary))
+            : (member.monthlySalary ?? 0);
+        const nextRole = patch.role !== undefined ? patch.role.trim() : member.role;
+        const nextCustomRole =
+          nextRole === 'Custom Role' || nextRole === 'Other'
+            ? (patch.customRole !== undefined ? patch.customRole.trim() : member.customRole) ||
+              undefined
+            : undefined;
+        const nextEmailRaw = patch.email !== undefined ? patch.email.trim() : (member.email ?? '');
+        const nextNormalizedEmail = nextEmailRaw ? normalizeEmail(nextEmailRaw) : undefined;
+
+        updated = {
+          ...member,
+          name: patch.name !== undefined ? patch.name.trim() : member.name,
+          email: nextEmailRaw || undefined,
+          normalizedEmail: nextNormalizedEmail,
+          requiresEmailSetup: !nextNormalizedEmail,
+          phone: formattedPhone,
+          whatsappNumber: formattedWa,
+          whatsappSameAsPhone: nextSameAsPhone,
+          monthlySalary: nextSalary,
+          monthlySalaryPaise: nextSalary * 100,
+          staffType: patch.staffType ?? member.staffType,
+          roleId: patch.roleId ?? member.roleId,
+          role: nextRole,
+          customRole: nextCustomRole,
+          status: patch.status ?? member.status ?? 'active',
+          avatarUri:
+            patch.avatarUri !== undefined
+              ? patch.avatarUri.trim() || undefined
+              : member.avatarUri,
+          permissions: patch.permissions ? { ...patch.permissions } : member.permissions,
+          updatedAt: nowIso,
+        };
+        return updated;
+      });
+      if (!updated) return null;
+      const finalUpdated = updated as MockStaffMember;
+      staffRef.current = nextStaff;
+      setStaff(nextStaff);
+
+      // Keep linked membership & pending invitation in sync cleanly
+      const nextMemberships = staffMembershipsRef.current.map((mem) =>
+        mem.staffMemberId === staffId
+          ? {
+              ...mem,
+              email: finalUpdated.email ?? mem.email,
+              normalizedEmail: finalUpdated.normalizedEmail ?? mem.normalizedEmail,
+              roleId: finalUpdated.roleId ?? mem.roleId,
+              roleName:
+                (finalUpdated.role === 'Custom Role' || finalUpdated.role === 'Other') &&
+                finalUpdated.customRole
+                  ? finalUpdated.customRole
+                  : finalUpdated.role,
+              staffType: finalUpdated.staffType ?? mem.staffType,
+              permissions: finalUpdated.permissions
+                ? { ...finalUpdated.permissions }
+                : mem.permissions,
+              status:
+                finalUpdated.status === 'inactive'
+                  ? ('inactive' as const)
+                  : finalUpdated.status === 'removed' || finalUpdated.status === 'revoked'
+                    ? ('revoked' as const)
+                    : mem.status,
+            }
+          : mem
+      );
+      staffMembershipsRef.current = nextMemberships;
+      setStaffMemberships(nextMemberships);
+
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.staffMemberId === staffId && inv.invitationStatus === 'pending'
+          ? {
+              ...inv,
+              fullName: finalUpdated.name,
+              email: finalUpdated.email ?? inv.email,
+              normalizedEmail: finalUpdated.normalizedEmail ?? inv.normalizedEmail,
+              phone: finalUpdated.phone,
+              whatsappNumber: finalUpdated.whatsappNumber,
+              monthlySalary: finalUpdated.monthlySalary ?? inv.monthlySalary,
+              staffType: finalUpdated.staffType ?? inv.staffType,
+              roleId: finalUpdated.roleId ?? inv.roleId,
+              roleName: finalUpdated.role,
+              customRole: finalUpdated.customRole,
+              permissions: finalUpdated.permissions
+                ? { ...finalUpdated.permissions }
+                : inv.permissions,
+            }
+          : inv
+      );
+      staffInvitationsRef.current = nextInvitations;
+      setStaffInvitations(nextInvitations);
+
+      return finalUpdated;
+    },
+    []
+  );
+
+  const updateStaffPropertyAccess = useCallback(
+    (
+      staffId: string,
+      access: { allPropertiesAccess: boolean; assignedPropertyIds: readonly string[] }
+    ): MockStaffMember | null => {
+      let updated: MockStaffMember | null = null;
+      const validIds = new Set(propertiesRef.current.map((p) => p.id));
+      const cleanIds = Array.from(
+        new Set(access.assignedPropertyIds.filter((id) => validIds.has(id)))
+      );
+      const nowIso = new Date().toISOString();
+      const nextStaff = staffRef.current.map((member) => {
+        if (member.id !== staffId) return member;
+        const primaryPropertyId =
+          cleanIds[0] ?? (access.allPropertiesAccess ? (propertiesRef.current[0]?.id ?? '') : '');
+        updated = {
+          ...member,
+          propertyId: primaryPropertyId,
+          assignedPropertyIds: cleanIds,
+          allPropertiesAccess: access.allPropertiesAccess,
+          updatedAt: nowIso,
+        };
+        return updated;
+      });
+      if (!updated) return null;
+      staffRef.current = nextStaff;
+      setStaff(nextStaff);
+
+      const nextMemberships = staffMembershipsRef.current.map((mem) =>
+        mem.staffMemberId === staffId
+          ? {
+              ...mem,
+              propertyIds: cleanIds,
+              allPropertiesAccess: access.allPropertiesAccess,
+            }
+          : mem
+      );
+      staffMembershipsRef.current = nextMemberships;
+      setStaffMemberships(nextMemberships);
+
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.staffMemberId === staffId && inv.invitationStatus === 'pending'
+          ? {
+              ...inv,
+              propertyIds: cleanIds,
+              allPropertiesAccess: access.allPropertiesAccess,
+            }
+          : inv
+      );
+      staffInvitationsRef.current = nextInvitations;
+      setStaffInvitations(nextInvitations);
+
+      return updated;
+    },
+    []
+  );
+
+  const updateStaffPermissions = useCallback(
+    (staffId: string, permissions: StaffPermissions): MockStaffMember | null => {
+      let updated: MockStaffMember | null = null;
+      const nowIso = new Date().toISOString();
+      const nextStaff = staffRef.current.map((member) => {
+        if (member.id !== staffId) return member;
+        updated = {
+          ...member,
+          permissions: { ...permissions },
+          updatedAt: nowIso,
+        };
+        return updated;
+      });
+      if (!updated) return null;
+      staffRef.current = nextStaff;
+      setStaff(nextStaff);
+
+      const nextMemberships = staffMembershipsRef.current.map((mem) =>
+        mem.staffMemberId === staffId
+          ? { ...mem, permissions: { ...permissions } }
+          : mem
+      );
+      staffMembershipsRef.current = nextMemberships;
+      setStaffMemberships(nextMemberships);
+
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.staffMemberId === staffId && inv.invitationStatus === 'pending'
+          ? { ...inv, permissions: { ...permissions } }
+          : inv
+      );
+      staffInvitationsRef.current = nextInvitations;
+      setStaffInvitations(nextInvitations);
+
+      return updated;
+    },
+    []
+  );
+
+  /**
+   * Revokes access and marks staff as removed while preserving the historical
+   * staff record and ALL financial transaction history (never deletes ledger data).
+   */
+  const removeStaff = useCallback(
+    (staffId: string): { ok: true } | { ok: false; message: string } => {
+      const target = staffRef.current.find((member) => member.id === staffId);
+      if (!target) {
+        return { ok: false, message: 'Staff member not found.' };
+      }
+      const nowIso = new Date().toISOString();
+      const nextStaff = staffRef.current.map((member) =>
+        member.id === staffId
+          ? {
+              ...member,
+              status: 'removed' as const,
+              assignedPropertyIds: [],
+              allPropertiesAccess: false,
+              updatedAt: nowIso,
+            }
+          : member
+      );
+      const nextMemberships = staffMembershipsRef.current.map((mem) =>
+        mem.staffMemberId === staffId
+          ? {
+              ...mem,
+              status: 'revoked' as const,
+              propertyIds: [],
+              allPropertiesAccess: false,
+              revokedAt: nowIso,
+            }
+          : mem
+      );
+      const nextInvitations = staffInvitationsRef.current.map((inv) =>
+        inv.staffMemberId === staffId && inv.invitationStatus === 'pending'
+          ? {
+              ...inv,
+              invitationStatus: 'revoked' as const,
+              revokedAt: nowIso,
+            }
+          : inv
+      );
+      staffRef.current = nextStaff;
+      staffMembershipsRef.current = nextMemberships;
+      staffInvitationsRef.current = nextInvitations;
+      setStaff(nextStaff);
+      setStaffMemberships(nextMemberships);
+      setStaffInvitations(nextInvitations);
+      setSimulatedMembershipId((current) => {
+        const mem = nextMemberships.find((m) => m.id === current);
+        return mem && mem.staffMemberId === staffId ? null : current;
+      });
+      return { ok: true };
+    },
+    []
+  );
+
+  const activeStaffMembership = useMemo(() => {
+    if (!simulatedMembershipId) return null;
+    const found = staffMemberships.find((m) => m.id === simulatedMembershipId);
+    if (!found || found.status !== 'active') return null;
+    return found;
+  }, [simulatedMembershipId, staffMemberships]);
+
+  const activeStaffMember = useMemo(() => {
+    if (!activeStaffMembership) return null;
+    return staff.find((m) => m.id === activeStaffMembership.staffMemberId) ?? null;
+  }, [activeStaffMembership, staff]);
+
+  const hasStaffPermission = useCallback(
+    (permissionKey: StaffPermissionKey): boolean =>
+      evaluateStaffPermission(activeStaffMembership, permissionKey),
+    [activeStaffMembership]
+  );
+
+  const startStaffSimulation = useCallback((membershipId: string): boolean => {
+    const found = staffMembershipsRef.current.find(
+      (m) => m.id === membershipId && m.status === 'active'
+    );
+    if (!found) return false;
+    setSimulatedMembershipId(found.id);
+    if (!found.allPropertiesAccess && found.propertyIds.length > 0) {
+      setSelectedPropertyId(found.propertyIds[0]);
+    }
+    return true;
+  }, []);
+
+  const exitStaffSimulation = useCallback(() => {
+    setSimulatedMembershipId(null);
+  }, []);
+
   const financeSection: FinanceSection =
     activeFinanceTab === 'refunds' ? 'due' : activeFinanceTab;
 
@@ -1792,6 +2591,14 @@ export function PropertyProvider({
       rooms,
       tenants,
       staff,
+      staffInvitations,
+      staffMemberships,
+      customStaffRoles,
+      activeStaffMembership,
+      activeStaffMember,
+      hasStaffPermission,
+      startStaffSimulation,
+      exitStaffSimulation,
       activeTenantStatuses,
       movedOutTenants,
       selectedPropertyId:
@@ -1811,6 +2618,17 @@ export function PropertyProvider({
       deleteTenant,
       checkOutTenant,
       moveTenantToRoom,
+      createStaffInvitation,
+      resendStaffInvitation,
+      revokeStaffInvitation,
+      acceptStaffInvitation,
+      declineStaffInvitation,
+      addCustomStaffRole,
+      addStaff,
+      updateStaff,
+      updateStaffPropertyAccess,
+      updateStaffPermissions,
+      removeStaff,
       getCustomFloorForProperty,
       setCustomFloorForProperty,
       getCustomAmenitiesForProperty,
@@ -1841,6 +2659,14 @@ export function PropertyProvider({
     rooms,
     tenants,
     staff,
+    staffInvitations,
+    staffMemberships,
+    customStaffRoles,
+    activeStaffMembership,
+    activeStaffMember,
+    hasStaffPermission,
+    startStaffSimulation,
+    exitStaffSimulation,
     activeTenantStatuses,
     movedOutTenants,
     selectedPropertyId,
@@ -1855,6 +2681,17 @@ export function PropertyProvider({
     deleteTenant,
     checkOutTenant,
     moveTenantToRoom,
+    createStaffInvitation,
+    resendStaffInvitation,
+    revokeStaffInvitation,
+    acceptStaffInvitation,
+    declineStaffInvitation,
+    addCustomStaffRole,
+    addStaff,
+    updateStaff,
+    updateStaffPropertyAccess,
+    updateStaffPermissions,
+    removeStaff,
     getCustomFloorForProperty,
     setCustomFloorForProperty,
     getCustomAmenitiesForProperty,

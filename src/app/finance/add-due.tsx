@@ -1,152 +1,410 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { CalendarPlus, ChevronDown, ChevronRight } from 'lucide-react-native';
-import { useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+  ArrowLeft,
+  Calendar,
+  CalendarPlus,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { DateInputField } from '@/components/finance/date-input-field';
-import { FinanceFormScreenHeader } from '@/components/finance/finance-form-screen-header';
 import {
-  SelectionSheet,
-  type SelectionOption,
-} from '@/components/finance/selection-sheet';
+  DueDatePickerModal,
+  SelectDueCategorySheet,
+  formatDueDateDisplay,
+  getAddDueCategoryOption,
+  type AddDueCategoryId,
+  type AddDueCategoryOption,
+} from '@/components/finance/add-dues-sheets';
 import { SuccessModal } from '@/components/finance/success-modal';
+import {
+  ActionNoticeModal,
+  type ActionNotice,
+} from '@/components/home/action-notice-modal';
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
+  KeyboardAwareTextInput,
 } from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import {
-  DUE_CATEGORY_OPTIONS,
-  type DueCategory,
-} from '@/types/home';
+  clearPendingAddDueTenantSelection,
+  consumePendingAddDueTenantSelection,
+  isTenantSelectionInPropertyScope,
+  type AddDueTenantSelection,
+} from '@/lib/add-due-selection';
 import {
-  filterByProperty,
-  formatINR,
-  getTodayDateString,
-  isValidDateString,
-} from '@/utils/finance';
+  ALL_PROPERTIES_ID,
+  type DueCategory,
+  type MockFinancialRecord,
+  type MockTenant,
+} from '@/types/home';
+import { formatINR, isValidDateString } from '@/utils/finance';
+
+const MAX_DESCRIPTION_LENGTH = 500;
+const MAX_CUSTOM_NAME_LENGTH = 80;
 
 type FormErrors = {
   category?: string;
-  tenantId?: string;
+  customName?: string;
+  tenants?: string;
   amount?: string;
   dueFrom?: string;
   dueTo?: string;
 };
 
-const CATEGORY_OPTIONS: readonly SelectionOption[] = DUE_CATEGORY_OPTIONS.map((category) => ({
-  value: category,
-  label: category,
-}));
+type ActiveDateField = 'from' | 'to' | null;
 
-export default function AddNewDueScreen() {
+function sanitizeDecimalAmount(raw: string): string {
+  const cleaned = raw.replace(/[^0-9.]/g, '');
+  const parts = cleaned.split('.');
+  if (parts.length <= 1) return cleaned;
+  return `${parts[0]}.${parts.slice(1).join('').slice(0, 2)}`;
+}
+
+function rupeesToPaise(amount: number): number {
+  return Math.round(amount * 100);
+}
+
+function getRecordPaise(record: MockFinancialRecord): number {
+  if (
+    typeof record.amountPaise === 'number' &&
+    Number.isFinite(record.amountPaise) &&
+    Number.isSafeInteger(record.amountPaise)
+  ) {
+    return record.amountPaise;
+  }
+  return Math.round(record.amount * 100);
+}
+
+function normalizeDescription(value: string | undefined): string {
+  return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function formatSelectedTenantsLabel(selectedTenants: readonly MockTenant[]): string {
+  if (selectedTenants.length === 0) return '';
+  if (selectedTenants.length === 1) return selectedTenants[0].name;
+  if (selectedTenants.length === 2) {
+    return `${selectedTenants[0].name}, ${selectedTenants[1].name}`;
+  }
+  return `${selectedTenants[0].name} + ${selectedTenants.length - 1} more`;
+}
+
+function isDuplicateDue(
+  records: readonly MockFinancialRecord[],
+  candidate: {
+    tenantId: string;
+    propertyId: string;
+    category: DueCategory;
+    dueFrom: string;
+    dueTo: string;
+    amountPaise: number;
+    description: string;
+  }
+): boolean {
+  const candidateDesc = normalizeDescription(candidate.description);
+  return records.some(
+    (record) =>
+      record.type === 'due' &&
+      record.tenantId === candidate.tenantId &&
+      record.propertyId === candidate.propertyId &&
+      record.category === candidate.category &&
+      record.dueFrom === candidate.dueFrom &&
+      record.dueTo === candidate.dueTo &&
+      getRecordPaise(record) === candidate.amountPaise &&
+      normalizeDescription(record.description) === candidateDesc
+  );
+}
+
+export default function AddDuesScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ tenantId?: string; returnTo?: string }>();
-  const initialTenantId = typeof params.tenantId === 'string' ? params.tenantId : null;
-  const returnToTenant = params.returnTo === 'tenant' && Boolean(initialTenantId);
   const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{
+    tenantId?: string;
+    propertyId?: string;
+    roomId?: string;
+    returnTo?: string;
+  }>();
+
+  const initialTenantId =
+    typeof params.tenantId === 'string' ? params.tenantId.trim() : '';
+  const initialPropertyId =
+    typeof params.propertyId === 'string' ? params.propertyId.trim() : '';
+  const initialRoomId =
+    typeof params.roomId === 'string' ? params.roomId.trim() : '';
+  const returnToTenant = params.returnTo === 'tenant' && Boolean(initialTenantId);
+
   const {
-    isDemoMode,
-    properties,
     tenants,
+    financialRecords,
     selectedPropertyId,
-    selectedPropertyLabel,
     addMockDue,
     setActiveFinanceTab,
   } = usePropertySelection();
 
-  const [category, setCategory] = useState<DueCategory | null>(null);
-  const [tenantId, setTenantId] = useState<string | null>(initialTenantId);
+  const initialTenant = useMemo(
+    () => (initialTenantId ? tenants.find((t) => t.id === initialTenantId) ?? null : null),
+    [initialTenantId, tenants]
+  );
+
+  // Determine the active property scope cleanly from route params or global selector
+  const effectivePropertyScope = useMemo(() => {
+    if (initialTenant) return initialTenant.propertyId;
+    if (initialPropertyId && initialPropertyId !== ALL_PROPERTIES_ID) {
+      return initialPropertyId;
+    }
+    if (selectedPropertyId && selectedPropertyId !== ALL_PROPERTIES_ID) {
+      return selectedPropertyId;
+    }
+    return ALL_PROPERTIES_ID;
+  }, [initialTenant, initialPropertyId, selectedPropertyId]);
+
+  const [categoryId, setCategoryId] = useState<AddDueCategoryId | null>(null);
+  const [customDueName, setCustomDueName] = useState('');
+  const [selectedTenantSelection, setSelectedTenantSelection] =
+    useState<AddDueTenantSelection | null>(() => {
+      if (!initialTenantId) return null;
+      const matched = tenants.find((t) => t.id === initialTenantId);
+      return {
+        tenantId: initialTenantId,
+        roomId: matched?.roomId ?? initialRoomId,
+        propertyId: matched?.propertyId ?? initialPropertyId,
+      };
+    });
   const [amountText, setAmountText] = useState('');
-  const [dueFrom, setDueFrom] = useState(getTodayDateString());
-  const [dueTo, setDueTo] = useState(getTodayDateString());
+  const [dueFrom, setDueFrom] = useState('');
+  const [dueTo, setDueTo] = useState('');
   const [description, setDescription] = useState('');
 
   const [categorySheetOpen, setCategorySheetOpen] = useState(false);
-  const [tenantSheetOpen, setTenantSheetOpen] = useState(false);
+  const [activeDateField, setActiveDateField] = useState<ActiveDateField>(null);
   const [errors, setErrors] = useState<FormErrors>({});
+  const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [successInfo, setSuccessInfo] = useState<{ tenantName: string; amount: number } | null>(
-    null
-  );
+  const [successInfo, setSuccessInfo] = useState<{
+    title: string;
+    message: string;
+  } | null>(null);
 
   const submittingRef = useRef(false);
 
-  const propertyMap = useMemo(
-    () => new Map(properties.map((p) => [p.id, p.name])),
-    [properties]
+  // Clear any leftover handoff selection if the user leaves Add Dues completely
+  useEffect(() => {
+    return () => {
+      clearPendingAddDueTenantSelection();
+    };
+  }, []);
+
+  // Receive the confirmed tenant from the full-screen Select Room -> Select Tenant page
+  useFocusEffect(
+    useCallback(() => {
+      const pending = consumePendingAddDueTenantSelection();
+      if (!pending) return;
+
+      const matchedTenant = tenants.find((t) => t.id === pending.tenantId);
+      if (!matchedTenant) return;
+      if (matchedTenant.propertyId !== pending.propertyId) return;
+      if (!isTenantSelectionInPropertyScope(pending, effectivePropertyScope)) return;
+
+      setSelectedTenantSelection({
+        tenantId: matchedTenant.id,
+        roomId: pending.roomId || matchedTenant.roomId || '',
+        propertyId: matchedTenant.propertyId,
+      });
+      setErrors((prev) => ({ ...prev, tenants: undefined }));
+    }, [tenants, effectivePropertyScope])
   );
 
-  const scopedTenants = useMemo(
-    () => (initialTenantId ? tenants : filterByProperty(tenants, selectedPropertyId)),
-    [initialTenantId, tenants, selectedPropertyId]
+  const selectedCategory: AddDueCategoryOption | null = useMemo(
+    () => getAddDueCategoryOption(categoryId),
+    [categoryId]
   );
 
-  const tenantOptions: readonly SelectionOption[] = useMemo(
-    () =>
-      scopedTenants.map((tenant) => ({
-        value: tenant.id,
-        label: `${tenant.name} — Room ${tenant.roomNumber}`,
-        subtitle: `${tenant.bedLabel} · ${propertyMap.get(tenant.propertyId) ?? 'Property'}`,
-      })),
-    [scopedTenants, propertyMap]
+  const selectedTenants = useMemo(() => {
+    if (!selectedTenantSelection) return [];
+    const matched = tenants.find((t) => t.id === selectedTenantSelection.tenantId);
+    if (!matched) return [];
+    if (
+      selectedTenantSelection.propertyId &&
+      matched.propertyId !== selectedTenantSelection.propertyId
+    ) {
+      return [];
+    }
+    return [matched];
+  }, [tenants, selectedTenantSelection]);
+
+  const tenantsDisplayText = useMemo(
+    () => formatSelectedTenantsLabel(selectedTenants),
+    [selectedTenants]
   );
 
-  const selectedTenant = useMemo(
-    () => scopedTenants.find((t) => t.id === tenantId) ?? null,
-    [scopedTenants, tenantId]
-  );
+  const parsedAmount = useMemo(() => {
+    const cleaned = amountText.replace(/,/g, '').trim();
+    if (!cleaned) return NaN;
+    return Number(cleaned);
+  }, [amountText]);
+
+  const isFormReady = useMemo(() => {
+    if (!selectedCategory) return false;
+    if (selectedCategory.id === 'other' && !customDueName.trim()) return false;
+    if (selectedTenants.length === 0) return false;
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return false;
+    if (!isValidDateString(dueFrom) || !isValidDateString(dueTo)) return false;
+    if (dueTo < dueFrom) return false;
+    return true;
+  }, [selectedCategory, customDueName, selectedTenants.length, parsedAmount, dueFrom, dueTo]);
+
+  const handleSelectCategory = (option: AddDueCategoryOption) => {
+    setCategoryId(option.id);
+    if (option.id !== 'other') {
+      setCustomDueName('');
+    }
+    setErrors((prev) => ({
+      ...prev,
+      category: undefined,
+      customName: undefined,
+    }));
+  };
+
+  const handleOpenTenantSelector = () => {
+    router.push({
+      pathname: '/finance/select-tenant',
+      params: {
+        propertyId: effectivePropertyScope,
+        selectedTenantId: selectedTenantSelection?.tenantId ?? '',
+        selectedRoomId: selectedTenantSelection?.roomId ?? '',
+      },
+    });
+  };
+
+  const handleConfirmDate = (isoDate: string) => {
+    if (activeDateField === 'from') {
+      setDueFrom(isoDate);
+      setErrors((prev) => ({
+        ...prev,
+        dueFrom: undefined,
+        dueTo: dueTo && isoDate > dueTo ? undefined : prev.dueTo,
+      }));
+      // Keep Dues To valid if previously chosen earlier than the new Dues From
+      if (dueTo && dueTo < isoDate) {
+        setDueTo('');
+      }
+    } else if (activeDateField === 'to') {
+      setDueTo(isoDate);
+      setErrors((prev) => ({ ...prev, dueTo: undefined }));
+    }
+    setActiveDateField(null);
+  };
 
   const handleSubmit = () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || isSubmitting) return;
 
     const nextErrors: FormErrors = {};
-    if (!category) {
-      nextErrors.category = 'Please select a due category.';
+    if (!selectedCategory) {
+      nextErrors.category = 'Select a due category.';
+    } else if (selectedCategory.id === 'other' && !customDueName.trim()) {
+      nextErrors.customName = 'Enter a custom due name.';
     }
-    if (!selectedTenant) {
-      nextErrors.tenantId = 'Please select a tenant and room.';
+    if (selectedTenants.length === 0) {
+      nextErrors.tenants = 'Select at least one tenant or room.';
     }
-    const parsedAmount = Number(amountText.replace(/,/g, '').trim());
     if (!amountText.trim() || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      nextErrors.amount = 'Enter a valid amount greater than 0.';
+      nextErrors.amount = 'Enter a valid due amount greater than ₹0.';
     }
     if (!isValidDateString(dueFrom)) {
-      nextErrors.dueFrom = 'Enter a valid Due From date (YYYY-MM-DD).';
+      nextErrors.dueFrom = 'Select a start date.';
     }
     if (!isValidDateString(dueTo)) {
-      nextErrors.dueTo = 'Enter a valid Due To date (YYYY-MM-DD).';
+      nextErrors.dueTo = 'Select an end date.';
     } else if (isValidDateString(dueFrom) && dueTo < dueFrom) {
-      nextErrors.dueTo = 'Due To date cannot be earlier than Due From.';
+      nextErrors.dueTo = 'End date cannot be before start date.';
     }
 
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length > 0 || !category || !selectedTenant) {
+    if (Object.keys(nextErrors).length > 0 || !selectedCategory) {
       return;
     }
+
+    const amountPaise = rupeesToPaise(parsedAmount);
+    const trimmedNotes = description.trim();
+    const trimmedCustomName = customDueName.trim();
+    const finalDescription =
+      selectedCategory.id === 'other'
+        ? trimmedNotes
+          ? `${trimmedCustomName} · ${trimmedNotes}`
+          : trimmedCustomName
+        : trimmedNotes || `${selectedCategory.label} due`;
 
     submittingRef.current = true;
     setIsSubmitting(true);
 
-    addMockDue({
-      category,
-      tenantId: selectedTenant.id,
-      propertyId: selectedTenant.propertyId,
-      amount: parsedAmount,
-      dueFrom: dueFrom.trim(),
-      dueTo: dueTo.trim(),
-      description,
-    });
+    const seenKeys = new Set<string>();
+    const createdTenants: MockTenant[] = [];
+    const skippedTenants: MockTenant[] = [];
 
-    setSuccessInfo({ tenantName: selectedTenant.name, amount: parsedAmount });
+    for (const tenant of selectedTenants) {
+      const dedupeKey = `${tenant.id}::${tenant.propertyId}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      const duplicate = isDuplicateDue(financialRecords, {
+        tenantId: tenant.id,
+        propertyId: tenant.propertyId,
+        category: selectedCategory.recordCategory,
+        dueFrom,
+        dueTo,
+        amountPaise,
+        description: finalDescription,
+      });
+
+      if (duplicate) {
+        skippedTenants.push(tenant);
+        continue;
+      }
+
+      addMockDue({
+        category: selectedCategory.recordCategory,
+        tenantId: tenant.id,
+        propertyId: tenant.propertyId,
+        amount: amountPaise / 100,
+        dueFrom,
+        dueTo,
+        description: finalDescription,
+      });
+      createdTenants.push(tenant);
+    }
+
+    if (createdTenants.length === 0) {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+      setNotice({
+        title: 'Duplicate Due Detected',
+        message:
+          skippedTenants.length === 1
+            ? `An identical ${selectedCategory.id === 'other' ? trimmedCustomName : selectedCategory.label} due of ${formatINR(parsedAmount)} for this period already exists for ${skippedTenants[0].name}.`
+            : `Identical dues for this category, amount, and period already exist for all ${skippedTenants.length} selected tenants.`,
+      });
+      return;
+    }
+
+    const displayName =
+      selectedCategory.id === 'other' ? trimmedCustomName : selectedCategory.label;
+    const baseMessage =
+      createdTenants.length === 1
+        ? `${displayName} due of ${formatINR(parsedAmount)} has been added for ${createdTenants[0].name}.`
+        : `${displayName} due of ${formatINR(parsedAmount)} has been added for ${createdTenants.length} tenants.`;
+    const skippedNote =
+      skippedTenants.length > 0
+        ? ` ${skippedTenants.length} duplicate ${skippedTenants.length === 1 ? 'record was' : 'records were'} skipped.`
+        : '';
+
+    setSuccessInfo({
+      title: createdTenants.length === 1 ? 'Due Added' : 'Dues Added',
+      message: `${baseMessage}${skippedNote}`,
+    });
   };
 
   const handleFinishSuccess = () => {
@@ -163,17 +421,26 @@ export default function AddNewDueScreen() {
 
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <KeyboardAwareForm bottomSafeAreaInset={0}>
-        <View style={styles.container}>
-          <FinanceFormScreenHeader
-            title="Add New Due"
-            subtitle={`Scope: ${selectedPropertyLabel}`}
-            onBack={() => router.back()}
-          />
+      {/* Clean Header matching Screenshot 1 & 3 */}
+      <View style={styles.header}>
+        <View style={styles.headerInner}>
+          <Pressable
+            onPress={() => router.back()}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}>
+            <ArrowLeft size={22} color={Colors.light.text} strokeWidth={2.2} />
+          </Pressable>
+          <Text style={styles.headerTitle}>Add Dues</Text>
+        </View>
+      </View>
 
-          <KeyboardAwareScrollView
-            style={styles.scroll}
-            contentContainerStyle={styles.scrollContent}>
+      <KeyboardAwareForm bottomSafeAreaInset={0}>
+        <KeyboardAwareScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}>
+          <View style={styles.formInner}>
             {/* 1. Due Category * */}
             <View style={styles.field}>
               <Text style={styles.label}>
@@ -184,69 +451,100 @@ export default function AddNewDueScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Select Due Category"
                 style={({ pressed }) => [
-                  styles.selectTrigger,
-                  Boolean(errors.category) && styles.inputError,
+                  styles.inputCard,
+                  Boolean(errors.category) && styles.inputCardError,
                   pressed && styles.pressed,
                 ]}>
                 <Text
                   style={[
-                    styles.selectText,
-                    !category && styles.placeholderText,
+                    styles.inputCardText,
+                    !selectedCategory && styles.placeholderText,
                   ]}
                   numberOfLines={1}>
-                  {category ?? 'Select due category'}
+                  {selectedCategory ? selectedCategory.label : 'Select due category'}
                 </Text>
-                <ChevronDown size={18} color={Colors.light.textSecondary} strokeWidth={2} />
+                <ChevronDown size={20} color={Colors.light.textMuted} strokeWidth={2} />
               </Pressable>
               {errors.category ? <Text style={styles.errorText}>{errors.category}</Text> : null}
             </View>
 
-            {/* 2. Tenant / Room * */}
+            {/* 2. Custom Due Name * (Only shown when Other is selected — Screenshot 3) */}
+            {selectedCategory?.id === 'other' ? (
+              <View style={styles.field}>
+                <Text style={styles.label}>
+                  Custom Due Name <Text style={styles.required}>*</Text>
+                </Text>
+                <KeyboardAwareTextInput
+                  value={customDueName}
+                  onChangeText={(text) => {
+                    setCustomDueName(text);
+                    if (errors.customName) {
+                      setErrors((prev) => ({ ...prev, customName: undefined }));
+                    }
+                  }}
+                  placeholder="e.g. Gas Bill, Cable TV..."
+                  placeholderTextColor={Colors.light.textDisabled}
+                  maxLength={MAX_CUSTOM_NAME_LENGTH}
+                  accessibilityLabel="Custom Due Name"
+                  style={[
+                    styles.textInputCard,
+                    Boolean(errors.customName) && styles.inputCardError,
+                  ]}
+                />
+                {errors.customName ? (
+                  <Text style={styles.errorText}>{errors.customName}</Text>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* 3. Select Tenants * */}
             <View style={styles.field}>
               <Text style={styles.label}>
-                Tenant / Room <Text style={styles.required}>*</Text>
+                Select Tenants <Text style={styles.required}>*</Text>
               </Text>
               <Pressable
-                onPress={() => setTenantSheetOpen(true)}
+                onPress={handleOpenTenantSelector}
                 accessibilityRole="button"
-                accessibilityLabel="Select Tenant or Room"
+                accessibilityLabel="Select Tenants"
                 style={({ pressed }) => [
-                  styles.selectTrigger,
-                  Boolean(errors.tenantId) && styles.inputError,
+                  styles.inputCard,
+                  Boolean(errors.tenants) && styles.inputCardError,
                   pressed && styles.pressed,
                 ]}>
                 <Text
                   style={[
-                    styles.selectText,
-                    !selectedTenant && styles.placeholderText,
+                    styles.inputCardText,
+                    !tenantsDisplayText && styles.placeholderText,
                   ]}
                   numberOfLines={1}>
-                  {selectedTenant
-                    ? `${selectedTenant.name} — Room ${selectedTenant.roomNumber}`
-                    : 'Select tenant / room'}
+                  {tenantsDisplayText || 'Tap to select tenant'}
                 </Text>
-                <ChevronRight size={18} color={Colors.light.textSecondary} strokeWidth={2} />
+                <ChevronRight size={20} color={Colors.light.textMuted} strokeWidth={2} />
               </Pressable>
-              {errors.tenantId ? <Text style={styles.errorText}>{errors.tenantId}</Text> : null}
+              {errors.tenants ? <Text style={styles.errorText}>{errors.tenants}</Text> : null}
             </View>
 
-            {/* 3. Due Amount * */}
+            {/* 4. Due Amount * */}
             <View style={styles.field}>
               <Text style={styles.label}>
                 Due Amount <Text style={styles.required}>*</Text>
               </Text>
-              <View style={[styles.amountInputWrap, Boolean(errors.amount) && styles.inputError]}>
+              <View
+                style={[
+                  styles.amountCard,
+                  Boolean(errors.amount) && styles.inputCardError,
+                ]}>
                 <Text style={styles.currencyPrefix}>₹</Text>
-                <TextInput
+                <KeyboardAwareTextInput
                   value={amountText}
-                  onChangeText={(text) => {
-                    setAmountText(text);
+                  onChangeText={(raw) => {
+                    setAmountText(sanitizeDecimalAmount(raw));
                     if (errors.amount) {
                       setErrors((prev) => ({ ...prev, amount: undefined }));
                     }
                   }}
-                  placeholder="Enter amount"
-                  placeholderTextColor={Colors.light.textMuted}
+                  placeholder="0.00"
+                  placeholderTextColor={Colors.light.textDisabled}
                   keyboardType="decimal-pad"
                   accessibilityLabel="Due Amount"
                   style={styles.amountInput}
@@ -255,69 +553,98 @@ export default function AddNewDueScreen() {
               {errors.amount ? <Text style={styles.errorText}>{errors.amount}</Text> : null}
             </View>
 
-            {/* 4 & 5. Due From * and Due To * side-by-side */}
+            {/* 5. Dues From * & Dues To * side-by-side */}
             <View style={styles.dateRow}>
               <View style={styles.dateCol}>
-                <DateInputField
-                  label="Due From"
-                  required
-                  compact
-                  value={dueFrom}
-                  onChange={(value) => {
-                    setDueFrom(value);
-                    if (errors.dueFrom) {
-                      setErrors((prev) => ({ ...prev, dueFrom: undefined }));
-                    }
-                  }}
-                  error={errors.dueFrom}
-                />
+                <Text style={styles.label}>
+                  Dues From <Text style={styles.required}>*</Text>
+                </Text>
+                <Pressable
+                  onPress={() => setActiveDateField('from')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select Dues From date"
+                  style={({ pressed }) => [
+                    styles.dateCard,
+                    Boolean(errors.dueFrom) && styles.inputCardError,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.dateCardText,
+                      !dueFrom && styles.placeholderText,
+                    ]}
+                    numberOfLines={1}>
+                    {dueFrom ? formatDueDateDisplay(dueFrom) : 'Select date'}
+                  </Text>
+                  <Calendar size={18} color={Colors.light.textMuted} strokeWidth={1.9} />
+                </Pressable>
+                {errors.dueFrom ? <Text style={styles.errorText}>{errors.dueFrom}</Text> : null}
               </View>
 
               <View style={styles.dateCol}>
-                <DateInputField
-                  label="Due To"
-                  required
-                  compact
-                  value={dueTo}
-                  onChange={(value) => {
-                    setDueTo(value);
-                    if (errors.dueTo) {
-                      setErrors((prev) => ({ ...prev, dueTo: undefined }));
-                    }
-                  }}
-                  error={errors.dueTo}
-                />
+                <Text style={styles.label}>
+                  Dues To <Text style={styles.required}>*</Text>
+                </Text>
+                <Pressable
+                  onPress={() => setActiveDateField('to')}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select Dues To date"
+                  style={({ pressed }) => [
+                    styles.dateCard,
+                    Boolean(errors.dueTo) && styles.inputCardError,
+                    pressed && styles.pressed,
+                  ]}>
+                  <Text
+                    style={[
+                      styles.dateCardText,
+                      !dueTo && styles.placeholderText,
+                    ]}
+                    numberOfLines={1}>
+                    {dueTo ? formatDueDateDisplay(dueTo) : 'Select date'}
+                  </Text>
+                  <Calendar size={18} color={Colors.light.textMuted} strokeWidth={1.9} />
+                </Pressable>
+                {errors.dueTo ? <Text style={styles.errorText}>{errors.dueTo}</Text> : null}
               </View>
             </View>
 
             {/* 6. Description (Optional) */}
             <View style={styles.field}>
-              <Text style={styles.label}>Description (Optional)</Text>
-              <TextInput
+              <Text style={styles.label}>Description</Text>
+              <KeyboardAwareTextInput
                 value={description}
                 onChangeText={setDescription}
-                placeholder="Add optional notes about this due"
-                placeholderTextColor={Colors.light.textMuted}
+                placeholder="What this due is for, and how it was worked out"
+                placeholderTextColor={Colors.light.textDisabled}
                 multiline
-                numberOfLines={4}
                 textAlignVertical="top"
+                maxLength={MAX_DESCRIPTION_LENGTH}
                 accessibilityLabel="Description"
                 style={styles.textArea}
               />
+              <View style={styles.descriptionMetaRow}>
+                <Text style={styles.descriptionHint}>
+                  Shown to the tenant and on the invoice
+                </Text>
+                <Text style={styles.descriptionCounter}>
+                  {description.length}/{MAX_DESCRIPTION_LENGTH}
+                </Text>
+              </View>
             </View>
+          </View>
+        </KeyboardAwareScrollView>
 
-            {isDemoMode ? (
-              <Text style={styles.mockNote}>
-                Demo mode · Submitting saves this due only in temporary mock state.
-              </Text>
-            ) : null}
-          </KeyboardAwareScrollView>
-
-          <View
-            style={[
-              styles.bottomBar,
-              { paddingBottom: Math.max(insets.bottom, Spacing.three) },
-            ]}>
+        {/* Pinned Bottom Action Button — remains anchored at bottom behind Android keyboard */}
+        <View
+          style={[
+            styles.footer,
+            {
+              paddingBottom: Math.max(insets.bottom, Spacing.three),
+              paddingLeft: Math.max(insets.left, Spacing.three),
+              paddingRight: Math.max(insets.right, Spacing.three),
+            },
+          ]}>
+          <View style={styles.footerInner}>
             <Pressable
               onPress={handleSubmit}
               disabled={isSubmitting}
@@ -325,57 +652,40 @@ export default function AddNewDueScreen() {
               accessibilityLabel="Add Dues"
               style={({ pressed }) => [
                 styles.submitButton,
-                isSubmitting && styles.submitDisabled,
+                (!isFormReady || isSubmitting) && styles.submitButtonMuted,
                 pressed && !isSubmitting && styles.pressed,
               ]}>
-              <CalendarPlus size={18} color={Colors.light.surface} strokeWidth={2.2} />
+              <CalendarPlus size={20} color={Colors.light.surface} strokeWidth={2.1} />
               <Text style={styles.submitText}>
-                {isSubmitting ? 'Saving...' : 'Add Dues'}
+                {isSubmitting ? 'Adding...' : 'Add Dues'}
               </Text>
             </Pressable>
           </View>
         </View>
       </KeyboardAwareForm>
 
-      <SelectionSheet
+      <SelectDueCategorySheet
         visible={categorySheetOpen}
-        title="Select Due Category"
-        options={CATEGORY_OPTIONS}
-        selectedValue={category}
-        onSelect={(val) => {
-          setCategory(val as DueCategory);
-          setErrors((prev) => ({ ...prev, category: undefined }));
-        }}
+        selectedId={categoryId}
+        onSelect={handleSelectCategory}
         onClose={() => setCategorySheetOpen(false)}
       />
 
-      <SelectionSheet
-        visible={tenantSheetOpen}
-        title="Select Tenant / Room"
-        options={tenantOptions}
-        selectedValue={tenantId}
-        onSelect={(val) => {
-          setTenantId(val);
-          setErrors((prev) => ({ ...prev, tenantId: undefined }));
-        }}
-        onClose={() => setTenantSheetOpen(false)}
-        emptyTitle="No tenants available"
-        emptyMessage={
-          isDemoMode
-            ? 'No mock tenants exist under the currently selected property.'
-            : 'No tenants exist under the currently selected property.'
-        }
+      <DueDatePickerModal
+        visible={activeDateField !== null}
+        value={activeDateField === 'from' ? dueFrom : dueTo}
+        minDate={activeDateField === 'to' && isValidDateString(dueFrom) ? dueFrom : undefined}
+        onConfirm={handleConfirmDate}
+        onClose={() => setActiveDateField(null)}
       />
+
+      <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
 
       <SuccessModal
         visible={successInfo !== null}
-        title="Due Added (Mock)"
-        message={
-          successInfo
-            ? `Added ${formatINR(successInfo.amount)} due for ${successInfo.tenantName} to the mock Dues list.`
-            : ''
-        }
-        buttonLabel={returnToTenant ? 'Back to Rentbook' : 'Back to Dues'}
+        title={successInfo?.title ?? 'Due Added'}
+        message={successInfo?.message ?? ''}
+        buttonLabel={returnToTenant ? 'Back to Rentbook' : 'View Pending Dues'}
         onConfirm={handleFinishSuccess}
       />
     </SafeAreaView>
@@ -385,82 +695,118 @@ export default function AddNewDueScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: Colors.light.background,
-    alignItems: 'center',
+    backgroundColor: Colors.light.surface,
   },
-  flex: {
-    flex: 1,
-    width: '100%',
-    alignItems: 'center',
+  header: {
+    backgroundColor: Colors.light.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.light.border,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 14,
   },
-  container: {
-    flex: 1,
+  headerInner: {
     width: '100%',
     maxWidth: MaxContentWidth,
-    paddingHorizontal: Spacing.three,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  backBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -6,
+  },
+  headerTitle: {
+    fontSize: 19,
+    lineHeight: 24,
+    fontWeight: '700',
+    color: Colors.light.text,
   },
   scroll: {
     flex: 1,
+    backgroundColor: Colors.light.surface,
   },
   scrollContent: {
-    paddingTop: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingTop: Spacing.three + 2,
     paddingBottom: Spacing.four,
-    gap: Spacing.three,
+  },
+  formInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+    gap: 18,
   },
   field: {
-    gap: 6,
+    gap: 8,
   },
   label: {
-    fontSize: 13.5,
-    lineHeight: 18,
+    fontSize: 14,
+    lineHeight: 19,
     fontWeight: '600',
     color: Colors.light.text,
   },
   required: {
-    color: Colors.light.expenseText,
+    color: '#DC2626',
   },
-  selectTrigger: {
+  inputCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: Spacing.two,
-    minHeight: 50,
-    borderRadius: 14,
+    gap: 12,
+    minHeight: 52,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.outline,
+    borderColor: '#DDE3EE',
     backgroundColor: Colors.light.surface,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
   },
-  selectText: {
+  inputCardText: {
     flex: 1,
+    minWidth: 0,
+    fontSize: 15,
+    color: Colors.light.text,
+  },
+  textInputCard: {
+    minHeight: 52,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#DDE3EE',
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     fontSize: 15,
     color: Colors.light.text,
   },
   placeholderText: {
-    color: Colors.light.textMuted,
+    color: Colors.light.textDisabled,
   },
-  amountInputWrap: {
+  amountCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 50,
-    borderRadius: 14,
+    minHeight: 52,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.outline,
+    borderColor: '#DDE3EE',
     backgroundColor: Colors.light.surface,
-    paddingHorizontal: Spacing.three,
-    gap: 8,
+    paddingHorizontal: 14,
+    gap: 10,
   },
   currencyPrefix: {
     fontSize: 16,
-    fontWeight: '600',
-    color: Colors.light.textSecondary,
+    fontWeight: '500',
+    color: Colors.light.textMuted,
   },
   amountInput: {
     flex: 1,
-    fontSize: 15,
+    minWidth: 0,
+    fontSize: 15.5,
+    fontWeight: '500',
     color: Colors.light.text,
-    paddingVertical: 10,
+    paddingVertical: 12,
     fontVariant: ['tabular-nums'],
   },
   dateRow: {
@@ -470,59 +816,94 @@ const styles = StyleSheet.create({
   dateCol: {
     flex: 1,
     minWidth: 0,
+    gap: 8,
+  },
+  dateCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    minHeight: 52,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#DDE3EE',
+    backgroundColor: Colors.light.surface,
+    paddingHorizontal: 14,
+  },
+  dateCardText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 14.5,
+    color: Colors.light.text,
+    fontVariant: ['tabular-nums'],
   },
   textArea: {
-    minHeight: 108,
-    borderRadius: 14,
+    minHeight: 112,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: Colors.light.outline,
+    borderColor: '#DDE3EE',
     backgroundColor: Colors.light.surface,
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: 14,
     paddingVertical: 14,
     fontSize: 15,
+    lineHeight: 21,
     color: Colors.light.text,
   },
-  inputError: {
+  descriptionMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginTop: -2,
+  },
+  descriptionHint: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.light.textMuted,
+  },
+  descriptionCounter: {
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.light.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  inputCardError: {
     borderColor: Colors.light.expense,
-    borderWidth: 1,
   },
   errorText: {
     fontSize: 12.5,
     lineHeight: 17,
     color: Colors.light.expenseText,
   },
-  mockNote: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: Colors.light.textSecondary,
-    textAlign: 'center',
-    paddingTop: Spacing.one,
+  footer: {
+    paddingTop: 12,
+    backgroundColor: Colors.light.surface,
   },
-  bottomBar: {
-    paddingTop: Spacing.two + 2,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.light.border,
-    backgroundColor: Colors.light.background,
+  footerInner: {
+    width: '100%',
+    maxWidth: MaxContentWidth,
+    alignSelf: 'center',
   },
   submitButton: {
+    minHeight: 52,
+    borderRadius: 14,
+    backgroundColor: Colors.light.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.two,
-    minHeight: 50,
-    paddingVertical: 12,
-    borderRadius: 14,
-    backgroundColor: Colors.light.primary,
+    gap: 10,
   },
-  submitDisabled: {
-    opacity: 0.6,
+  submitButtonMuted: {
+    backgroundColor: '#A3BCEE',
   },
   submitText: {
     fontSize: 16,
+    lineHeight: 21,
     fontWeight: '600',
     color: Colors.light.surface,
   },
   pressed: {
-    opacity: 0.74,
+    opacity: 0.72,
   },
 });

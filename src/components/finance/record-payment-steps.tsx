@@ -804,6 +804,10 @@ export function PaymentReviewStep({
   enteredAmountPaise,
   collectionDate,
   paymentMode,
+  upiApp,
+  upiTransactionId,
+  bankReferenceNumber,
+  chequeNumber,
   proofUri,
   notes,
   onPickProof,
@@ -815,12 +819,19 @@ export function PaymentReviewStep({
   enteredAmountPaise: number;
   collectionDate: string;
   paymentMode: DepositPaymentMode | null;
+  upiApp: UpiAppOption | null;
+  upiTransactionId: string;
+  bankReferenceNumber: string;
+  chequeNumber: string;
   proofUri: string | null;
   notes: string;
   onPickProof: () => void;
   onRemoveProof: () => void;
   onChangeNotes: (value: string) => void;
 }) {
+  const { scrollInputIntoView, clearFocusedInput } = useKeyboardAwareForm();
+  const notesInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+
   return (
     <View style={styles.stack}>
       {/* Payment Summary Card */}
@@ -868,6 +879,39 @@ export function PaymentReviewStep({
               {getPaymentModeDisplayLabel(paymentMode) || '—'}
             </Text>
           </View>
+
+          {paymentMode === 'Cheque' ? (
+            <View style={styles.summaryRowTop}>
+              <Text style={styles.summaryRefKey}>Cheque No.</Text>
+              <Text style={styles.summaryRefValue}>
+                {chequeNumber.trim() || '—'}
+              </Text>
+            </View>
+          ) : null}
+
+          {paymentMode === 'Bank' ? (
+            <View style={styles.summaryRowTop}>
+              <Text style={styles.summaryRefKey}>Reference / UTR Number</Text>
+              <Text style={styles.summaryRefValue}>
+                {bankReferenceNumber.trim() || '—'}
+              </Text>
+            </View>
+          ) : null}
+
+          {paymentMode === 'UPI' ? (
+            <>
+              <View style={styles.summaryRowTop}>
+                <Text style={styles.summaryRefKey}>UPI App</Text>
+                <Text style={styles.summaryValue}>{upiApp || '—'}</Text>
+              </View>
+              <View style={styles.summaryRowTop}>
+                <Text style={styles.summaryRefKey}>UPI Transaction ID</Text>
+                <Text style={styles.summaryRefValue}>
+                  {upiTransactionId.trim() || '—'}
+                </Text>
+              </View>
+            </>
+          ) : null}
         </View>
       </View>
 
@@ -907,8 +951,11 @@ export function PaymentReviewStep({
       <View style={styles.card}>
         <Text style={styles.cardLabel}>Notes (Optional)</Text>
         <TextInput
+          ref={notesInputRef}
           value={notes}
           onChangeText={onChangeNotes}
+          onFocus={() => scrollInputIntoView(notesInputRef)}
+          onBlur={() => clearFocusedInput(notesInputRef)}
           placeholder="Any additional remarks..."
           placeholderTextColor={Colors.light.textMuted}
           multiline
@@ -1638,12 +1685,25 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Colors.light.textMuted,
   },
+  summaryRefKey: {
+    fontSize: 14,
+    color: Colors.light.textMuted,
+    flexShrink: 0,
+  },
   summaryValue: {
     fontSize: 14.5,
     fontWeight: '600',
     color: Colors.light.text,
     textAlign: 'right',
     flexShrink: 1,
+  },
+  summaryRefValue: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: Colors.light.text,
+    textAlign: 'right',
+    flexShrink: 1,
+    fontVariant: ['tabular-nums'],
   },
   summaryAmountValue: {
     fontSize: 17,

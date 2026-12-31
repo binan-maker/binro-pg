@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react-native';
+import { Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { Colors, Spacing } from '@/constants/theme';
@@ -8,6 +8,9 @@ type FinanceSearchBarProps = {
   onChangeText: (value: string) => void;
   placeholder: string;
   accessibilityLabel?: string;
+  onPressFilter?: () => void;
+  hasActiveFilters?: boolean;
+  filterAccessibilityLabel?: string;
 };
 
 export function FinanceSearchBar({
@@ -15,31 +18,59 @@ export function FinanceSearchBar({
   onChangeText,
   placeholder,
   accessibilityLabel,
+  onPressFilter,
+  hasActiveFilters = false,
+  filterAccessibilityLabel = 'Open filters',
 }: FinanceSearchBarProps) {
   const hasValue = value.length > 0;
 
   return (
-    <View style={styles.container}>
-      <Search size={18} color={Colors.light.textSecondary} strokeWidth={2} />
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={Colors.light.textMuted}
-        returnKeyType="search"
-        autoCorrect={false}
-        autoCapitalize="none"
-        accessibilityLabel={accessibilityLabel ?? placeholder}
-        style={styles.input}
-      />
-      {hasValue ? (
+    <View style={styles.row}>
+      <View style={styles.container}>
+        <Search size={18} color={Colors.light.textSecondary} strokeWidth={2} />
+        <TextInput
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={Colors.light.textMuted}
+          returnKeyType="search"
+          autoCorrect={false}
+          autoCapitalize="none"
+          accessibilityLabel={accessibilityLabel ?? placeholder}
+          style={styles.input}
+        />
+        {hasValue ? (
+          <Pressable
+            onPress={() => onChangeText('')}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+            style={({ pressed }) => [styles.clearButton, pressed && styles.pressed]}>
+            <X size={16} color={Colors.light.textSecondary} strokeWidth={2.2} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {onPressFilter ? (
         <Pressable
-          onPress={() => onChangeText('')}
-          hitSlop={8}
+          onPress={onPressFilter}
           accessibilityRole="button"
-          accessibilityLabel="Clear search"
-          style={({ pressed }) => [styles.clearButton, pressed && styles.pressed]}>
-          <X size={16} color={Colors.light.textSecondary} strokeWidth={2.2} />
+          accessibilityLabel={
+            hasActiveFilters
+              ? `${filterAccessibilityLabel}, filters active`
+              : filterAccessibilityLabel
+          }
+          style={({ pressed }) => [
+            styles.filterButton,
+            hasActiveFilters && styles.filterButtonActive,
+            pressed && styles.pressed,
+          ]}>
+          <SlidersHorizontal
+            size={20}
+            color={hasActiveFilters ? Colors.light.primary : Colors.light.text}
+            strokeWidth={1.9}
+          />
+          {hasActiveFilters ? <View style={styles.filterActiveDot} /> : null}
         </Pressable>
       ) : null}
     </View>
@@ -47,7 +78,14 @@ export function FinanceSearchBar({
 }
 
 const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   container: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -71,6 +109,31 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.light.backgroundElement,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  filterButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: Colors.light.surface,
+    borderWidth: 1,
+    borderColor: Colors.light.outline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    position: 'relative',
+  },
+  filterButtonActive: {
+    borderColor: Colors.light.primary,
+    backgroundColor: Colors.light.primaryMuted,
+  },
+  filterActiveDot: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: Colors.light.primary,
   },
   pressed: {
     opacity: 0.7,

@@ -4,7 +4,11 @@ import type {
   MockFinancialRecord,
   MockProperty,
   MockRoom,
+  MockStaffMember,
   MockTenant,
+  StaffInvitation,
+  StaffMembership,
+  StaffRoleConfig,
 } from '@/types/home';
 import type {
   ActiveTenantStatusAssignment,
@@ -28,6 +32,10 @@ export type PersistedWorkspaceSnapshot = {
   properties: readonly MockProperty[];
   rooms: readonly MockRoom[];
   tenants: readonly MockTenant[];
+  staff?: readonly MockStaffMember[];
+  staffInvitations?: readonly StaffInvitation[];
+  staffMemberships?: readonly StaffMembership[];
+  customStaffRoles?: readonly StaffRoleConfig[];
   activeTenantStatuses: readonly ActiveTenantStatusAssignment[];
   movedOutTenants: readonly MovedOutTenantRecord[];
   financialRecords: readonly MockFinancialRecord[];

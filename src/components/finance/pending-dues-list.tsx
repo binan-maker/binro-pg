@@ -1,28 +1,29 @@
-import { AlertCircle, FileText, Home, User } from 'lucide-react-native';
+import { AlertCircle, FileText, Home } from 'lucide-react-native';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { WhatsAppLogo } from '@/components/home/whatsapp-logo';
+import { TenantAvatar } from '@/components/tenants/tenant-avatar';
 import { Colors, Spacing, Typography } from '@/constants/theme';
 import type { PendingDueTenantItem } from '@/types/home';
-import {
-  formatINR,
-  formatShortDate,
-  getTodayDateString,
-  isValidDateString,
-} from '@/utils/finance';
+import { formatINR } from '@/utils/finance';
 
 type PendingDuesListProps = {
   items: readonly PendingDueTenantItem[];
   hasSearchQuery: boolean;
+  hasActiveFilters?: boolean;
   onPressTenant: (item: PendingDueTenantItem) => void;
+  onPressMarkAsPaid: (item: PendingDueTenantItem) => void;
+  onPressReminder: (item: PendingDueTenantItem) => void;
 };
 
 export function PendingDuesList({
   items,
   hasSearchQuery,
+  hasActiveFilters = false,
   onPressTenant,
+  onPressMarkAsPaid,
+  onPressReminder,
 }: PendingDuesListProps) {
-  const today = getTodayDateString();
-
   return (
     <View style={styles.section}>
       <Text style={styles.heading}>Tenants with Pending Dues ({items.length})</Text>
@@ -30,82 +31,99 @@ export function PendingDuesList({
       {items.length > 0 ? (
         <View style={styles.listStack}>
           {items.map((item) => {
-            const categoryLabel =
-              item.categories.length > 0 ? item.categories.join(', ') : 'Due';
-            const isOverdue = Boolean(
-              item.latestDueTo && isValidDateString(item.latestDueTo) && item.latestDueTo < today
-            );
+            const isOverdue = (item.maxDaysOverdue ?? 0) > 0;
             const dueCountLabel = `${item.dueCount} ${item.dueCount === 1 ? 'due' : 'dues'}`;
 
             return (
-              <Pressable
-                key={item.tenantId}
-                onPress={() => onPressTenant(item)}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.tenantName}, Room ${item.roomNumber}, ${dueCountLabel}, Pending due ${formatINR(item.totalAmount)}${isOverdue ? ', Overdue' : ''}`}
-                style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}>
-                <View style={styles.avatar}>
-                  <User size={22} color={Colors.light.due} strokeWidth={2} />
-                </View>
+              <View key={item.tenantId} style={styles.card}>
+                <Pressable
+                  onPress={() => onPressTenant(item)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.tenantName}, Room ${item.roomNumber}, ${dueCountLabel}, Pending due ${formatINR(item.totalAmount)}${isOverdue ? ', Overdue' : ''}`}
+                  style={({ pressed }) => [styles.cardTop, pressed && styles.cardTopPressed]}>
+                  <TenantAvatar
+                    name={item.tenantName}
+                    avatarUri={item.avatarUri}
+                    size={52}
+                  />
 
-                <View style={styles.infoWrap}>
-                  <Text style={styles.name} numberOfLines={1}>
-                    {item.tenantName}
-                  </Text>
-
-                  <View style={styles.metaRow}>
-                    <View style={styles.metaItem}>
-                      <Home size={13} color={Colors.light.primary} strokeWidth={2} />
-                      <Text style={styles.metaText} numberOfLines={1}>
-                        Room {item.roomNumber} · {item.bedLabel}
-                      </Text>
-                    </View>
-
-                    <View style={styles.metaItem}>
-                      <FileText size={13} color={Colors.light.textSecondary} strokeWidth={1.9} />
-                      <Text style={styles.metaText} numberOfLines={1}>
-                        {dueCountLabel}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Text style={styles.subMeta} numberOfLines={1}>
-                    {item.propertyName} · {categoryLabel}
-                    {item.latestDueTo ? ` · Due by ${formatShortDate(item.latestDueTo)}` : ''}
-                  </Text>
-                </View>
-
-                <View style={styles.rightCol}>
-                  <View
-                    style={[
-                      styles.amountPill,
-                      isOverdue ? styles.amountPillOverdue : styles.amountPillDue,
-                    ]}>
-                    <Text
-                      style={[
-                        styles.amountText,
-                        isOverdue ? styles.amountTextOverdue : styles.amountTextDue,
-                      ]}
-                      numberOfLines={1}>
-                      {formatINR(item.totalAmount)}
+                  <View style={styles.infoWrap}>
+                    <Text style={styles.name} numberOfLines={1}>
+                      {item.tenantName}
                     </Text>
+
+                    <View style={styles.metaRow}>
+                      <View style={styles.metaItem}>
+                        <Home size={14} color={Colors.light.primary} strokeWidth={1.9} />
+                        <Text style={styles.metaText} numberOfLines={1}>
+                          Room {item.roomNumber}
+                        </Text>
+                      </View>
+
+                      <View style={styles.metaItem}>
+                        <FileText size={14} color={Colors.light.primary} strokeWidth={1.8} />
+                        <Text style={styles.metaText} numberOfLines={1}>
+                          {dueCountLabel}
+                        </Text>
+                      </View>
+                    </View>
                   </View>
 
-                  <View
-                    style={[
-                      styles.statusBadge,
-                      isOverdue ? styles.statusBadgeOverdue : styles.statusBadgeDue,
-                    ]}>
-                    <Text
+                  <View style={styles.rightCol}>
+                    <View
                       style={[
-                        styles.statusBadgeText,
-                        isOverdue ? styles.statusBadgeTextOverdue : styles.statusBadgeTextDue,
+                        styles.amountPill,
+                        isOverdue ? styles.amountPillOverdue : styles.amountPillDue,
                       ]}>
-                      {isOverdue ? 'OVERDUE' : 'DUE'}
-                    </Text>
+                      <Text
+                        style={[
+                          styles.amountText,
+                          isOverdue ? styles.amountTextOverdue : styles.amountTextDue,
+                        ]}
+                        numberOfLines={1}>
+                        {formatINR(item.totalAmount)}
+                      </Text>
+                    </View>
+
+                    <View
+                      style={[
+                        styles.statusBadge,
+                        isOverdue ? styles.statusBadgeOverdue : styles.statusBadgeDue,
+                      ]}>
+                      <Text
+                        style={[
+                          styles.statusBadgeText,
+                          isOverdue ? styles.statusBadgeTextOverdue : styles.statusBadgeTextDue,
+                        ]}>
+                        {isOverdue ? 'OVERDUE' : 'DUE'}
+                      </Text>
+                    </View>
                   </View>
+                </Pressable>
+
+                <View style={styles.horizontalDivider} />
+
+                <View style={styles.actionsRow}>
+                  <Pressable
+                    onPress={() => onPressMarkAsPaid(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Mark ${item.tenantName}'s due as paid`}
+                    style={({ pressed }) => [styles.actionBtn, pressed && styles.actionBtnPressed]}>
+                    <Text style={styles.markPaidText}>Mark as Paid</Text>
+                  </Pressable>
+
+                  <View style={styles.verticalDivider} />
+
+                  <Pressable
+                    onPress={() => onPressReminder(item)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Send WhatsApp reminder to ${item.tenantName}`}
+                    style={({ pressed }) => [styles.actionBtn, pressed && styles.actionBtnPressed]}>
+                    <WhatsAppLogo size={18} />
+                    <Text style={styles.reminderText}>Reminder</Text>
+                  </Pressable>
                 </View>
-              </Pressable>
+              </View>
             );
           })}
 
@@ -119,11 +137,11 @@ export function PendingDuesList({
             <AlertCircle size={22} color={Colors.light.primary} strokeWidth={1.9} />
           </View>
           <Text style={styles.emptyTitle}>
-            {hasSearchQuery ? 'No matching pending dues' : 'No pending dues'}
+            {hasSearchQuery || hasActiveFilters ? 'No matching pending dues' : 'No pending dues'}
           </Text>
           <Text style={styles.emptyMessage}>
-            {hasSearchQuery
-              ? 'Try searching by a different tenant name, room number, or due category.'
+            {hasSearchQuery || hasActiveFilters
+              ? 'Try changing your search or active filters to see pending dues.'
               : 'No pending dues have been recorded for the selected property yet.'}
           </Text>
         </View>
@@ -138,70 +156,59 @@ const styles = StyleSheet.create({
   },
   heading: {
     ...Typography.sectionHeading,
+    fontWeight: '600',
     color: Colors.light.text,
   },
   listStack: {
     gap: Spacing.two + 2,
   },
   card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
     backgroundColor: Colors.light.surface,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: Colors.light.outline,
+    overflow: 'hidden',
+  },
+  cardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
     paddingHorizontal: 14,
     paddingVertical: 14,
   },
-  cardPressed: {
+  cardTopPressed: {
     backgroundColor: Colors.light.background,
-    opacity: 0.9,
-  },
-  avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: Colors.light.dueMuted,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
   },
   infoWrap: {
     flex: 1,
     minWidth: 0,
-    gap: 4,
+    gap: 6,
   },
   name: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '600',
+    fontSize: 15.5,
+    lineHeight: 21,
+    fontWeight: '500',
     color: Colors.light.text,
   },
   metaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    columnGap: 10,
-    rowGap: 2,
+    columnGap: 12,
+    rowGap: 4,
   },
   metaItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     maxWidth: '100%',
   },
   metaText: {
-    fontSize: 12.5,
+    fontSize: 13,
     lineHeight: 17,
-    fontWeight: '500',
+    fontWeight: '400',
     color: Colors.light.textSecondary,
     flexShrink: 1,
-  },
-  subMeta: {
-    fontSize: 12,
-    lineHeight: 16.5,
-    color: Colors.light.textMuted,
   },
   rightCol: {
     alignItems: 'center',
@@ -210,21 +217,21 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   amountPill: {
-    minWidth: 74,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    minWidth: 78,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   amountPillDue: {
-    backgroundColor: Colors.light.dueMuted,
-    borderColor: Colors.light.dueBorder,
+    backgroundColor: Colors.light.primaryMuted,
+    borderColor: Colors.light.primaryBorder,
   },
   amountPillOverdue: {
-    backgroundColor: Colors.light.expenseMuted,
-    borderColor: Colors.light.expenseBorder,
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FCA5A5',
   },
   amountText: {
     fontSize: 14.5,
@@ -233,10 +240,10 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   amountTextDue: {
-    color: Colors.light.due,
+    color: Colors.light.primaryAccent,
   },
   amountTextOverdue: {
-    color: Colors.light.expenseText,
+    color: '#D14348',
   },
   statusBadge: {
     paddingHorizontal: 8,
@@ -246,22 +253,58 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   statusBadgeDue: {
-    backgroundColor: Colors.light.dueMuted,
+    backgroundColor: Colors.light.primaryMuted,
   },
   statusBadgeOverdue: {
-    backgroundColor: Colors.light.expenseMuted,
+    backgroundColor: '#FEF2F2',
   },
   statusBadgeText: {
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 10.5,
+    lineHeight: 13,
     fontWeight: '600',
-    letterSpacing: 0.3,
+    letterSpacing: 0.4,
   },
   statusBadgeTextDue: {
-    color: Colors.light.due,
+    color: Colors.light.primaryAccent,
   },
   statusBadgeTextOverdue: {
-    color: Colors.light.expenseText,
+    color: '#D14348',
+  },
+  horizontalDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.light.outline,
+  },
+  actionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 46,
+  },
+  actionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+  },
+  actionBtnPressed: {
+    backgroundColor: Colors.light.background,
+  },
+  verticalDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 24,
+    backgroundColor: Colors.light.outline,
+  },
+  markPaidText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.light.text,
+  },
+  reminderText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: Colors.light.primary,
   },
   footerCaption: {
     fontSize: 12,

@@ -33,7 +33,6 @@ import { HEADER_SUBTLE_BLUE_BG } from '@/components/home/home-header';
 import {
   KeyboardAwareForm,
   KeyboardAwareScrollView,
-  useKeyboardAwareForm,
 } from '@/components/ui/keyboard-aware-form';
 import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useAuth } from '@/context/auth-context';
@@ -925,6 +924,10 @@ export default function RecordPaymentScreen() {
                 enteredAmountPaise={enteredAmountPaise}
                 collectionDate={collectionDate}
                 paymentMode={paymentMode}
+                upiApp={upiApp}
+                upiTransactionId={upiTransactionId}
+                bankReferenceNumber={bankReferenceNumber}
+                chequeNumber={chequeNumber}
                 proofUri={proofUri}
                 notes={notes}
                 onPickProof={() => {
@@ -997,10 +1000,7 @@ function RecordPaymentFooter({
   onNext: () => void;
   onSubmit: () => void;
 }) {
-  const { isKeyboardVisible } = useKeyboardAwareForm();
-  const footerBottomPadding = isKeyboardVisible
-    ? Spacing.three
-    : Math.max(insetBottom, Spacing.three);
+  const footerBottomPadding = Math.max(insetBottom, Spacing.three);
 
   return (
     <View

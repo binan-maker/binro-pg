@@ -35,7 +35,8 @@
           "imageWidth": 76
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "./plugins/with-android-adjust-nothing.cjs"
     ],
     "experiments": {
       "typedRoutes": true,
