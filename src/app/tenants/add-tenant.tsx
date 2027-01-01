@@ -51,6 +51,7 @@ import {
 } from '@/components/ui/keyboard-aware-form';
 import { BrandedScreenBackground } from '@/components/ui/branded-screen-background';
 import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_ROOMS, MOCK_TENANTS } from '@/data/mock-home-data';
 import { getIndianStateByCode } from '@/lib/locations';
@@ -436,8 +437,11 @@ export default function AddTenantScreen() {
     propertyId?: string;
     roomId?: string;
     bookingId?: string;
+    mode?: string;
+    editBookingId?: string;
   }>();
 
+  const { profile } = useAuth();
   const {
     isDemoMode,
     properties,
@@ -447,10 +451,23 @@ export default function AddTenantScreen() {
     bookings,
     openAddPropertyModal,
     addTenant,
+    addBooking,
+    updateBooking,
   } = usePropertySelection();
 
+  const editBookingId =
+    typeof params.editBookingId === 'string' && params.editBookingId.trim()
+      ? params.editBookingId.trim()
+      : undefined;
+  const editingBooking = useMemo(
+    () => (editBookingId ? bookings.find((b) => b.id === editBookingId) ?? null : null),
+    [bookings, editBookingId]
+  );
+  const isEditingBooking = Boolean(editBookingId);
+  const isBookingMode = params.mode === 'booking' || isEditingBooking;
+
   const linkedBookingId =
-    typeof params.bookingId === 'string' && params.bookingId.trim()
+    !isBookingMode && typeof params.bookingId === 'string' && params.bookingId.trim()
       ? params.bookingId.trim()
       : undefined;
   const linkedBooking = useMemo(
@@ -515,33 +532,40 @@ export default function AddTenantScreen() {
   const [step, setStep] = useState<TenantFormStep>(1);
   const [form, setForm] = useState<AddTenantInput>(() => {
     const base = createEmptyTenantForm(initialDefaults);
-    if (linkedBooking && linkedBooking.status === 'accepted' && !linkedBooking.linkedTenantId) {
-      const matchedRoom = usableRooms.find((r) => r.id === linkedBooking.roomId);
-      const roomValid = matchedRoom && matchedRoom.propertyId === linkedBooking.propertyId;
+    const prefillBooking =
+      editingBooking && editingBooking.status !== 'cancelled' && !editingBooking.linkedTenantId
+        ? editingBooking
+        : linkedBooking && linkedBooking.status === 'accepted' && !linkedBooking.linkedTenantId
+          ? linkedBooking
+          : null;
+
+    if (prefillBooking) {
+      const matchedRoom = usableRooms.find((r) => r.id === prefillBooking.roomId);
+      const roomValid = matchedRoom && matchedRoom.propertyId === prefillBooking.propertyId;
       return {
         ...base,
-        fullName: linkedBooking.fullName,
-        phoneCountryCode: linkedBooking.phoneCountryCode || base.phoneCountryCode,
-        phoneNumber: linkedBooking.phoneNumber,
-        email: linkedBooking.email ?? '',
-        gender: linkedBooking.gender ?? '',
-        rentalType: linkedBooking.rentalType ?? '',
-        propertyId: properties.some((p) => p.id === linkedBooking.propertyId)
-          ? linkedBooking.propertyId
+        fullName: prefillBooking.fullName,
+        phoneCountryCode: prefillBooking.phoneCountryCode || base.phoneCountryCode,
+        phoneNumber: prefillBooking.phoneNumber,
+        email: prefillBooking.email ?? '',
+        gender: prefillBooking.gender ?? '',
+        rentalType: prefillBooking.rentalType ?? '',
+        propertyId: properties.some((p) => p.id === prefillBooking.propertyId)
+          ? prefillBooking.propertyId
           : base.propertyId,
         roomId: roomValid ? matchedRoom.id : base.roomId,
         joiningDate:
-          linkedBooking.expectedMoveInDate && isValidDateString(linkedBooking.expectedMoveInDate)
-            ? linkedBooking.expectedMoveInDate
+          prefillBooking.expectedMoveInDate && isValidDateString(prefillBooking.expectedMoveInDate)
+            ? prefillBooking.expectedMoveInDate
             : base.joiningDate,
         rentAmount:
-          linkedBooking.expectedRentAmount !== undefined && linkedBooking.expectedRentAmount > 0
-            ? String(linkedBooking.expectedRentAmount)
+          prefillBooking.expectedRentAmount !== undefined && prefillBooking.expectedRentAmount > 0
+            ? String(prefillBooking.expectedRentAmount)
             : base.rentAmount,
         securityDeposit:
-          linkedBooking.expectedDepositAmount !== undefined &&
-          linkedBooking.expectedDepositAmount > 0
-            ? String(linkedBooking.expectedDepositAmount)
+          prefillBooking.expectedDepositAmount !== undefined &&
+          prefillBooking.expectedDepositAmount > 0
+            ? String(prefillBooking.expectedDepositAmount)
             : base.securityDeposit,
       };
     }
@@ -811,6 +835,78 @@ export default function AddTenantScreen() {
     savingRef.current = true;
     setIsSubmitting(true);
 
+    if (isBookingMode) {
+      const actorName =
+        [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() || undefined;
+      const bookingInput = {
+        propertyId: form.propertyId,
+        roomId: form.roomId,
+        fullName: form.fullName,
+        phoneCountryCode: form.phoneCountryCode,
+        phoneNumber: form.phoneNumber,
+        email: form.email || undefined,
+        gender: form.gender || undefined,
+        rentalType: form.rentalType || undefined,
+        expectedRentAmount: form.rentAmount || undefined,
+        expectedDepositAmount: form.securityDeposit || undefined,
+        expectedMoveInDate: form.joiningDate,
+        actorName,
+      };
+
+      const bookingResult = editBookingId
+        ? updateBooking(editBookingId, bookingInput)
+        : addBooking(bookingInput);
+
+      if (!bookingResult.ok) {
+        savingRef.current = false;
+        setIsSubmitting(false);
+        if (bookingResult.errors) {
+          const mappedErrors: TenantFormErrors = {};
+          let targetStep: TenantFormStep | null = null;
+          if (bookingResult.errors.fullName) {
+            mappedErrors.fullName = bookingResult.errors.fullName;
+            targetStep = 1;
+          }
+          if (bookingResult.errors.phoneNumber) {
+            mappedErrors.phoneNumber = bookingResult.errors.phoneNumber;
+            targetStep = targetStep ?? 1;
+          }
+          if (bookingResult.errors.email) {
+            mappedErrors.email = bookingResult.errors.email;
+            targetStep = targetStep ?? 1;
+          }
+          if (bookingResult.errors.propertyId) {
+            mappedErrors.propertyId = bookingResult.errors.propertyId;
+            targetStep = targetStep ?? 2;
+          }
+          if (bookingResult.errors.roomId) {
+            mappedErrors.roomId = bookingResult.errors.roomId;
+            targetStep = targetStep ?? 2;
+          }
+          if (bookingResult.errors.expectedMoveInDate) {
+            mappedErrors.joiningDate = bookingResult.errors.expectedMoveInDate;
+            targetStep = targetStep ?? 2;
+          }
+          setErrors(mappedErrors);
+          if (targetStep && targetStep !== step) {
+            setStep(targetStep);
+            scrollToTop();
+            return;
+          }
+        }
+        setNotice({
+          title: editBookingId ? 'Cannot Update Booking' : 'Cannot Create Booking',
+          message: bookingResult.message,
+        });
+        return;
+      }
+
+      savingRef.current = false;
+      setIsSubmitting(false);
+      router.back();
+      return;
+    }
+
     const result = addTenant(
       form,
       linkedBookingId ? { bookingId: linkedBookingId } : undefined
@@ -892,7 +988,7 @@ export default function AddTenantScreen() {
               <ArrowLeft size={21} color={Colors.light.text} strokeWidth={2.2} />
             </Pressable>
             <Text style={styles.headerTitle} numberOfLines={1}>
-              Add Tenant
+              {isEditingBooking ? 'Edit Booking' : isBookingMode ? 'New Booking' : 'Add Tenant'}
             </Text>
           </View>
 
@@ -1754,14 +1850,22 @@ export default function AddTenantScreen() {
               onPress={handleSubmit}
               disabled={isSubmitting}
               accessibilityRole="button"
-              accessibilityLabel="Add Tenant"
+              accessibilityLabel={
+                isEditingBooking ? 'Save Changes' : isBookingMode ? 'Save Booking' : 'Add Tenant'
+              }
               style={({ pressed }) => [
                 styles.primaryBtn,
                 isSubmitting && styles.primaryBtnDisabled,
                 pressed && !isSubmitting && styles.pressed,
               ]}>
               <Text style={styles.primaryBtnText}>
-                {isSubmitting ? 'Saving...' : 'Add Tenant'}
+                {isSubmitting
+                  ? 'Saving...'
+                  : isEditingBooking
+                    ? 'Save Changes'
+                    : isBookingMode
+                      ? 'Save Booking'
+                      : 'Add Tenant'}
               </Text>
             </Pressable>
           )}

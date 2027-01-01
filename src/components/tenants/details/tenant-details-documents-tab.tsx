@@ -12,13 +12,13 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { TenantConfirmModal } from '@/components/tenants/details/tenant-details-modals';
 import {
   IdProofUploadSheet,
   OtherDocumentUploadSheet,
   RentalAgreementUploadSheet,
 } from '@/components/tenants/details/tenant-document-sheets';
 import { TenantDocumentViewerModal } from '@/components/tenants/details/tenant-document-viewer-modal';
-import { TenantConfirmModal } from '@/components/tenants/details/tenant-details-modals';
 import { Colors, Radius, Spacing } from '@/constants/theme';
 import {
   deleteTenantDocument,

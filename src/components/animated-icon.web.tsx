@@ -1,12 +1,88 @@
 import { Image } from 'expo-image';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { Keyframe, Easing } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  Keyframe,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { ThreeDotLoader } from '@/components/ui/three-dot-loader';
+import { BrandedBackground } from '@/constants/theme';
+import {
+  trackSplashScreenHidden,
+  trackSplashScreenShown,
+} from '@/lib/launch-analytics';
 
 import classes from './animated-icon.module.css';
 const DURATION = 300;
+const SPLASH_DURATION = 600;
+const MAX_SPLASH_HOLD_MS = 5000;
 
-export function AnimatedSplashOverlay() {
-  return null;
+let hasSplashCompleted = false;
+
+export function AnimatedSplashOverlay({
+  readyToDismiss = true,
+}: {
+  readyToDismiss?: boolean;
+}) {
+  const [timedOut, setTimedOut] = useState(false);
+  const [animate, setAnimate] = useState(false);
+  const [visible, setVisible] = useState(!hasSplashCompleted);
+  const overlayOpacity = useSharedValue(1);
+
+  useEffect(() => {
+    if (hasSplashCompleted) return;
+    trackSplashScreenShown();
+  }, []);
+
+  useEffect(() => {
+    if (hasSplashCompleted || animate || readyToDismiss) return;
+    const timer = setTimeout(() => {
+      setTimedOut(true);
+    }, MAX_SPLASH_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [animate, readyToDismiss]);
+
+  useEffect(() => {
+    if (hasSplashCompleted || animate) return;
+    if (!readyToDismiss && !timedOut) return;
+    trackSplashScreenHidden();
+    setAnimate(true);
+  }, [animate, readyToDismiss, timedOut]);
+
+  useEffect(() => {
+    if (!animate || !visible) return;
+    overlayOpacity.value = withTiming(0, {
+      duration: SPLASH_DURATION,
+      easing: Easing.out(Easing.cubic),
+    });
+    const unmountTimer = setTimeout(() => {
+      hasSplashCompleted = true;
+      setVisible(false);
+    }, SPLASH_DURATION + 80);
+    return () => {
+      clearTimeout(unmountTimer);
+      cancelAnimation(overlayOpacity);
+    };
+  }, [animate, overlayOpacity, visible]);
+
+  const fadeStyle = useAnimatedStyle(() => ({
+    opacity: overlayOpacity.value,
+  }));
+
+  if (!visible || hasSplashCompleted) return null;
+
+  return (
+    <Animated.View
+      pointerEvents={animate ? 'none' : 'auto'}
+      style={[styles.splashOverlay, fadeStyle]}>
+      <ThreeDotLoader />
+    </Animated.View>
+  );
 }
 
 const keyframe = new Keyframe({
@@ -104,5 +180,12 @@ const styles = StyleSheet.create({
     width: 128,
     height: 128,
     position: 'absolute',
+  },
+  splashOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: BrandedBackground.baseColor,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1000,
   },
 });

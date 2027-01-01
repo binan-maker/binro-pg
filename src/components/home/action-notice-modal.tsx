@@ -15,9 +15,11 @@ type ActionNoticeModalProps = {
 };
 
 export function ActionNoticeModal({ notice, onClose }: ActionNoticeModalProps) {
+  if (!notice) return null;
+
   return (
     <Modal
-      visible={notice !== null}
+      visible
       transparent
       animationType="fade"
       onRequestClose={onClose}>

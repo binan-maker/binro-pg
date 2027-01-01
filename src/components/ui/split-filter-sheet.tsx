@@ -1,7 +1,6 @@
 import { Check, X } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import {
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -11,7 +10,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BrandedSheetBackground } from '@/components/ui/branded-screen-background';
+import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 
 export type SplitFilterCategory = {
@@ -51,25 +50,16 @@ export function SplitFilterSheet({
   const bottomPadding = Math.max(insets.bottom, 14);
 
   return (
-    <Modal
+    <SheetOverlayModal
       visible={visible}
-      animationType="slide"
-      transparent
-      statusBarTranslucent
-      onRequestClose={onClose}>
-      <View style={styles.modalRoot}>
-        <Pressable
-          style={styles.backdrop}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel={`Close ${title}`}
-        />
-
-        <View style={[styles.sheet, { paddingBottom: bottomPadding }]}>
-          <BrandedSheetBackground gradientId="splitFilterSheetBgGrad" />
-          <View style={styles.handleWrap}>
-            <View style={styles.handle} />
-          </View>
+      onRequestClose={onClose}
+      backdropAccessibilityLabel={`Close ${title}`}
+      transitionStyle="fade"
+      sheetBackgroundGradientId="splitFilterSheetBgGrad"
+      sheetStyle={[styles.sheet, { paddingBottom: bottomPadding }]}>
+      <View style={styles.handleWrap}>
+        <View style={styles.handle} />
+      </View>
 
           <View style={styles.header}>
             <Text style={styles.title}>{title}</Text>
@@ -138,9 +128,7 @@ export function SplitFilterSheet({
               <Text style={styles.applyText}>{applyLabel}</Text>
             </Pressable>
           </View>
-        </View>
-      </View>
-    </Modal>
+    </SheetOverlayModal>
   );
 }
 
@@ -221,14 +209,6 @@ export function SplitFilterCheckboxRow({
 }
 
 const styles = StyleSheet.create({
-  modalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: Colors.light.scrim,
-  },
   sheet: {
     backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 24,

@@ -1,7 +1,7 @@
 import { useRouter } from 'expo-router';
-import { LogOut, Trash2 } from 'lucide-react-native';
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Activity, LogOut, Trash2 } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FinanceFormScreenHeader } from '@/components/finance/finance-form-screen-header';
@@ -14,17 +14,44 @@ import { BrandedScreenBackground } from '@/components/ui/branded-screen-backgrou
 import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { useOwnerProfileSettings } from '@/hooks/use-owner-profile-settings';
 
+function waitForModalDismiss(): Promise<void> {
+  if (Platform.OS === 'web') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      setTimeout(resolve, 60);
+    });
+  });
+}
+
 export default function SecurityAndActivityScreen() {
   const router = useRouter();
   const { authEmail, effectivePersonalPhone, signOut } = useOwnerProfileSettings();
   const [confirmVisible, setConfirmVisible] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
+  const signingOutRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loginIdentifier =
     authEmail ||
     (effectivePersonalPhone ? `+91 ${effectivePersonalPhone}` : 'your Google account');
 
   const items: readonly SettingsMenuItem[] = [
+    {
+      id: 'launch-analytics',
+      title: 'App Launch Analytics',
+      subtitle: 'Launch funnel, active users and startup timing',
+      icon: Activity,
+      onPress: () => router.push('/settings/launch-metrics'),
+    },
     {
       id: 'account-data-removal',
       title: 'Account & Data Removal',
@@ -38,18 +65,28 @@ export default function SecurityAndActivityScreen() {
       subtitle: 'Sign out of this device safely',
       icon: LogOut,
       destructive: true,
-      onPress: () => setConfirmVisible(true),
+      onPress: () => {
+        if (!signingOutRef.current) {
+          setConfirmVisible(true);
+        }
+      },
     },
   ];
 
   const handleConfirmSignOut = async () => {
-    if (isSigningOut) return;
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     setIsSigningOut(true);
+    // Dismiss the native Modal BEFORE signOut() clears session and unmounts this stack.
+    setConfirmVisible(false);
     try {
+      await waitForModalDismiss();
       await signOut();
-      setConfirmVisible(false);
     } finally {
-      setIsSigningOut(false);
+      signingOutRef.current = false;
+      if (isMountedRef.current) {
+        setIsSigningOut(false);
+      }
     }
   };
 

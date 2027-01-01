@@ -30,6 +30,8 @@ import {
   evaluateBookingCancellation,
   linkBookingToMovedInTenant,
   normalizeWorkspaceBookings,
+  prepareBookingDirectMoveIn,
+  updateBookingRecord,
   validateBookingMoveInTarget,
 } from '@/lib/bookings';
 import {
@@ -246,7 +248,14 @@ type PropertyContextValue = {
   deleteRoom: (roomId: string) => DeleteRoomResult;
   addTenant: (input: AddTenantInput, options?: { bookingId?: string }) => AddTenantResult;
   addBooking: (input: AddBookingInput) => BookingActionResult;
+  updateBooking: (bookingId: string, input: AddBookingInput) => BookingActionResult;
   acceptBooking: (bookingId: string, options?: { actorName?: string }) => BookingActionResult;
+  acceptAndMoveInBooking: (
+    bookingId: string,
+    options?: { actorName?: string }
+  ) =>
+    | { ok: true; booking: BookingRecord; tenant: MockTenant }
+    | { ok: false; message: string };
   cancelBooking: (
     bookingId: string,
     options?: { reason?: string; actorName?: string }
@@ -1321,6 +1330,36 @@ function PropertyProviderInner({
     [demoMode]
   );
 
+  const updateBooking = useCallback(
+    (bookingId: string, input: AddBookingInput): BookingActionResult => {
+      const target = bookingsRef.current.find((item) => item.id === bookingId);
+      if (!target) {
+        return { ok: false, message: 'Booking not found.' };
+      }
+      const result = updateBookingRecord({
+        booking: target,
+        input,
+        properties: propertiesRef.current,
+        rooms: roomsRef.current,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        bookings: bookingsRef.current,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+      });
+      if (!result.ok) {
+        return result;
+      }
+      const nextBookings = bookingsRef.current.map((item) =>
+        item.id === bookingId ? result.booking : item
+      );
+      bookingsRef.current = nextBookings;
+      setBookings(nextBookings);
+      return result;
+    },
+    [demoMode]
+  );
+
   const acceptBooking = useCallback(
     (bookingId: string, options?: { actorName?: string }): BookingActionResult => {
       const target = bookingsRef.current.find((item) => item.id === bookingId);
@@ -1347,6 +1386,83 @@ function PropertyProviderInner({
       bookingsRef.current = nextBookings;
       setBookings(nextBookings);
       return result;
+    },
+    [demoMode]
+  );
+
+  const acceptAndMoveInBooking = useCallback(
+    (
+      bookingId: string,
+      options?: { actorName?: string }
+    ):
+      | { ok: true; booking: BookingRecord; tenant: MockTenant }
+      | { ok: false; message: string } => {
+      const target = bookingsRef.current.find((item) => item.id === bookingId);
+      if (!target) {
+        return { ok: false, message: 'Booking not found.' };
+      }
+      const excludedIds = demoMode ? undefined : MOCK_TENANT_IDS;
+      const prepared = prepareBookingDirectMoveIn({
+        booking: target,
+        properties: propertiesRef.current,
+        rooms: roomsRef.current,
+        activeTenants: tenantsRef.current,
+        movedOutTenants: movedOutTenantsRef.current,
+        bookings: bookingsRef.current,
+        currentOwnerId: currentOwnerIdRef.current,
+        isDemoMode: demoMode,
+        excludedTenantIds: excludedIds,
+        actorName: options?.actorName,
+      });
+      if (!prepared.ok) {
+        return prepared;
+      }
+
+      const { booking: updatedBooking, tenant: newTenant } = prepared;
+      const createdAtISO = updatedBooking.updatedAt;
+      const ownerId = currentOwnerIdRef.current;
+      const initialObligations = createInitialObligationsForNewTenant(newTenant, createdAtISO).map(
+        (record) => (ownerId ? { ...record, ownerId } : record)
+      );
+
+      const existingHistoryIds = new Set(tenancyHistoryRef.current.map((entry) => entry.id));
+      const moveInEntry = createMoveInTenancyEntry({
+        tenant: newTenant,
+        startDate: newTenant.joiningDate ?? updatedBooking.expectedMoveInDate,
+        endDate: null,
+        createdAt: createdAtISO,
+        existingIds: existingHistoryIds,
+      });
+
+      const nextTenants = [...tenantsRef.current, newTenant];
+      const nextRooms = syncRoomOccupancies(
+        roomsRef.current,
+        nextTenants,
+        movedOutTenantsRef.current,
+        excludedIds
+      );
+      const nextHistory = [...tenancyHistoryRef.current, moveInEntry];
+      const nextBookings = bookingsRef.current.map((item) =>
+        item.id === bookingId ? updatedBooking : item
+      );
+
+      tenantsRef.current = nextTenants;
+      roomsRef.current = nextRooms;
+      tenancyHistoryRef.current = nextHistory;
+      bookingsRef.current = nextBookings;
+
+      setTenants(nextTenants);
+      setRooms(nextRooms);
+      setTenancyHistory(nextHistory);
+      setBookings(nextBookings);
+
+      if (initialObligations.length > 0) {
+        const nextFinancials = [...initialObligations, ...financialRecordsRef.current];
+        financialRecordsRef.current = nextFinancials;
+        setFinancialRecords(nextFinancials);
+      }
+
+      return { ok: true, booking: updatedBooking, tenant: newTenant };
     },
     [demoMode]
   );
@@ -2985,7 +3101,9 @@ function PropertyProviderInner({
       deleteRoom,
       addTenant,
       addBooking,
+      updateBooking,
       acceptBooking,
+      acceptAndMoveInBooking,
       cancelBooking,
       updateTenant,
       deleteTenant,
@@ -3058,7 +3176,9 @@ function PropertyProviderInner({
     deleteRoom,
     addTenant,
     addBooking,
+    updateBooking,
     acceptBooking,
+    acceptAndMoveInBooking,
     cancelBooking,
     updateTenant,
     deleteTenant,

@@ -11,16 +11,15 @@ import {
 } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CancelBookingSheet } from '@/components/bookings/cancel-booking-sheet';
 import {
   ActionNoticeModal,
   type ActionNotice,
@@ -44,7 +43,7 @@ export default function BookingDetailsScreen() {
     tenants,
     movedOutTenants,
     bookings,
-    acceptBooking,
+    acceptAndMoveInBooking,
     cancelBooking,
   } = usePropertySelection();
 
@@ -56,7 +55,6 @@ export default function BookingDetailsScreen() {
 
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [cancelModalVisible, setCancelModalVisible] = useState(false);
-  const [cancelReason, setCancelReason] = useState('');
 
   const property = useMemo(
     () => (booking ? properties.find((p) => p.id === booking.propertyId) ?? null : null),
@@ -137,7 +135,7 @@ export default function BookingDetailsScreen() {
     [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() || undefined;
 
   const handleAccept = () => {
-    const result = acceptBooking(booking.id, {
+    const result = acceptAndMoveInBooking(booking.id, {
       actorName,
     });
     if (!result.ok) {
@@ -145,13 +143,12 @@ export default function BookingDetailsScreen() {
     }
   };
 
-  const handleConfirmCancel = () => {
+  const handleConfirmCancel = (reason: string | undefined) => {
     const result = cancelBooking(booking.id, {
-      reason: cancelReason.trim() || undefined,
+      reason,
       actorName,
     });
     setCancelModalVisible(false);
-    setCancelReason('');
     if (!result.ok) {
       setNotice({ title: 'Cannot Cancel Booking', message: result.message });
     }
@@ -377,42 +374,12 @@ export default function BookingDetailsScreen() {
         </View>
       </ScrollView>
 
-      {/* Cancel confirmation modal */}
-      <Modal
+      <CancelBookingSheet
         visible={cancelModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCancelModalVisible(false)}>
-        <Pressable
-          style={styles.modalBackdrop}
-          onPress={() => setCancelModalVisible(false)}>
-          <Pressable style={styles.modalCard} onPress={(e) => e.stopPropagation()}>
-            <Text style={styles.modalTitle}>Cancel this booking?</Text>
-            <Text style={styles.modalBody}>
-              This will release the reserved bed for {booking.fullName}. The booking record and history will be preserved.
-            </Text>
-            <TextInput
-              value={cancelReason}
-              onChangeText={setCancelReason}
-              placeholder="Reason (optional)"
-              placeholderTextColor={Colors.light.textMuted}
-              style={styles.modalInput}
-            />
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setCancelModalVisible(false)}
-                style={styles.modalSecondaryBtn}>
-                <Text style={styles.modalSecondaryText}>Keep Booking</Text>
-              </Pressable>
-              <Pressable
-                onPress={handleConfirmCancel}
-                style={styles.modalDangerBtn}>
-                <Text style={styles.modalDangerText}>Confirm Cancel</Text>
-              </Pressable>
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+        booking={booking}
+        onKeep={() => setCancelModalVisible(false)}
+        onConfirmCancel={handleConfirmCancel}
+      />
 
       <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />
     </SafeAreaView>
@@ -675,71 +642,6 @@ const styles = StyleSheet.create({
   timelineMeta: {
     fontSize: 11.5,
     color: Colors.light.textMuted,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: Colors.light.scrim,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: Spacing.four,
-  },
-  modalCard: {
-    width: '100%',
-    backgroundColor: Colors.light.surface,
-    borderRadius: 18,
-    padding: Spacing.four,
-    gap: 12,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: Colors.light.text,
-  },
-  modalBody: {
-    fontSize: 14,
-    color: Colors.light.textSecondary,
-    lineHeight: 20,
-  },
-  modalInput: {
-    height: 44,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: Colors.light.borderStrong,
-    paddingHorizontal: 12,
-    fontSize: 14,
-    color: Colors.light.text,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 4,
-  },
-  modalSecondaryBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: Colors.light.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalSecondaryText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.light.textSecondary,
-  },
-  modalDangerBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: Colors.light.expense,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalDangerText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: Colors.light.surface,
   },
   pressed: {
     opacity: 0.72,

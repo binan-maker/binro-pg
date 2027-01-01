@@ -1,7 +1,6 @@
 import { CalendarDays, Check, X } from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,7 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CollectionDatePickerModal } from '@/components/finance/record-payment-steps';
-import { BrandedSheetBackground } from '@/components/ui/branded-screen-background';
+import { SheetOverlayModal } from '@/components/ui/sheet-overlay-modal';
 import { BrandedBackground, Colors, Spacing } from '@/constants/theme';
 import type { MockProperty } from '@/types/home';
 import {
@@ -199,26 +198,27 @@ export function FinanceFilterSheet({
 
   const bottomPadding = Math.max(insets.bottom, 14);
 
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      statusBarTranslucent
-      onRequestClose={onClose}>
-      <View style={styles.modalRoot}>
-        <Pressable
-          style={styles.backdrop}
-          onPress={onClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close filter sheet"
-        />
+  const handleRequestClose = () => {
+    if (activeDatePicker !== null) {
+      setActiveDatePicker(null);
+      return;
+    }
+    onClose();
+  };
 
-        <View style={[styles.sheet, { paddingBottom: bottomPadding }]}>
-          <BrandedSheetBackground gradientId="financeFilterSheetBgGrad" />
-          <View style={styles.handleWrap}>
-            <View style={styles.handle} />
-          </View>
+  return (
+    <>
+      <SheetOverlayModal
+        visible={visible}
+        onRequestClose={handleRequestClose}
+        onBackdropPress={handleRequestClose}
+        backdropAccessibilityLabel="Close filter sheet"
+        transitionStyle="fade"
+        sheetBackgroundGradientId="financeFilterSheetBgGrad"
+        sheetStyle={[styles.sheet, { paddingBottom: bottomPadding }]}>
+        <View style={styles.handleWrap}>
+          <View style={styles.handle} />
+        </View>
 
           <View style={styles.header}>
             <Text style={styles.title}>{sheetTitle}</Text>
@@ -518,28 +518,19 @@ export function FinanceFilterSheet({
               <Text style={styles.applyBtnText}>Apply filters</Text>
             </Pressable>
           </View>
-        </View>
+      </SheetOverlayModal>
 
-        <CollectionDatePickerModal
-          visible={activeDatePicker !== null}
-          value={activeDatePicker === 'from' ? draft.customFrom : draft.customTo}
-          onSelect={handleSelectDate}
-          onClose={() => setActiveDatePicker(null)}
-        />
-      </View>
-    </Modal>
+      <CollectionDatePickerModal
+        visible={visible && activeDatePicker !== null}
+        value={activeDatePicker === 'from' ? draft.customFrom : draft.customTo}
+        onSelect={handleSelectDate}
+        onClose={() => setActiveDatePicker(null)}
+      />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  modalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(15, 23, 42, 0.42)',
-  },
   sheet: {
     backgroundColor: BrandedBackground.baseColor,
     borderTopLeftRadius: 24,

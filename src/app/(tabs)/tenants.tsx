@@ -13,7 +13,7 @@ import {
   Users,
   Zap,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Linking,
   type NativeScrollEvent,
@@ -27,7 +27,9 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BookingReviewSheet } from '@/components/bookings/booking-review-sheet';
 import { BookingsFilterSheet } from '@/components/bookings/bookings-filter-sheets';
+import { CancelBookingSheet } from '@/components/bookings/cancel-booking-sheet';
 import { FinanceSearchBar } from '@/components/finance/finance-search-bar';
 import {
   ActionNoticeModal,
@@ -52,6 +54,7 @@ import {
   StickyHeaderSurface,
 } from '@/components/ui/sticky-header-surface';
 import { BrandedBackground, Colors, MaxContentWidth, Spacing, Typography } from '@/constants/theme';
+import { useAuth } from '@/context/auth-context';
 import { usePropertySelection } from '@/context/property-context';
 import { MOCK_TENANTS } from '@/data/mock-home-data';
 import {
@@ -94,6 +97,7 @@ export default function TenantsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const fabBottomOffset = Math.max(insets.bottom, 10) + 86;
+  const { profile } = useAuth();
   const {
     isDemoMode,
     properties,
@@ -107,6 +111,8 @@ export default function TenantsScreen() {
     selectProperty,
     openAddPropertyModal,
     financialRecords,
+    acceptAndMoveInBooking,
+    cancelBooking,
   } = usePropertySelection();
 
   const [activeSection, setActiveSection] = useState<TenantsSectionTab>('tenants');
@@ -121,10 +127,28 @@ export default function TenantsScreen() {
   const [tenantFilterSheetVisible, setTenantFilterSheetVisible] = useState(false);
   const [bookingFilterSheetVisible, setBookingFilterSheetVisible] = useState(false);
   const [propertySheetVisible, setPropertySheetVisible] = useState(false);
+  const [reviewBookingId, setReviewBookingId] = useState<string | null>(null);
+  const [cancelBookingId, setCancelBookingId] = useState<string | null>(null);
+  const pendingCancelBookingIdRef = useRef<string | null>(null);
   const [notice, setNotice] = useState<ActionNotice | null>(null);
   const [isLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
+
+  const actorName =
+    [profile?.first_name, profile?.last_name].filter(Boolean).join(' ').trim() || undefined;
+  const reviewBooking = useMemo(
+    () => (reviewBookingId ? bookings.find((b) => b.id === reviewBookingId) ?? null : null),
+    [bookings, reviewBookingId]
+  );
+  const cancelTargetBooking = useMemo(
+    () => (cancelBookingId ? bookings.find((b) => b.id === cancelBookingId) ?? null : null),
+    [bookings, cancelBookingId]
+  );
+  const reviewPropertyName = useMemo(() => {
+    if (!reviewBooking) return 'Property';
+    return properties.find((p) => p.id === reviewBooking.propertyId)?.name ?? 'Property';
+  }, [properties, reviewBooking]);
 
   const activeTenantFilterCount = useMemo(
     () => countActiveTenantFilters(tenantFilters),
@@ -322,12 +346,15 @@ export default function TenantsScreen() {
   const handlePressNewBooking = () => {
     if (selectedPropertyId && selectedPropertyId !== ALL_PROPERTIES_ID) {
       router.push({
-        pathname: '/bookings/new',
-        params: { propertyId: selectedPropertyId },
+        pathname: '/tenants/add-tenant',
+        params: { mode: 'booking', propertyId: selectedPropertyId },
       });
       return;
     }
-    router.push('/bookings/new');
+    router.push({
+      pathname: '/tenants/add-tenant',
+      params: { mode: 'booking' },
+    });
   };
 
   const hasProperties = properties.length > 0;
@@ -744,12 +771,7 @@ export default function TenantsScreen() {
                               </Text>
                             </View>
                             <Pressable
-                              onPress={() =>
-                                router.push({
-                                  pathname: '/bookings/[bookingId]',
-                                  params: { bookingId: booking.id },
-                                })
-                              }
+                              onPress={() => setReviewBookingId(booking.id)}
                               accessibilityRole="button"
                               accessibilityLabel={`Review booking for ${booking.fullName}`}
                               style={({ pressed }) => [
@@ -827,6 +849,69 @@ export default function TenantsScreen() {
         availableRooms={availableRoomNumbers}
         onApply={setBookingFilters}
         onClose={() => setBookingFilterSheetVisible(false)}
+      />
+
+      <BookingReviewSheet
+        visible={reviewBookingId !== null && reviewBooking !== null}
+        booking={reviewBooking}
+        propertyName={reviewPropertyName}
+        onClose={() => {
+          pendingCancelBookingIdRef.current = null;
+          setReviewBookingId(null);
+        }}
+        onDismiss={() => {
+          const nextCancelId = pendingCancelBookingIdRef.current;
+          if (nextCancelId) {
+            pendingCancelBookingIdRef.current = null;
+            setCancelBookingId(nextCancelId);
+          }
+        }}
+        onAccept={(booking) => {
+          const result = acceptAndMoveInBooking(booking.id, { actorName });
+          if (!result.ok) {
+            setReviewBookingId(null);
+            setNotice({ title: 'Cannot Accept Booking', message: result.message });
+            return;
+          }
+          setReviewBookingId(null);
+        }}
+        onRequestCancel={(booking) => {
+          pendingCancelBookingIdRef.current = booking.id;
+          setReviewBookingId(null);
+        }}
+        onEdit={(booking) => {
+          pendingCancelBookingIdRef.current = null;
+          setReviewBookingId(null);
+          router.push({
+            pathname: '/tenants/add-tenant',
+            params: { mode: 'booking', editBookingId: booking.id },
+          });
+        }}
+        onViewTenant={(tenantId) => {
+          pendingCancelBookingIdRef.current = null;
+          setReviewBookingId(null);
+          router.push({
+            pathname: '/tenants/[tenantId]',
+            params: { tenantId },
+          });
+        }}
+      />
+
+      <CancelBookingSheet
+        visible={cancelBookingId !== null && cancelTargetBooking !== null}
+        booking={cancelTargetBooking}
+        onKeep={() => setCancelBookingId(null)}
+        onConfirmCancel={(reason) => {
+          if (!cancelTargetBooking) return;
+          const result = cancelBooking(cancelTargetBooking.id, {
+            reason,
+            actorName,
+          });
+          setCancelBookingId(null);
+          if (!result.ok) {
+            setNotice({ title: 'Cannot Cancel Booking', message: result.message });
+          }
+        }}
       />
 
       <ActionNoticeModal notice={notice} onClose={() => setNotice(null)} />

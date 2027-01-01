@@ -527,6 +527,7 @@ export type SearchResultItem = {
   title: string;
   subtitle: string;
   propertyId: string;
+  avatarUri?: string;
 };
 
 export type HomeDataset = {

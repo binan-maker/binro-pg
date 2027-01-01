@@ -23,6 +23,10 @@ export function SignOutConfirmModal({
   onCancel,
   onConfirm,
 }: SignOutConfirmModalProps) {
+  if (!visible) {
+    return null;
+  }
+
   return (
     <Modal
       visible={visible}

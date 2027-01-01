@@ -1,61 +1,96 @@
 import { Image } from 'expo-image';
 import * as SplashScreen from 'expo-splash-screen';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Dimensions, StyleSheet, View } from 'react-native';
-import Animated, { Easing, Keyframe } from 'react-native-reanimated';
-import { scheduleOnRN } from 'react-native-worklets';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  Keyframe,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { ThreeDotLoader } from '@/components/ui/three-dot-loader';
+import { BrandedBackground } from '@/constants/theme';
+import {
+  trackSplashScreenHidden,
+  trackSplashScreenShown,
+} from '@/lib/launch-analytics';
 
 const INITIAL_SCALE_FACTOR = Dimensions.get('screen').height / 90;
 const DURATION = 600;
+const MAX_SPLASH_HOLD_MS = 5000;
 
-export function AnimatedSplashOverlay() {
+let hasSplashCompleted = false;
+
+export function AnimatedSplashOverlay({
+  readyToDismiss = true,
+}: {
+  readyToDismiss?: boolean;
+}) {
+  const [nativeHidden, setNativeHidden] = useState(hasSplashCompleted);
+  const [timedOut, setTimedOut] = useState(false);
   const [animate, setAnimate] = useState(false);
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(!hasSplashCompleted);
+  const hideRequestedRef = useRef(hasSplashCompleted);
+  const overlayOpacity = useSharedValue(1);
 
-  if (!visible) return null;
+  useEffect(() => {
+    if (hasSplashCompleted) return;
+    trackSplashScreenShown();
+  }, []);
 
-  const splashKeyframe = new Keyframe({
-    0: {
-      transform: [{ scale: 1 }],
-      opacity: 1,
-    },
-    20: {
-      opacity: 1,
-    },
-    70: {
-      opacity: 0,
-      easing: Easing.elastic(0.7),
-    },
-    100: {
-      opacity: 0,
-      transform: [{ scale: 1 }],
-      easing: Easing.elastic(0.7),
-    },
-  });
+  useEffect(() => {
+    if (hasSplashCompleted || animate || readyToDismiss) return;
+    const timer = setTimeout(() => {
+      setTimedOut(true);
+    }, MAX_SPLASH_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [animate, readyToDismiss]);
 
-  const image = <Image style={styles.image} source={require('../../assets/images/expo-logo.png')} />;
+  useEffect(() => {
+    if (hasSplashCompleted || animate || !nativeHidden) return;
+    if (!readyToDismiss && !timedOut) return;
+    trackSplashScreenHidden();
+    setAnimate(true);
+  }, [animate, nativeHidden, readyToDismiss, timedOut]);
 
-  return animate ? (
+  useEffect(() => {
+    if (!animate || !visible) return;
+    overlayOpacity.value = withTiming(0, {
+      duration: DURATION,
+      easing: Easing.out(Easing.cubic),
+    });
+    const unmountTimer = setTimeout(() => {
+      hasSplashCompleted = true;
+      setVisible(false);
+    }, DURATION + 80);
+    return () => {
+      clearTimeout(unmountTimer);
+      cancelAnimation(overlayOpacity);
+    };
+  }, [animate, overlayOpacity, visible]);
+
+  const fadeStyle = useAnimatedStyle(() => ({
+    opacity: overlayOpacity.value,
+  }));
+
+  if (!visible || hasSplashCompleted) return null;
+
+  return (
     <Animated.View
-      entering={splashKeyframe.duration(DURATION).withCallback((finished) => {
-        'worklet';
-        if (finished) {
-          scheduleOnRN(setVisible, false);
-        }
-      })}
-      style={styles.splashOverlay}>
-      {image}
-    </Animated.View>
-  ) : (
-    <View
+      pointerEvents={animate ? 'none' : 'auto'}
       onLayout={() => {
+        if (hideRequestedRef.current) return;
+        hideRequestedRef.current = true;
         SplashScreen.hideAsync().finally(() => {
-          setAnimate(true);
+          setNativeHidden(true);
         });
       }}
-      style={styles.splashOverlay}>
-      {image}
-    </View>
+      style={[styles.splashOverlay, fadeStyle]}>
+      <ThreeDotLoader />
+    </Animated.View>
   );
 }
 
@@ -140,7 +175,7 @@ const styles = StyleSheet.create({
   },
   splashOverlay: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: '#2563EB',
+    backgroundColor: BrandedBackground.baseColor,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1000,

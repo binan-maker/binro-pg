@@ -207,19 +207,19 @@ export function LoginScreen() {
       </ScrollView>
 
       {/* In-screen Legal Notice Modal (matches placeholder screens; no auth bypass) */}
-      <Modal
-        visible={activeDoc !== null}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setActiveLegalDoc(null)}>
-        <View style={styles.modalBackdrop}>
-          <Pressable
-            style={styles.modalScrimPress}
-            onPress={() => setActiveLegalDoc(null)}
-            accessibilityLabel="Close legal notice"
-          />
-          {activeDoc ? (
+      {activeDoc ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setActiveLegalDoc(null)}>
+          <View style={styles.modalBackdrop}>
+            <Pressable
+              style={styles.modalScrimPress}
+              onPress={() => setActiveLegalDoc(null)}
+              accessibilityLabel="Close legal notice"
+            />
             <View style={styles.modalCard} accessibilityRole="alert">
               <View style={styles.modalHeader}>
                 <View style={styles.modalIconWrap}>
@@ -257,9 +257,9 @@ export function LoginScreen() {
                 <Text style={styles.modalButtonText}>Close</Text>
               </Pressable>
             </View>
-          ) : null}
-        </View>
-      </Modal>
+          </View>
+        </Modal>
+      ) : null}
     </SafeAreaView>
   );
 }

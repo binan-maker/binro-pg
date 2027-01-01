@@ -13,6 +13,7 @@ export default function SettingsLayout() {
       <Stack.Screen name="edit-profile" />
       <Stack.Screen name="business-profile" />
       <Stack.Screen name="security-and-activity" />
+      <Stack.Screen name="launch-metrics" />
       <Stack.Screen name="account-data-removal" />
       <Stack.Screen name="general/index" />
       <Stack.Screen name="general/preferences" />

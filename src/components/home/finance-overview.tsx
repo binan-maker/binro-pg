@@ -434,61 +434,63 @@ export function FinanceOverview({
         </View>
       )}
 
-      <Modal
-        visible={menuVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMenuVisible(false)}>
-        <View style={styles.modalRoot}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setMenuVisible(false)}
-            accessibilityLabel="Close filter menu"
-          />
-          <View
-            style={[
-              styles.dropdownMenu,
-              {
-                top: anchor.top,
-                right: anchor.right,
-                width: dropdownWidth,
-              },
-            ]}>
-            {FILTER_OPTIONS.map((option, index) => {
-              const active = selectedFilter === option.id;
-              const isLast = index === FILTER_OPTIONS.length - 1;
-              return (
-                <Pressable
-                  key={option.id}
-                  onPress={() => {
-                    onChangeFilter(option.id);
-                    setMenuVisible(false);
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: active, selected: active }}
-                  style={({ pressed }) => [
-                    styles.menuItem,
-                    active ? styles.menuItemActive : styles.menuItemInactive,
-                    !isLast && styles.menuDivider,
-                    pressed && styles.menuPressed,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.menuItemText,
-                      active ? styles.menuItemTextActive : styles.menuItemTextInactive,
-                    ]}
-                    numberOfLines={1}>
-                    {option.label}
-                  </Text>
-                  {active ? (
-                    <Check size={15} color={Colors.light.primary} strokeWidth={2.2} />
-                  ) : null}
-                </Pressable>
-              );
-            })}
+      {menuVisible ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setMenuVisible(false)}>
+          <View style={styles.modalRoot}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setMenuVisible(false)}
+              accessibilityLabel="Close filter menu"
+            />
+            <View
+              style={[
+                styles.dropdownMenu,
+                {
+                  top: anchor.top,
+                  right: anchor.right,
+                  width: dropdownWidth,
+                },
+              ]}>
+              {FILTER_OPTIONS.map((option, index) => {
+                const active = selectedFilter === option.id;
+                const isLast = index === FILTER_OPTIONS.length - 1;
+                return (
+                  <Pressable
+                    key={option.id}
+                    onPress={() => {
+                      onChangeFilter(option.id);
+                      setMenuVisible(false);
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: active, selected: active }}
+                    style={({ pressed }) => [
+                      styles.menuItem,
+                      active ? styles.menuItemActive : styles.menuItemInactive,
+                      !isLast && styles.menuDivider,
+                      pressed && styles.menuPressed,
+                    ]}>
+                    <Text
+                      style={[
+                        styles.menuItemText,
+                        active ? styles.menuItemTextActive : styles.menuItemTextInactive,
+                      ]}
+                      numberOfLines={1}>
+                      {option.label}
+                    </Text>
+                    {active ? (
+                      <Check size={15} color={Colors.light.primary} strokeWidth={2.2} />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
-        </View>
-      </Modal>
+        </Modal>
+      ) : null}
     </View>
   );
 }

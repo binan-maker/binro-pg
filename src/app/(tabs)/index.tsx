@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
   Linking,
   Platform,
   Pressable,
@@ -18,7 +19,7 @@ import {
   type ActionNotice,
 } from '@/components/home/action-notice-modal';
 import { FinanceOverview } from '@/components/home/finance-overview';
-import { GlobalSearchBar } from '@/components/home/global-search-bar';
+import { GlobalSearchBar, HomeSearchResults } from '@/components/home/global-search-bar';
 import { HomeHeader } from '@/components/home/home-header';
 import {
   HomeErrorState,
@@ -45,6 +46,11 @@ import { BINRO_WHATSAPP_SUPPORT_URL } from '@/constants/support';
 import { BrandedBackground, Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 import { usePropertySelection } from '@/context/property-context';
 import { useOwnerProfileSettings } from '@/hooks/use-owner-profile-settings';
+import {
+  trackAppLaunchFailed,
+  trackHomeLoadingStarted,
+  trackHomeScreenReady,
+} from '@/lib/launch-analytics';
 import { getVerifiedFirstName } from '@/lib/onboarding';
 import { getVacantBeds } from '@/lib/room-form';
 import { getStaffAssignedPropertyIds, evaluateStaffPropertyAccess } from '@/lib/staff';
@@ -61,7 +67,11 @@ import {
   computeQuickViewSummary,
   filterByProperty,
 } from '@/utils/finance';
-import { searchHomeRecords } from '@/utils/search';
+import {
+  searchHomeActions,
+  searchHomeRecords,
+  type HomeSearchActionItem,
+} from '@/utils/search';
 import { computeTenantDepositBook } from '@/utils/tenant-details';
 import { buildTenantStatusSections, computeTenantsSummary } from '@/utils/tenants';
 
@@ -131,6 +141,40 @@ export default function HomeScreen() {
   const [isLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
+  const homeBodyReadyReportedRef = useRef(false);
+  const scrollViewRef = useRef<ScrollView>(null);
+
+  useEffect(() => {
+    if (!ownerId || isDemoMode) return;
+    trackHomeLoadingStarted(ownerId);
+  }, [ownerId, isDemoMode]);
+
+  useEffect(() => {
+    if (errorMessage) {
+      trackAppLaunchFailed('home', 'home_error', ownerId ?? null);
+    }
+  }, [errorMessage, ownerId]);
+
+  const handleHomeBodyLayout = () => {
+    if (homeBodyReadyReportedRef.current || !ownerId || isDemoMode || isLoading || errorMessage) {
+      return;
+    }
+    homeBodyReadyReportedRef.current = true;
+    const targetOwnerId = ownerId;
+    const idleFn = (
+      globalThis as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      }
+    ).requestIdleCallback;
+
+    requestAnimationFrame(() => {
+      if (typeof idleFn === 'function') {
+        idleFn(() => trackHomeScreenReady(targetOwnerId), { timeout: 500 });
+      } else {
+        setTimeout(() => trackHomeScreenReady(targetOwnerId), 0);
+      }
+    });
+  };
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const next = event.nativeEvent.contentOffset.y > 4;
@@ -261,9 +305,22 @@ export default function HomeScreen() {
     };
   }, [activeDataset, activeTenantStatuses, movedOutTenants, effectiveSelectedPropertyId]);
 
+  const hasSearchQuery = searchQuery.trim().length > 0;
+
+  useEffect(() => {
+    if (hasSearchQuery) {
+      scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [hasSearchQuery]);
+
   const searchResults = useMemo(
     () => searchHomeRecords(searchQuery, effectiveSelectedPropertyId, activeDataset),
     [searchQuery, effectiveSelectedPropertyId, activeDataset]
+  );
+
+  const searchActionResults = useMemo(
+    () => searchHomeActions(searchQuery, hasStaffPermission),
+    [searchQuery, hasStaffPermission]
   );
 
   const navigateToFinanceSection = (section: FinanceSection) => {
@@ -291,22 +348,123 @@ export default function HomeScreen() {
   };
 
   const handleSelectSearchResult = (item: SearchResultItem) => {
+    Keyboard.dismiss();
     if (item.kind === 'tenant') {
-      setNotice({
-        title: item.title,
-        message: `${item.subtitle}\n\nThe Tenant Details screen route has not been created yet.`,
+      if (!requirePermission('viewTenants', 'view tenant details')) return;
+      setSearchQuery('');
+      router.push({
+        pathname: '/tenants/[tenantId]',
+        params: { tenantId: item.id },
       });
       return;
     }
     if (item.kind === 'room') {
-      setNotice({
-        title: item.title,
-        message: `${item.subtitle}\n\nThe Room Details screen route has not been created yet.`,
+      if (!requirePermission('viewProperties', 'view room details')) return;
+      setSearchQuery('');
+      router.push({
+        pathname: '/property/[roomId]',
+        params: { roomId: item.id },
       });
       return;
     }
     selectProperty(item.propertyId);
     setSearchQuery('');
+  };
+
+  const handleSelectSearchAction = (action: HomeSearchActionItem) => {
+    Keyboard.dismiss();
+    if (action.permission && !requirePermission(action.permission, action.title.toLowerCase())) {
+      return;
+    }
+    const propertyParams =
+      effectiveSelectedPropertyId && effectiveSelectedPropertyId !== 'all'
+        ? { propertyId: effectiveSelectedPropertyId }
+        : undefined;
+
+    setSearchQuery('');
+
+    switch (action.id) {
+      case 'add-tenant':
+        router.push(
+          propertyParams
+            ? { pathname: '/tenants/add-tenant', params: propertyParams }
+            : '/tenants/add-tenant'
+        );
+        return;
+      case 'record-payment':
+        router.push(
+          propertyParams
+            ? { pathname: '/finance/record-payment', params: propertyParams }
+            : '/finance/record-payment'
+        );
+        return;
+      case 'add-due':
+        router.push(
+          propertyParams
+            ? { pathname: '/finance/add-due', params: propertyParams }
+            : '/finance/add-due'
+        );
+        return;
+      case 'add-expense':
+        router.push('/finance/add-expense');
+        return;
+      case 'view-dues':
+        navigateToFinanceSection('due');
+        return;
+      case 'view-collections':
+        navigateToFinanceSection('collection');
+        return;
+      case 'view-expenses':
+        navigateToFinanceSection('expenses');
+        return;
+      case 'view-tenants':
+        router.navigate('/(tabs)/tenants');
+        return;
+      case 'add-room':
+        router.push('/property/add-room');
+        return;
+      case 'property-details':
+        router.navigate('/(tabs)/property');
+        return;
+      case 'new-booking':
+        router.push({
+          pathname: '/tenants/add-tenant',
+          params: { mode: 'booking', ...(propertyParams ?? {}) },
+        });
+        return;
+      case 'move-in-history':
+        router.push('/bookings/history');
+        return;
+      case 'manage-staff':
+        router.push(
+          propertyParams
+            ? { pathname: '/staff', params: propertyParams }
+            : '/staff'
+        );
+        return;
+      case 'invite-staff':
+        router.push(
+          propertyParams
+            ? { pathname: '/staff/add-staff', params: propertyParams }
+            : '/staff/add-staff'
+        );
+        return;
+      case 'notifications':
+        router.push('/notifications');
+        return;
+      case 'settings':
+        router.navigate('/settings');
+        return;
+      case 'edit-profile':
+        router.push('/settings/edit-profile');
+        return;
+      case 'business-profile':
+        router.push('/settings/business-profile');
+        return;
+      case 'help-support':
+        router.push('/settings/support');
+        return;
+    }
   };
 
   const handleQuickAction = (actionId: QuickActionId) => {
@@ -420,14 +578,13 @@ export default function HomeScreen() {
           <GlobalSearchBar
             query={searchQuery}
             onChangeQuery={setSearchQuery}
-            results={searchResults}
-            onSelectResult={handleSelectSearchResult}
           />
         </View>
       </View>
 
       <View style={styles.scrollArea}>
         <ScrollView
+          ref={scrollViewRef}
           style={styles.scrollView}
           contentContainerStyle={[
             styles.scrollContent,
@@ -436,11 +593,21 @@ export default function HomeScreen() {
           onScroll={handleScroll}
           scrollEventThrottle={32}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}>
           <BrandedBodyFade gradientId="homeBodyTopGradient" />
 
-          <View style={styles.bodyInner}>
-            {isLoading ? (
+          <View style={styles.bodyInner} onLayout={handleHomeBodyLayout}>
+            {hasSearchQuery ? (
+              <HomeSearchResults
+                query={searchQuery}
+                records={searchResults}
+                actions={searchActionResults}
+                onSelectRecord={handleSelectSearchResult}
+                onSelectAction={handleSelectSearchAction}
+                onClearQuery={() => setSearchQuery('')}
+              />
+            ) : isLoading ? (
               <View style={styles.paddedBlock}>
                 <HomeLoadingState />
               </View>
@@ -552,18 +719,20 @@ export default function HomeScreen() {
         {isScrolled ? <BrandedScrolledEdgeFade gradientId="homeScrolledEdgeFade" /> : null}
       </View>
 
-      <Pressable
-        onPress={handlePressWhatsAppSupport}
-        accessibilityRole="button"
-        accessibilityLabel="Contact BinRo PG Support on WhatsApp"
-        accessibilityHint="Opens WhatsApp chat with BinRo PG Support"
-        style={({ pressed }) => [
-          styles.whatsappFab,
-          { bottom: Math.max(insets.bottom, 10) + 90 },
-          pressed && styles.whatsappFabPressed,
-        ]}>
-        <WhatsAppLogo size={31} variant="official" bubbleColor="#FFFFFF" />
-      </Pressable>
+      {!hasSearchQuery ? (
+        <Pressable
+          onPress={handlePressWhatsAppSupport}
+          accessibilityRole="button"
+          accessibilityLabel="Contact BinRo PG Support on WhatsApp"
+          accessibilityHint="Opens WhatsApp chat with BinRo PG Support"
+          style={({ pressed }) => [
+            styles.whatsappFab,
+            { bottom: Math.max(insets.bottom, 10) + 90 },
+            pressed && styles.whatsappFabPressed,
+          ]}>
+          <WhatsAppLogo size={31} variant="official" bubbleColor="#FFFFFF" />
+        </Pressable>
+      ) : null}
 
       <PropertySelectionSheet
         visible={isPropertySheetVisible}

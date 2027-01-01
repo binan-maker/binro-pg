@@ -791,6 +791,298 @@ export function linkBookingToMovedInTenant(params: {
   return { ok: true, booking: updated };
 }
 
+/**
+ * Updates an existing pending booking in place without creating duplicates.
+ * Validates ownership, editable status, property/room relationship, and bed availability.
+ */
+export function updateBookingRecord(params: {
+  booking: BookingRecord;
+  input: AddBookingInput;
+  properties: readonly MockProperty[];
+  rooms: readonly MockRoom[];
+  activeTenants: readonly MockTenant[];
+  movedOutTenants: readonly MovedOutTenantRecord[];
+  bookings: readonly BookingRecord[];
+  currentOwnerId?: string | null;
+  isDemoMode: boolean;
+  updatedAt?: string;
+}): BookingActionResult {
+  const ownerCheck = checkBookingOwnerAccess({
+    booking: params.booking,
+    currentOwnerId: params.currentOwnerId,
+    isDemoMode: params.isDemoMode,
+  });
+  if (!ownerCheck.ok) {
+    return ownerCheck;
+  }
+
+  if (params.booking.linkedTenantId) {
+    return {
+      ok: false,
+      message: 'This booking has already moved in as a tenant and cannot be edited.',
+    };
+  }
+  if (params.booking.status === 'cancelled') {
+    return {
+      ok: false,
+      message: 'Cancelled bookings cannot be edited.',
+    };
+  }
+
+  const errors: BookingFormErrors = {};
+  const fullName = params.input.fullName.trim();
+  if (fullName.length < 2) {
+    errors.fullName = 'Enter the guest name (at least 2 characters).';
+  }
+
+  const phoneCountryCode = (params.input.phoneCountryCode ?? params.booking.phoneCountryCode ?? '+91').trim() || '+91';
+  const phoneDigits = sanitizePhoneDigits(params.input.phoneNumber ?? '');
+  if (phoneDigits.length !== 10) {
+    errors.phoneNumber = 'Enter a valid 10-digit mobile number.';
+  }
+
+  const email = normalizeOptionalEmail(params.input.email);
+  if (email && !EMAIL_REGEX.test(email)) {
+    errors.email = 'Enter a valid email address or leave it blank.';
+  }
+
+  const bookingDate = params.booking.bookingDate;
+  const expectedMoveInDate = params.input.expectedMoveInDate?.trim() || '';
+  if (!isValidDateString(expectedMoveInDate)) {
+    errors.expectedMoveInDate = 'Select a valid expected move-in date.';
+  } else if (isValidDateString(bookingDate) && expectedMoveInDate < bookingDate) {
+    errors.expectedMoveInDate = 'Expected move-in date cannot be before the booking date.';
+  }
+
+  const relationship = validateTenantPropertyRoomRelationship({
+    propertyId: params.input.propertyId?.trim() || '',
+    roomId: params.input.roomId?.trim() || '',
+    properties: params.properties,
+    rooms: params.rooms,
+  });
+  if (!relationship.ok) {
+    if (!params.input.propertyId?.trim()) {
+      errors.propertyId = relationship.message;
+    } else {
+      errors.roomId = relationship.message;
+    }
+  }
+
+  if (Object.keys(errors).length > 0 || !relationship.ok) {
+    const firstMsg = Object.values(errors)[0] ?? 'Please review the booking details.';
+    return { ok: false, message: firstMsg, errors };
+  }
+
+  const targetRoom = relationship.room;
+  const requestedBed = params.input.bedLabel?.trim() || undefined;
+  const occupancy = getRoomBedOccupancySnapshot({
+    room: targetRoom,
+    activeTenants: params.activeTenants,
+    movedOutTenants: params.movedOutTenants,
+    bookings: params.bookings,
+    excludeBookingId: params.booking.id,
+  });
+
+  if (occupancy.freeBeds <= 0) {
+    return {
+      ok: false,
+      message: `Room ${targetRoom.roomNumber} has no available beds right now.`,
+      errors: { roomId: `Room ${targetRoom.roomNumber} is currently full.` },
+    };
+  }
+
+  if (requestedBed && bedLabelMatchesTakenSet(requestedBed, occupancy.takenBedLabels)) {
+    return {
+      ok: false,
+      message: `${requestedBed} in Room ${targetRoom.roomNumber} is already occupied or reserved.`,
+      errors: { bedLabel: `${requestedBed} is already taken.` },
+    };
+  }
+
+  const updatedAt = params.updatedAt ?? new Date().toISOString();
+  const expectedRentAmount = parseOptionalAmount(params.input.expectedRentAmount);
+  const expectedDepositAmount = parseOptionalAmount(params.input.expectedDepositAmount);
+
+  const updated: BookingRecord = {
+    ...params.booking,
+    ownerId: ownerCheck.ownerId,
+    propertyId: relationship.property.id,
+    roomId: targetRoom.id,
+    roomNumber: targetRoom.roomNumber,
+    bedLabel: requestedBed,
+    fullName,
+    phoneCountryCode,
+    phoneNumber: phoneDigits,
+    phone: formatBookingPhone(phoneCountryCode, phoneDigits),
+    email: email || undefined,
+    gender: params.input.gender,
+    rentalType: params.input.rentalType,
+    expectedRentAmount,
+    expectedDepositAmount,
+    expectedMoveInDate,
+    notes: params.input.notes?.trim() || undefined,
+    updatedAt,
+  };
+
+  return { ok: true, booking: updated };
+}
+
+/**
+ * Atomically validates and prepares accepting a booking and moving the guest
+ * directly into the existing "Moved In" state with a linked tenant record.
+ * Prevents duplicate tenants, double-allocation, and invalid transitions.
+ */
+export function prepareBookingDirectMoveIn(params: {
+  booking: BookingRecord;
+  properties: readonly MockProperty[];
+  rooms: readonly MockRoom[];
+  activeTenants: readonly MockTenant[];
+  movedOutTenants: readonly MovedOutTenantRecord[];
+  bookings: readonly BookingRecord[];
+  currentOwnerId?: string | null;
+  isDemoMode: boolean;
+  excludedTenantIds?: ReadonlySet<string>;
+  timestamp?: string;
+  todayISO?: string;
+  actorName?: string;
+}):
+  | { ok: true; booking: BookingRecord; tenant: MockTenant }
+  | { ok: false; message: string } {
+  const ownerCheck = checkBookingOwnerAccess({
+    booking: params.booking,
+    currentOwnerId: params.currentOwnerId,
+    isDemoMode: params.isDemoMode,
+  });
+  if (!ownerCheck.ok) return ownerCheck;
+
+  if (params.booking.linkedTenantId) {
+    return {
+      ok: false,
+      message: 'This booking has already moved in as a tenant.',
+    };
+  }
+  if (params.booking.status === 'cancelled') {
+    return {
+      ok: false,
+      message: 'Cancelled bookings cannot be accepted.',
+    };
+  }
+
+  const relationship = validateTenantPropertyRoomRelationship({
+    propertyId: params.booking.propertyId,
+    roomId: params.booking.roomId,
+    properties: params.properties,
+    rooms: params.rooms,
+  });
+  if (!relationship.ok) {
+    return { ok: false, message: relationship.message };
+  }
+
+  const timestamp = params.timestamp ?? new Date().toISOString();
+  const moveInDate =
+    params.booking.expectedMoveInDate && isValidDateString(params.booking.expectedMoveInDate)
+      ? params.booking.expectedMoveInDate
+      : params.todayISO ?? getTodayDateString();
+
+  let acceptedBooking: BookingRecord = params.booking;
+  if (params.booking.status === 'pending') {
+    const acceptResult = evaluateBookingAcceptance({
+      booking: params.booking,
+      properties: params.properties,
+      rooms: params.rooms,
+      activeTenants: params.activeTenants,
+      movedOutTenants: params.movedOutTenants,
+      bookings: params.bookings,
+      currentOwnerId: params.currentOwnerId,
+      isDemoMode: params.isDemoMode,
+      acceptedAt: timestamp,
+      actorName: params.actorName,
+    });
+    if (!acceptResult.ok) {
+      return { ok: false, message: acceptResult.message };
+    }
+    acceptedBooking = acceptResult.booking;
+  }
+
+  const targetRoom = relationship.room;
+  const activeInRoom = params.activeTenants.filter(
+    (tenant) =>
+      !params.excludedTenantIds?.has(tenant.id) &&
+      (tenant.roomId === targetRoom.id ||
+        (!tenant.roomId &&
+          tenant.propertyId === targetRoom.propertyId &&
+          tenant.roomNumber === targetRoom.roomNumber))
+  );
+
+  const allocation = allocateBedWithBookingHolds({
+    room: targetRoom,
+    activeTenantsForRoom: activeInRoom,
+    movedOutTenants: params.movedOutTenants,
+    bookings: params.bookings,
+    excludeBookingId: acceptedBooking.id,
+    excludedTenantIds: params.excludedTenantIds,
+    preferredBedLabel: acceptedBooking.bedLabel,
+  });
+  if (!allocation.ok) {
+    return { ok: false, message: allocation.error };
+  }
+
+  const existingTenantIds = new Set<string>([
+    ...params.activeTenants.map((item) => item.id),
+    ...params.movedOutTenants.map((item) => item.id),
+  ]);
+  const tenantId = generateTenantId(existingTenantIds);
+  const rentAmount =
+    typeof acceptedBooking.expectedRentAmount === 'number' &&
+    Number.isFinite(acceptedBooking.expectedRentAmount) &&
+    acceptedBooking.expectedRentAmount >= 0
+      ? Math.round(acceptedBooking.expectedRentAmount)
+      : 0;
+  const securityDeposit =
+    typeof acceptedBooking.expectedDepositAmount === 'number' &&
+    Number.isFinite(acceptedBooking.expectedDepositAmount) &&
+    acceptedBooking.expectedDepositAmount >= 0
+      ? Math.round(acceptedBooking.expectedDepositAmount)
+      : 0;
+
+  const newTenant: MockTenant = {
+    id: tenantId,
+    ownerId: ownerCheck.ownerId,
+    propertyId: relationship.property.id,
+    roomId: targetRoom.id,
+    roomNumber: targetRoom.roomNumber,
+    bedLabel: allocation.bedLabel,
+    name: acceptedBooking.fullName,
+    ...(acceptedBooking.gender ? { gender: acceptedBooking.gender } : {}),
+    phoneCountryCode: acceptedBooking.phoneCountryCode || '+91',
+    phoneNumber: acceptedBooking.phoneNumber,
+    phone: acceptedBooking.phone,
+    email: normalizeOptionalEmail(acceptedBooking.email),
+    joiningDate: moveInDate,
+    ...(acceptedBooking.rentalType ? { rentalType: acceptedBooking.rentalType } : {}),
+    rentAmount,
+    rentAmountPaise: rentAmount * 100,
+    securityDeposit,
+    securityDepositPaise: securityDeposit * 100,
+    createdAt: timestamp,
+  };
+
+  const linkResult = linkBookingToMovedInTenant({
+    booking: acceptedBooking,
+    tenant: newTenant,
+    currentOwnerId: params.currentOwnerId,
+    isDemoMode: params.isDemoMode,
+    actualMoveInDate: moveInDate,
+    timestamp,
+    actorName: params.actorName,
+  });
+  if (!linkResult.ok) {
+    return { ok: false, message: linkResult.message };
+  }
+
+  return { ok: true, booking: linkResult.booking, tenant: newTenant };
+}
+
 export function computeBookingsSummary(
   bookings: readonly BookingRecord[],
   selectedPropertyId: string,

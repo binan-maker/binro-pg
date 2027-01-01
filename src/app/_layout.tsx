@@ -10,16 +10,21 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
 import { LoginScreen } from '@/components/auth/login-screen';
 import { OnboardingScreen } from '@/components/auth/onboarding-screen';
 import { ProfileErrorScreen } from '@/components/auth/profile-error-screen';
 import { AddPropertyModalHost } from '@/components/property/add-property-modal';
+import { ThreeDotLoader } from '@/components/ui/three-dot-loader';
 import { BrandedBackground, Colors } from '@/constants/theme';
 import { AuthProvider, useAuth } from '@/context/auth-context';
 import { PropertyProvider } from '@/context/property-context';
+import {
+  startAppLaunchTracking,
+  trackAppLaunchFailed,
+} from '@/lib/launch-analytics';
 import { ONBOARDING_ROUTE_PATH, resolveAppGateState } from '@/lib/onboarding';
 
 SplashScreen.preventAutoHideAsync();
@@ -40,18 +45,8 @@ const binroLightTheme: Theme = {
   },
 };
 
-function RootNavigator() {
-  const { user, profile, profileStatus, isInitialized } = useAuth();
-  const pathname = usePathname();
+function RootNavigator({ gateState, userId }: { gateState: ReturnType<typeof resolveAppGateState>; userId: string | null }) {
   const router = useRouter();
-
-  const gateState = resolveAppGateState({
-    isInitialized,
-    sessionUserId: user?.id ?? null,
-    profileStatus,
-    profile,
-    pathname,
-  });
 
   useEffect(() => {
     if (gateState === 'redirect_onboarding') {
@@ -61,6 +56,12 @@ function RootNavigator() {
     }
   }, [gateState, router]);
 
+  useEffect(() => {
+    if (gateState === 'profile_error') {
+      trackAppLaunchFailed('profile_check', 'profile_load_failed', userId);
+    }
+  }, [gateState, userId]);
+
   if (gateState === 'callback') {
     return <Slot />;
   }
@@ -68,7 +69,7 @@ function RootNavigator() {
   if (gateState === 'loading' || gateState === 'redirect_home') {
     return (
       <View style={styles.loadingContainer} accessibilityLabel="Loading BinRo PG">
-        <ActivityIndicator size="large" color={Colors.light.surface} />
+        <ThreeDotLoader />
       </View>
     );
   }
@@ -82,7 +83,7 @@ function RootNavigator() {
   }
 
   if (gateState === 'onboarding' || gateState === 'redirect_onboarding') {
-    return <OnboardingScreen key={user?.id ?? 'no-user'} />;
+    return <OnboardingScreen key={userId ?? 'no-user'} />;
   }
 
   return (
@@ -107,15 +108,40 @@ function RootNavigator() {
   );
 }
 
+function RootShell() {
+  const { user, profile, profileStatus, isInitialized } = useAuth();
+  const pathname = usePathname();
+
+  const gateState = resolveAppGateState({
+    isInitialized,
+    sessionUserId: user?.id ?? null,
+    profileStatus,
+    profile,
+    pathname,
+  });
+
+  const readyToDismissSplash = gateState !== 'loading' && gateState !== 'redirect_home';
+
+  return (
+    <>
+      <StatusBar style="dark" />
+      <AnimatedSplashOverlay readyToDismiss={readyToDismissSplash} />
+      <PropertyProvider>
+        <RootNavigator gateState={gateState} userId={user?.id ?? null} />
+      </PropertyProvider>
+    </>
+  );
+}
+
 export default function RootLayout() {
+  useEffect(() => {
+    return startAppLaunchTracking();
+  }, []);
+
   return (
     <ThemeProvider value={binroLightTheme}>
       <AuthProvider>
-        <PropertyProvider>
-          <StatusBar style="dark" />
-          <AnimatedSplashOverlay />
-          <RootNavigator />
-        </PropertyProvider>
+        <RootShell />
       </AuthProvider>
     </ThemeProvider>
   );
@@ -124,7 +150,7 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
-    backgroundColor: Colors.light.primary,
+    backgroundColor: BrandedBackground.baseColor,
     alignItems: 'center',
     justifyContent: 'center',
   },

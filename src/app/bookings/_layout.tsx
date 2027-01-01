@@ -9,7 +9,6 @@ export default function BookingsLayout() {
         headerShown: false,
         contentStyle: { backgroundColor: BrandedBackground.baseColor },
       }}>
-      <Stack.Screen name="new" />
       <Stack.Screen name="[bookingId]" />
       <Stack.Screen name="history" />
     </Stack>
