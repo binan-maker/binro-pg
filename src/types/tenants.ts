@@ -181,3 +181,48 @@ export type TenantsFilterState = {
   rentalTypes: import('@/types/home').TenantRentalType[];
   sortBy: TenantSortBy;
 };
+
+export type TenantIdProofType =
+  | 'aadhaar'
+  | 'pan'
+  | 'voter_id'
+  | 'passport'
+  | 'driving_licence'
+  | 'other_id';
+
+export type TenantOtherDocumentCategory =
+  | 'company_college_id'
+  | 'address_proof'
+  | 'photo'
+  | 'utility_bill'
+  | 'income_proof'
+  | 'other';
+
+export type TenantDocumentCategory = 'id_proof' | 'rental_agreement' | 'other';
+
+export type TenantDocumentFileType = 'pdf' | 'image';
+
+export type TenantDocumentRecord = {
+  id: string;
+  ownerId?: string;
+  tenantId: string;
+  category: TenantDocumentCategory;
+  idProofType?: TenantIdProofType;
+  otherCategory?: TenantOtherDocumentCategory;
+  displayName: string;
+  fileName: string;
+  uri: string;
+  mimeType: string;
+  fileType: TenantDocumentFileType;
+  sizeBytes: number | null;
+  uploadedAt: string;
+  updatedAt: string;
+};
+
+export type PersistedTenantDocumentsSnapshot = {
+  version: number;
+  ownerId: string;
+  updatedAt: string;
+  documents: TenantDocumentRecord[];
+};
+

@@ -31,10 +31,7 @@ import {
   ShiftTenantRoomSheet,
   TenantConfirmModal,
 } from '@/components/tenants/details/tenant-details-modals';
-import {
-  TenantDetailsDocumentsTab,
-  type TenantDocumentSectionKey,
-} from '@/components/tenants/details/tenant-details-documents-tab';
+import { TenantDetailsDocumentsTab } from '@/components/tenants/details/tenant-details-documents-tab';
 import { TenantDetailsProfileTab } from '@/components/tenants/details/tenant-details-profile-tab';
 import { TenantDetailsRentbookTab } from '@/components/tenants/details/tenant-details-rentbook-tab';
 import { TenantDueActionSheet } from '@/components/tenants/details/tenant-due-action-sheet';
@@ -361,22 +358,6 @@ export default function TenantDetailsScreen() {
     setRentCycleOpen(true);
   };
 
-  const handlePressDocument = (docKey: TenantDocumentSectionKey) => {
-    if (docKey === 'agreement_pdf') {
-      setNotice({
-        title: 'Agreement Storage Required',
-        message: 'Uploading signed PDF agreements is not connected yet.',
-        note: 'Requires a Supabase Storage bucket, tenant_documents table, and expo-document-picker for PDF selection.',
-      });
-      return;
-    }
-    setNotice({
-      title: 'Document Upload Not Configured',
-      message:
-        'No Supabase Storage bucket or tenant documents table exists in this repository yet, so uploads and saved document viewing are disabled.',
-      note: 'Apply the proposed tenant_documents migration and create a private Storage bucket to enable real uploads.',
-    });
-  };
 
   const handleSaveDuePayment = (payload: {
     dueId: string;
@@ -690,8 +671,10 @@ export default function TenantDetailsScreen() {
 
             {activeTab === 'documents' ? (
               <TenantDetailsDocumentsTab
-                hasAgreementPeriod={Boolean(tenant.agreementPeriod)}
-                onPressDocument={handlePressDocument}
+                tenantId={tenant.id}
+                ownerId={user?.id ?? tenant.ownerId ?? null}
+                isDemoMode={isDemoMode}
+                onNotice={setNotice}
               />
             ) : null}
           </View>
